@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `refund` derives the fundraiser address and signer seeds from
+  `fundraiser.maker`. Contributors no longer depend on the maker’s wallet
+  remaining a System Program account.
+
+### Changed
+
+- Remove `maker` from the accounts passed to `refund`.
+
 ## 2026-12-10
 
 ### Fixed

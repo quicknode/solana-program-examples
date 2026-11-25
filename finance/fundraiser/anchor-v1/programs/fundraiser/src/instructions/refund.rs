@@ -17,14 +17,17 @@ pub struct RefundAccountConstraints<'info> {
     #[account(mut)]
     pub contributor: SystemAccount<'info>,
 
-    pub maker: SystemAccount<'info>,
-
     pub mint_to_raise: InterfaceAccount<'info, Mint>,
 
+    /// Derived from the maker stored on the fundraiser, as in `contribute`,
+    /// so `refund` takes no maker account. Taking the maker's wallet as a
+    /// `SystemAccount` would require it to be owned by the System Program, and
+    /// the maker can give it another owner with a System Program `Assign`,
+    /// which would block every refund.
     #[account(
         mut,
         has_one = mint_to_raise,
-        seeds = [b"fundraiser", maker.key().as_ref()],
+        seeds = [b"fundraiser", fundraiser.maker.as_ref()],
         bump = fundraiser.bump,
     )]
     pub fundraiser: Account<'info, Fundraiser>,
@@ -103,7 +106,7 @@ pub fn handle_refund(accounts: &mut RefundAccountConstraints) -> Result<()> {
     };
     let signer_seeds: [&[&[u8]]; 1] = [&[
         b"fundraiser".as_ref(),
-        accounts.maker.to_account_info().key.as_ref(),
+        accounts.fundraiser.maker.as_ref(),
         &[accounts.fundraiser.bump],
     ]];
     let cpi_context =

@@ -127,6 +127,8 @@ Returns a contribution after a failed fundraiser. The contributor does not have 
 
 The handler subtracts the contributor's recorded amount from `current_amount` zeroes the Contribution record, and subtracts one from `open_contributions` before the transfer CPI, then sends the tokens from the vault back to `contributor_ata` with `transfer_checked` (PDA signer). The Contribution account is closed via `close = contributor`, refunding its rent to the contributor.
 
+`refund` takes no maker account. The fundraiser's seeds and the transfer's PDA signer use the `maker` stored on the Fundraiser, as `contribute` does. Taking the maker's wallet as a `SystemAccount` would require it to be owned by the System Program, so a maker could block every refund by giving their wallet another owner with a System Program `Assign`.
+
 ### `close_fundraiser`
 
 [`programs/fundraiser/src/instructions/close.rs`](programs/fundraiser/src/instructions/close.rs), account constraints `CloseFundraiserAccountConstraints`.
@@ -162,7 +164,7 @@ cargo test
 
 The suite uses a nonzero duration and warps the LiteSVM `Clock` sysvar to exercise both sides of every deadline: contributing inside the window succeeds, contributing after the deadline fails, refunding before the deadline fails, and refunding after the deadline succeeds when the target was not met. Every failing case asserts the specific program error.
 
-It checks that the claim pays the maker and marks the fundraiser claimed, that a second claim and a contribution after the claim are refused, that direct vault donations do not unlock the claim, and that anyone can refund a contributor or close their Contribution account after a claim, with the tokens and rent going to the contributor.
+It checks that the claim pays the maker and marks the fundraiser claimed, that a second claim and a contribution after the claim are refused, that direct vault donations do not unlock the claim, and that anyone can refund a contributor or close their Contribution account after a claim, with the tokens and rent going to the contributor. `test_refund_succeeds_after_maker_reassigns_wallet` gives the maker's wallet a new owner with a System Program `Assign` and checks that every contributor is still refunded, and `test_maker_can_refund_own_contribution` checks that a maker who backed their own failed raise from the wallet that created it gets the contribution back and can then close the raise.
 
 `test_stale_contribution_cannot_refund_from_next_raise` runs the attack the open-account count exists to stop: a raise succeeds, its Contribution accounts and the fundraiser are closed, the maker starts a second raise at the same address, and a first-raise contributor's refund from the second raise fails with Anchor's `AccountNotInitialized`, because their Contribution account no longer exists, while every second-raise contributor gets back exactly what they put in. `test_close_fundraiser_with_open_contributions_fails` checks that the claimed fundraiser cannot close while any Contribution account is open (`ContributionsOpen`), and `test_reinitialize_with_open_contributions_fails` checks that a second raise cannot start while the claimed fundraiser still exists: `init` fails with the System Program's `AccountAlreadyInUse`.
 

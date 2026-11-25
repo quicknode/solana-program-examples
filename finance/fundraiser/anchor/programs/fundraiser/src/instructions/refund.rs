@@ -17,14 +17,17 @@ pub struct RefundAccountConstraints {
     #[account(mut)]
     pub contributor: SystemAccount,
 
-    pub maker: SystemAccount,
-
     #[account(address = fundraiser.mint_to_raise)]
     pub mint_to_raise: InterfaceAccount<Mint>,
 
+    /// Derived from the maker stored on the fundraiser, as in `contribute`,
+    /// so `refund` takes no maker account. Taking the maker's wallet as a
+    /// `SystemAccount` would require it to be owned by the System Program, and
+    /// the maker can give it another owner with a System Program `Assign`,
+    /// which would block every refund.
     #[account(
         mut,
-        seeds = [b"fundraiser", maker.address().as_ref()],
+        seeds = [b"fundraiser", fundraiser.maker.as_ref()],
         bump = fundraiser.bump,
     )]
     pub fundraiser: BorshAccount<Fundraiser>,
@@ -93,9 +96,8 @@ pub fn handle_refund(accounts: &mut RefundAccountConstraints) -> Result<()> {
         .checked_sub(1)
         .ok_or(FundraiserError::MathOverflow)?;
 
-    // Read these before any CPI handle below takes its borrow. `maker` is a
-    // read-only account here, so asking it for a writable handle would panic.
-    let maker_address = *accounts.maker.address();
+    // Read these before the fundraiser releases its borrow below.
+    let maker_address = accounts.fundraiser.maker;
     let mint_decimals = accounts.mint_to_raise.decimals();
     let fundraiser_bump = accounts.fundraiser.bump;
 
