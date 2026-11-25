@@ -650,12 +650,18 @@ remaining_accounts[2*fills + 1] = evicted_user_account_pda (MarketUser)
 ```
 
 When the worst order is the caller's own, pass only the `Order`
-account: the caller's `MarketUser` is already `market_user`, and Anchor
-refuses the same writable account twice.
+account: the caller's `MarketUser` is already `market_user`, and Anchor 2
+fails a second borrow of the same account (`AccountBorrowFailed`).
 
 If the caller doesn't pass any pairs, the order is treated as
 pure-maker: whatever part of it is allowed by the book state becomes a
 resting order.
+
+If the book's price-time order reaches one of the caller's own resting
+orders, the whole order is refused with `SelfTrade`, including any fills
+against other users' orders ahead of it. To trade through your own order,
+cancel it first: `cancel_order` then `place_order`, in one transaction if
+the replacement should be atomic.
 
 **Checks (top of handler):**
 
@@ -672,6 +678,7 @@ resting order.
 - Maker order's `order_id` exists in the relevant book side →
   `MakerAccountMismatch`
 - Maker order's `market == market.key()` → `MakerAccountMismatch`
+- Maker order's `owner` is not the signing `owner` → `SelfTrade`
 - Maker pair index == the maker's slot position on the book
   (i.e. caller walked the book sorted by price) → `MakerAccountMismatch`
 
@@ -1462,6 +1469,7 @@ From [`errors.rs`](programs/order-book/src/errors.rs):
 - `NotMarketAuthority`: `withdraw_fees`, `pause_market` or `resume_market` signed by anyone but `market.authority`
 - `OrderNotClosable`: `close_order` on an Open or PartiallyFilled order, which still rests on the book
 - `MarketUserNotClosable`: `close_market_user` while the account lists an open order or holds an unsettled balance
+- `SelfTrade`: `place_order` would fill against one of the caller's own resting orders
 
 ### 6.2 Guarded design choices worth knowing
 
@@ -1546,8 +1554,11 @@ A production order book would add:
   implicitly GTC (good 'til cancelled).
 - **Post-only / reject-if-cross.** No way to guarantee your order
   will be a maker.
-- **Self-trade protection.** Nothing stops a single user from
-  crossing their own resting order.
+- **Self-trade prevention modes.** `place_order` refuses an order
+  that would fill against the caller's own resting order
+  (`SelfTrade`), and none of its fills happen. Venues usually let the
+  trader choose instead: cancel the resting order, cancel what is left
+  of the incoming order after earlier fills, or decrement both.
 - **Rent reclamation for closed orders.** `Order` accounts persist
   onchain in `Filled` or `Cancelled` state forever; a real program
   would either close them in the same handler or provide a
@@ -1671,6 +1682,9 @@ test withdraw_fees_rejects_a_non_authority_signer ... ok
 
 - `taker_bid_fully_crosses_best_ask`: Full-fill crossing, fee routed correctly
 - `taker_ask_fully_crosses_best_bid`: Symmetric path
+- `place_order_rejects_crossing_own_resting_order`: A bid into the caller's own ask, and an ask into their own bid, get `SelfTrade`; the resting order, the caller's unsettled balances and the fee vault are unchanged
+- `place_order_rejects_self_trade_behind_another_makers_order`: A bid that would fill another user's ask and then the caller's own is refused as a whole; the other user's ask stays unfilled
+- `place_order_fills_when_the_callers_own_order_is_out_of_reach`: A caller with a resting ask the bid does not reach fills against another user's ask as usual
 - `taker_partially_fills_resting_order_rest_stays_on_book`: Resting order's `filled_quantity` updated, not removed
 - `taker_partially_filled_remainder_rests_on_book`: Taker's remainder inserted in correct price order
 - `taker_crosses_multiple_resting_orders_best_price_first`: Walks multiple makers in price priority
@@ -1741,8 +1755,12 @@ Ordered by difficulty.
   cross". Both are one-line checks around the existing matching
   logic.
 
-- **Self-trade guard.** Reject a fill where `maker_order.owner ==
-  owner.key()`. Alternative: auto-cancel the maker side.
+- **Self-trade modes.** Instead of refusing the order (`SelfTrade`),
+  cancel the caller's resting order and keep matching. Credit the
+  cancelled order's refund to the caller's `market_user`, as eviction
+  does for the caller's own worst order: loading the caller's
+  `MarketUser` a second time is what loses the update in the Anchor v1
+  copy and fails the borrow in the Anchor v2 copy.
 
 ### Moderate
 

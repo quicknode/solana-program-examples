@@ -1492,6 +1492,308 @@ fn taker_ask_fully_crosses_best_bid() {
 }
 
 #[test]
+fn place_order_rejects_crossing_own_resting_order() {
+    // An order that would fill against the caller's own resting order is
+    // refused with SelfTrade, on either side, before any fill: the resting
+    // order, the caller's unsettled balances and the fee vault are unchanged.
+    let mut sc = full_setup();
+    initialize_market_and_users(&mut sc);
+    const PRICE: u64 = 1000;
+    const QUANTITY: u64 = 100;
+
+    // The seller rests an ask, then bids into it. Give the seller quote to
+    // bid with.
+    mint_tokens_to_token_account(
+        &mut sc.svm,
+        &sc.quote_mint,
+        &sc.seller_quote_ata,
+        TRADER_STARTING_BALANCE,
+        &sc.authority,
+        None,
+    )
+    .unwrap();
+    const RESTING_ASK_ID: u64 = 1;
+    let resting_ask_ix = build_place_order_ix(
+        &sc,
+        &sc.seller,
+        sc.seller_market_user,
+        sc.seller_base_ata,
+        sc.seller_quote_ata,
+        order_book::state::OrderSide::Ask,
+        RESTING_ASK_ID,
+        PRICE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![resting_ask_ix],
+        &[&sc.seller],
+        &sc.seller.pubkey(),
+        None,
+    )
+    .unwrap();
+    let crossing_bid_ix = build_place_order_with_makers_ix(
+        &sc,
+        &sc.seller,
+        sc.seller_market_user,
+        sc.seller_base_ata,
+        sc.seller_quote_ata,
+        order_book::state::OrderSide::Bid,
+        2,
+        PRICE,
+        QUANTITY,
+        &[(RESTING_ASK_ID, sc.seller_market_user)],
+    );
+    let seller = sc.seller.insecure_clone();
+    let error = failure_text(
+        &mut sc.svm,
+        vec![crossing_bid_ix],
+        &[&seller],
+        &seller.pubkey(),
+        "a bid crossing the caller's own ask must fail",
+    );
+    assert_fails_with(&error, order_book::errors::ErrorCode::SelfTrade);
+    let resting_ask = order_pda(&sc.program_id, &sc.market, RESTING_ASK_ID);
+    assert_eq!(
+        read_order_fill_and_status(&sc.svm, &resting_ask),
+        (0, ORDER_STATUS_OPEN)
+    );
+    assert_eq!(read_user_unsettled(&sc.svm, &sc.seller_market_user), (0, 0));
+
+    // The buyer rests a bid, then sells into it. Give the buyer base to sell.
+    mint_tokens_to_token_account(
+        &mut sc.svm,
+        &sc.base_mint,
+        &sc.buyer_base_ata,
+        TRADER_STARTING_BALANCE,
+        &sc.authority,
+        None,
+    )
+    .unwrap();
+    // The refused bid used no order ID, so the next one is 2.
+    const RESTING_BID_ID: u64 = 2;
+    let resting_bid_ix = build_place_order_ix(
+        &sc,
+        &sc.buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Bid,
+        RESTING_BID_ID,
+        PRICE - TICK_SIZE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![resting_bid_ix],
+        &[&sc.buyer],
+        &sc.buyer.pubkey(),
+        None,
+    )
+    .unwrap();
+    let crossing_ask_ix = build_place_order_with_makers_ix(
+        &sc,
+        &sc.buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Ask,
+        3,
+        PRICE - TICK_SIZE,
+        QUANTITY,
+        &[(RESTING_BID_ID, sc.buyer_market_user)],
+    );
+    let buyer = sc.buyer.insecure_clone();
+    let error = failure_text(
+        &mut sc.svm,
+        vec![crossing_ask_ix],
+        &[&buyer],
+        &buyer.pubkey(),
+        "an ask crossing the caller's own bid must fail",
+    );
+    assert_fails_with(&error, order_book::errors::ErrorCode::SelfTrade);
+    let resting_bid = order_pda(&sc.program_id, &sc.market, RESTING_BID_ID);
+    assert_eq!(
+        read_order_fill_and_status(&sc.svm, &resting_bid),
+        (0, ORDER_STATUS_OPEN)
+    );
+    assert_eq!(read_user_unsettled(&sc.svm, &sc.buyer_market_user), (0, 0));
+    assert_eq!(
+        get_token_account_balance(&sc.svm, &sc.fee_vault).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn place_order_rejects_self_trade_behind_another_makers_order() {
+    // The seller's ask is first in price-time order and the buyer's own ask
+    // second. A bid that would cross both is refused with SelfTrade as a
+    // whole: the seller's ask is not filled either.
+    let mut sc = full_setup();
+    initialize_market_and_users(&mut sc);
+    const PRICE: u64 = 1000;
+    const QUANTITY: u64 = 100;
+    mint_tokens_to_token_account(
+        &mut sc.svm,
+        &sc.base_mint,
+        &sc.buyer_base_ata,
+        TRADER_STARTING_BALANCE,
+        &sc.authority,
+        None,
+    )
+    .unwrap();
+    let seller = sc.seller.insecure_clone();
+    let buyer = sc.buyer.insecure_clone();
+    let seller_ask = build_place_order_ix(
+        &sc,
+        &seller,
+        sc.seller_market_user,
+        sc.seller_base_ata,
+        sc.seller_quote_ata,
+        order_book::state::OrderSide::Ask,
+        1,
+        PRICE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![seller_ask],
+        &[&seller],
+        &seller.pubkey(),
+        None,
+    )
+    .unwrap();
+    let buyer_ask = build_place_order_ix(
+        &sc,
+        &buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Ask,
+        2,
+        PRICE + TICK_SIZE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![buyer_ask],
+        &[&buyer],
+        &buyer.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let crossing_bid = build_place_order_with_makers_ix(
+        &sc,
+        &buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Bid,
+        3,
+        PRICE + TICK_SIZE,
+        2 * QUANTITY,
+        &[(1, sc.seller_market_user), (2, sc.buyer_market_user)],
+    );
+    let error = failure_text(
+        &mut sc.svm,
+        vec![crossing_bid],
+        &[&buyer],
+        &buyer.pubkey(),
+        "a bid that reaches the caller's own ask must fail",
+    );
+    assert_fails_with(&error, order_book::errors::ErrorCode::SelfTrade);
+    let seller_order = order_pda(&sc.program_id, &sc.market, 1);
+    assert_eq!(
+        read_order_fill_and_status(&sc.svm, &seller_order),
+        (0, ORDER_STATUS_OPEN)
+    );
+}
+
+#[test]
+fn place_order_fills_when_the_callers_own_order_is_out_of_reach() {
+    // The buyer has a resting ask far above the seller's. A bid that crosses
+    // only the seller's ask fills normally: the guard refuses only fills
+    // against the caller's own orders.
+    let mut sc = full_setup();
+    initialize_market_and_users(&mut sc);
+    const PRICE: u64 = 1000;
+    const QUANTITY: u64 = 100;
+    mint_tokens_to_token_account(
+        &mut sc.svm,
+        &sc.base_mint,
+        &sc.buyer_base_ata,
+        TRADER_STARTING_BALANCE,
+        &sc.authority,
+        None,
+    )
+    .unwrap();
+    let seller = sc.seller.insecure_clone();
+    let buyer = sc.buyer.insecure_clone();
+    let seller_ask = build_place_order_ix(
+        &sc,
+        &seller,
+        sc.seller_market_user,
+        sc.seller_base_ata,
+        sc.seller_quote_ata,
+        order_book::state::OrderSide::Ask,
+        1,
+        PRICE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![seller_ask],
+        &[&seller],
+        &seller.pubkey(),
+        None,
+    )
+    .unwrap();
+    let buyer_ask = build_place_order_ix(
+        &sc,
+        &buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Ask,
+        2,
+        PRICE + 100 * TICK_SIZE,
+        QUANTITY,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![buyer_ask],
+        &[&buyer],
+        &buyer.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let bid = build_place_order_with_makers_ix(
+        &sc,
+        &buyer,
+        sc.buyer_market_user,
+        sc.buyer_base_ata,
+        sc.buyer_quote_ata,
+        order_book::state::OrderSide::Bid,
+        3,
+        PRICE,
+        QUANTITY,
+        &[(1, sc.seller_market_user)],
+    );
+    send_transaction_from_instructions(&mut sc.svm, vec![bid], &[&buyer], &buyer.pubkey(), None)
+        .unwrap();
+    assert_eq!(
+        read_order_fill_and_status(&sc.svm, &order_pda(&sc.program_id, &sc.market, 1)),
+        (QUANTITY, ORDER_STATUS_FILLED)
+    );
+    assert_eq!(
+        read_order_fill_and_status(&sc.svm, &order_pda(&sc.program_id, &sc.market, 2)),
+        (0, ORDER_STATUS_OPEN)
+    );
+}
+
+#[test]
 fn taker_partially_fills_resting_order_rest_stays_on_book() {
     // Seller rests ask qty=100. Buyer bids qty=40 at the same price.
     // The ask stays on the book with qty=60 remaining; the taker fully

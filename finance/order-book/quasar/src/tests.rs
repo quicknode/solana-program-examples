@@ -330,6 +330,78 @@ fn place_match_settle_withdraw_moves_tokens_and_fees(test: &mut Test) {
     assert_eq!(test.tokens(vaults.quote), 0);
 }
 
+/// An order that crosses the caller's own resting order fills and settles like
+/// any other. The maker's credit and the taker's fill land in the same
+/// `MarketUser`, which the handler reads as the taker only after the maker
+/// pairs are written, so neither update is lost: the caller gets back their
+/// 500 base and 495 of their 500 quote, the fee vault keeps the 5 quote fee,
+/// and the filled ask leaves their open-order list. The Anchor copies refuse
+/// this order with `SelfTrade` instead.
+#[quasar_test]
+fn crossing_own_resting_order_settles_both_sides(test: &mut Test) {
+    let market = init_market(test);
+    let user = initialize_market_user(test, market, MAKER);
+
+    const PRICE: u64 = 100;
+    const QUANTITY: u64 = 5;
+    const BASE_LOCK: u64 = QUANTITY * BASE_LOT_SIZE; // 500
+    const QUOTE_LOCK: u64 = PRICE * QUANTITY * QUOTE_LOT_SIZE; // 500
+    const FEE_QUOTE: u64 = 5; // ceil(500 * 100 / 10000)
+
+    test.add(
+        TokenAccount::new(BASE_MINT, MAKER)
+            .at(MAKER_BASE)
+            .amount(BASE_LOCK),
+    );
+    test.add(
+        TokenAccount::new(QUOTE_MINT, MAKER)
+            .at(MAKER_QUOTE)
+            .amount(QUOTE_LOCK),
+    );
+    let ask = test.derive_pda(Order::seeds(&market, 1));
+
+    place_order(
+        test,
+        market,
+        MAKER,
+        MAKER_BASE,
+        MAKER_QUOTE,
+        1,
+        PRICE,
+        QUANTITY,
+        1,
+        &[],
+    )
+    .succeeds();
+    place_order(
+        test,
+        market,
+        MAKER,
+        MAKER_BASE,
+        MAKER_QUOTE,
+        0,
+        PRICE,
+        QUANTITY,
+        2,
+        &[(ask, user)],
+    )
+    .succeeds();
+
+    let state = test.read::<MarketUser>(user);
+    assert_eq!(u64::from(state.unsettled_base), BASE_LOCK);
+    assert_eq!(u64::from(state.unsettled_quote), QUOTE_LOCK - FEE_QUOTE);
+    assert_eq!(state.open_orders_len, 0);
+    assert_eq!(test.read::<Order>(ask).status, OrderStatus::Filled as u8);
+
+    settle_funds(test, market, MAKER, MAKER_BASE, MAKER_QUOTE).succeeds();
+    let vaults = vaults(test, market);
+    assert_eq!(test.tokens(MAKER_BASE), BASE_LOCK);
+    assert_eq!(test.tokens(MAKER_QUOTE), QUOTE_LOCK - FEE_QUOTE);
+    assert_eq!(test.tokens(vaults.fee), FEE_QUOTE);
+    assert_eq!(test.tokens(vaults.base), 0);
+    assert_eq!(test.tokens(vaults.quote), 0);
+}
+
 /// Cancelling a resting order credits the locked base back to the owner's
 /// unsettled balance and marks the order cancelled.
 #[quasar_test]

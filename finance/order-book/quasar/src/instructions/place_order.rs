@@ -25,8 +25,9 @@ const BASIS_POINTS_DENOMINATOR: u128 = 10_000;
 // When the order will rest on a side that is already full, the side's
 // worst-priced order follows the maker pairs: [evicted_order,
 // evicted_market_user]. When the worst order is the caller's own, only
-// [evicted_order] is passed, matching the Anchor build, where the framework
-// refuses a writable account that appears twice. See the eviction step below.
+// [evicted_order] is passed, matching the Anchor builds, where the caller's
+// MarketUser is already `market_user` and Anchor 2 fails a second borrow of
+// the same account. See the eviction step below.
 const ACCOUNTS_PER_MAKER: usize = 2;
 
 /// True when `price` is a better price than `other` for an order on `side`:
