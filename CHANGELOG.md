@@ -4,6 +4,25 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-11-30] - Anchor v1, Anchor v2 and Quasar only
+
+The repository now ships only the frameworks it recommends writing Solana programs in: Anchor v1,
+Anchor v2 and Quasar, which generate account checks from declared constraints. The Pinocchio
+(14), native Rust (26) and sBPF assembly (4) implementations are removed, with their CI workflows
+(`pinocchio.yml`, `native.yml`, `solana-asm.yml`), their root workspace members and the
+workspace dependencies only they used. A new README FAQ entry, *Which framework should I use to
+write a Solana program?*, gives the reasons, and `CONTRIBUTING.md` no longer accepts versions in
+those frameworks.
+
+- **Token Extensions - Multiple Extensions** existed only as a native program. It is now in
+  Anchor v1, Anchor v2 and Quasar: one mint with MintCloseAuthority and NonTransferable, with
+  tests that check both extensions and that a transfer fails.
+- **Shank and Codama** is removed: it generated an IDL for a native program, and Anchor and
+  Quasar generate their own.
+- The escrow's Kani lamport-close harness modelled the native program's `close_offer_account`.
+  It now documents the same compute-then-commit order in Anchor's `close = maker` constraint,
+  which is what the remaining escrow versions use.
+
 ## [2026-11-14] - Anchor v2 examples on Anchor 2.0.0-rc.4
 
 Anchor 2.0.0-rc.3 replaced v2's duplicate mutable account check with the borrows each

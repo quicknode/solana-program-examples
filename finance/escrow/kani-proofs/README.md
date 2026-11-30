@@ -21,7 +21,7 @@ the invariants the program relies on:
 
 - `proof_token_transfer_conserves`: An SPL transfer either fails atomically or conserves the two accounts' total balance.
 - `proof_close_offer_conserves_on_success`: Closing the offer account conserves lamports and empties the source.
-- `proof_close_offer_conserves_lamports_unconditionally`: **Finding (now fixed)**: lamport conservation holds with equality on every path (see below).
+- `proof_close_offer_conserves_lamports_unconditionally`: Lamport conservation holds with equality on every path, including the overflow error path (see below).
 - `proof_take_offer_conserves_value`: A take conserves total mint A and total mint B, drains the vault, and pays the maker exactly the price.
 - `proof_take_offer_honors_taker_terms`: A take either fails with `OfferTermsChanged` having moved nothing, or pays the taker at least `minimum_token_a_out` of mint A for at most `maximum_token_b_in` of mint B.
 - `proof_take_offer_guard_never_overflows`: The `checked_add` conservation guards in `take_offer` are unreachable dead code.
@@ -30,41 +30,29 @@ the invariants the program relies on:
 - `proof_make_offer_vault_equals_offered`: After a deposit the vault holds exactly the offered amount.
 - `proof_offer_id_le_bytes_roundtrip` / `proof_offer_id_seed_injective`: The PDA `id` seed encoding is a lossless, injective round-trip.
 
-## Finding (now fixed): lamport ordering in `close_offer_account`
+## Lamport ordering when the offer account closes
 
-`utils::close_offer_account` originally zeroed the offer account's lamports
-*before* the fallible `checked_add` that credits the destination:
-
-```rust
-**offer_info.lamports.borrow_mut() = 0;                     // (1) zero source
-**destination.lamports.borrow_mut() = destination_lamports  // (2) credit dest (may Err)
-    .checked_add(offer_lamports)
-    .ok_or(EscrowError::ArithmeticOverflow)?;
-```
-
-At `offer == dest == u64::MAX` the credit overflows and returns `Err` after the
-source was already zeroed, so the total *transiently* dropped from `2·MAX` to
-`MAX`: lamports momentarily destroyed on the error path. Not exploitable (the
-runtime reverts on `Err`, and a wallet can't hold near `u64::MAX` lamports), but
-conservation held only because of those *external* guarantees.
-
-**The fix (applied):** `close_offer_account` now uses *compute-then-commit*:
-the `checked_add` runs **before** any account is mutated, so the error path
-changes nothing:
+`take_offer` and `cancel_offer` close the offer account with Anchor's
+`close = maker` constraint, which moves the account's lamports to the maker.
+Both Anchor versions do this *compute-then-commit*: the checked addition that
+credits the maker runs **before** any account is mutated, so an overflow
+returns an error having changed nothing. In Anchor 1.x:
 
 ```rust
-let new_destination_lamports = destination_lamports
-    .checked_add(offer_lamports)
-    .ok_or(EscrowError::ArithmeticOverflow)?;   // fallible first, no mutation yet
-**destination.lamports.borrow_mut() = new_destination_lamports;
-**offer_info.lamports.borrow_mut() = 0;
+sol_destination.add_lamports(info.lamports())?;  // checked; Err leaves both untouched
+**info.lamports.borrow_mut() = 0;
 ```
 
-`proof_close_offer_conserves_lamports_unconditionally` now checks that lamport
-conservation holds with **equality on every path**, with no precondition, the
-invariant no longer depends on the runtime reverting a failed instruction. (This
-is also why it's a plain harness, not a `#[kani::should_panic]`: a should-panic
-encoding would have *started failing* the moment this fix landed.)
+The opposite order, zeroing the offer account first and then crediting the
+maker, would at `offer == dest == u64::MAX` return an error after the source was
+already zeroed: lamports momentarily destroyed on the error path. The runtime
+reverts a failed instruction, so it would not be exploitable, but conservation
+would hold only because of that external guarantee.
+
+`close_offer_account` models the compute-then-commit order, and
+`proof_close_offer_conserves_lamports_unconditionally` checks that lamport
+conservation holds with **equality on every path**, with no precondition. (This
+is why it's a plain harness, not a `#[kani::should_panic]`.)
 
 ## CI
 

@@ -22,7 +22,7 @@
 //! relies on:
 //!
 //!   1. `token_transfer`     - faithful model of an SPL `transfer_checked`.
-//!   2. lamport closing       - models `utils::close_offer_account`.
+//!   2. lamport closing       - models the `close = maker` constraint.
 //!   3. swap conservation     - models `take_offer` / `cancel_offer` balance math.
 //!   4. seed round-trip       - the `id.to_le_bytes()` PDA seed math.
 //!
@@ -90,25 +90,30 @@ fn proof_token_transfer_conserves() {
 }
 
 // ---------------------------------------------------------------------------
-// Lamport accounting: utils::close_offer_account
+// Lamport accounting: the `close = maker` constraint
 // ---------------------------------------------------------------------------
 //
-// The native program closes the offer account like this (native/.../utils.rs),
-// using compute-then-commit so the fallible add happens BEFORE any mutation:
+// `take_offer` and `cancel_offer` close the offer account with Anchor's
+// `close = maker` constraint. Both Anchor versions close it with
+// compute-then-commit, so the fallible add happens BEFORE any mutation. Anchor
+// 1.x (`anchor_lang::common::close`):
 //
-//     let offer_lamports = offer_info.lamports();
-//     let destination_lamports = destination.lamports();
-//     let new_destination_lamports = destination_lamports     // fallible, no mutation yet
-//         .checked_add(offer_lamports)
-//         .ok_or(EscrowError::ArithmeticOverflow)?;
-//     **destination.lamports.borrow_mut() = new_destination_lamports;  // (1) credit dest
-//     **offer_info.lamports.borrow_mut() = 0;                          // (2) zero source
+//     sol_destination.add_lamports(info.lamports())?;   // checked; Err leaves both untouched
+//     **info.lamports.borrow_mut() = 0;                 // zero source
+//
+// Anchor 2.x (`SerializedAccount::close`):
+//
+//     let dest_lamports = destination
+//         .lamports()
+//         .checked_add(self_view.lamports())
+//         .ok_or(ProgramError::ArithmeticOverflow)?;    // fallible, no mutation yet
+//     // ...then credits the destination and zeroes the source
 //
 // This model preserves that ordering. Because the credit is computed before any
 // account is touched, the error path mutates nothing, so lamport conservation
 // holds with EQUALITY on every path (see harness below) — not merely "no inflation".
 
-/// Lamport-overflow error, mirroring `EscrowError::ArithmeticOverflow`.
+/// Lamport-overflow error, mirroring the error Anchor's close returns on overflow.
 #[derive(Debug, PartialEq, Eq)]
 pub struct LamportOverflow;
 
@@ -146,16 +151,14 @@ fn proof_close_offer_conserves_on_success() {
 /// Unconditional lamport conservation, on EVERY path — the property the
 /// compute-then-commit ordering buys us.
 ///
-/// History: `close_offer_account` originally zeroed the source before the
-/// fallible `checked_add` that credits the destination, so on an overflow it
-/// returned `Err` having already destroyed the source's lamports (Kani witness:
-/// `offer0 == dest0 == u64::MAX`). That was masked on-chain — the runtime
-/// reverts on `Err`, and a wallet can't hold near `u64::MAX` lamports — but it
-/// meant conservation held only because of those *external* guarantees. The
-/// function now computes the credited balance before touching any account
-/// (`native/.../utils.rs`), so the error path mutates nothing and conservation
-/// holds with equality regardless of the result. This harness asserts exactly
-/// that, with no precondition on the inputs.
+/// The opposite ordering, zeroing the source before the fallible `checked_add`
+/// that credits the destination, returns `Err` having already destroyed the
+/// source's lamports (Kani witness: `offer0 == dest0 == u64::MAX`). The runtime
+/// would revert that, but conservation would then hold only because of an
+/// *external* guarantee. Because the credited balance is computed before any
+/// account is touched, the error path mutates nothing and conservation holds
+/// with equality regardless of the result. This harness asserts exactly that,
+/// with no precondition on the inputs.
 #[cfg(kani)]
 #[kani::proof]
 fn proof_close_offer_conserves_lamports_unconditionally() {
