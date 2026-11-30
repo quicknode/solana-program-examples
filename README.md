@@ -8,11 +8,15 @@ _The largest actively maintained set of Solana programs ('smart contracts') on t
 
 [![Anchor v1](../../actions/workflows/anchor-v1.yml/badge.svg)](../../actions/workflows/anchor-v1.yml) [![Anchor v2](../../actions/workflows/anchor.yml/badge.svg)](../../actions/workflows/anchor.yml) [![Quasar](../../actions/workflows/quasar.yml/badge.svg)](../../actions/workflows/quasar.yml) [![Pinocchio](../../actions/workflows/pinocchio.yml/badge.svg)](../../actions/workflows/pinocchio.yml) [![Native](../../actions/workflows/native.yml/badge.svg)](../../actions/workflows/native.yml) [![ASM](../../actions/workflows/solana-asm.yml/badge.svg)](../../actions/workflows/solana-asm.yml)
 
-Each example is available in one or more of the following frameworks:
+Each example is available in one or more of the following frameworks.
+
+**Write your programs in Anchor v1, Anchor v2 or Quasar.** All three check accounts for you: you declare what each account must be (its owner, its signer, its type, the seeds of its PDA) and the framework generates the checks and rejects any transaction that breaks them. A missing check is the most common way a Solana program loses funds, and these frameworks make it hard to forget one. Their programs are also far easier to read, review and audit.
 
 - [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`. Install with `avm install 1.2.1 && avm use 1.2.1`, build with `anchor build`, test with `anchor test`.
 - [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/`, alongside the v1 copy of the same example, and builds on the release candidate: install with `cargo install anchor-cli --version 2.0.0-rc.4 --locked`, then the same `anchor build` / `anchor test`.
 - [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Build with `quasar build`, test with `quasar test`.
+The remaining three are here so you can see what those frameworks do for you, by comparing the same program written without them. Pinocchio, native Rust and assembly leave every account check to you, and in an unaudited program written by hand some of them will be missing. Unless you are on the small number of teams with the experience and audit budget to write and review programs at that level, don't ship them.
+
 - [🤥 Pinocchio](https://github.com/anza-xyz/pinocchio) - a zero-copy, zero-allocation library for Solana programs. Build with `cargo build-sbf --manifest-path=./program/Cargo.toml`, test with `cargo test --manifest-path=./program/Cargo.toml`.
 - [🦀 Native Rust](https://docs.anza.xyz/) - vanilla Rust using Solana's native crates. Build with `cargo build-sbf --manifest-path=./program/Cargo.toml`, test with `cargo test --manifest-path=./program/Cargo.toml`.
 - [🧬 ASM](https://github.com/blueshift-gg/sbpf) - hand-written sBPF assembly built with the `sbpf` toolchain. Build with `sbpf build`, test with `cargo test`.
@@ -435,6 +439,12 @@ Generate an IDL from a native Rust program with [Shank](https://github.com/metap
 ### Is a Solana program the same as a smart contract?
 
 Yes. "Program" is Solana's term for what other chains call a smart contract: code deployed onchain that holds state in accounts and executes instructions. Everything in this repository is a Solana program.
+
+### Which framework should I use to write a Solana program?
+
+[Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three generate the account checks (owner, signer, type, PDA seeds) that hand-written programs most often get wrong, which is why every finance program here ships in all three.
+
+Pinocchio, native Rust and assembly are in this repository for comparison, not as a recommendation. Writing a program in them means writing every one of those checks yourself, and a single missed check is usually a critical vulnerability. The code is also much harder to read, so reviewers are less likely to catch the missing check. The compute they save rarely matters as much as the bugs they invite.
 
 ### How do I build an escrow on Solana?
 

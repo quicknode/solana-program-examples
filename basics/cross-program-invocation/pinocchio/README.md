@@ -2,6 +2,8 @@
 
 A [Cross Program Invocation (CPI)](https://solana.com/docs/core/cpi) example written using the [Pinocchio](https://github.com/anza-xyz/pinocchio) framework with only the Solana toolchain.
 
+> Pinocchio leaves every account check to you, so this version is here for comparison with the [Anchor v1](../anchor-v1), [Anchor v2](../anchor) and [Quasar](../quasar) versions of the same program. Write your own programs in one of those; see [Which framework should I use?](../../../README.md#which-framework-should-i-use-to-write-a-solana-program).
+
 Two programs work together:
 
 - `lever` - owns a `power` account that stores a single on/off byte. It exposes `initialize` (create the account) and `switch_power` (flip the byte and log who pulled it).

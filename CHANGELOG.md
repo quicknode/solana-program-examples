@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-11-30] - Recommend Anchor v1, Anchor v2 or Quasar for new programs
+
+The README now tells readers to write their programs in Anchor v1, Anchor v2 or Quasar, which
+generate account checks from declared constraints, and says the Pinocchio, native Rust and
+assembly versions are there for comparison. A new FAQ entry, *Which framework should I use to
+write a Solana program?*, gives the reasons; `llms.txt` and the Pinocchio READMEs say the same.
+`CONTRIBUTING.md` now asks for new examples in Anchor v2, Anchor v1 and Quasar, with a
+Pinocchio, native or assembly version welcome only alongside them.
+
 ## [2026-11-14] - Anchor v2 examples on Anchor 2.0.0-rc.4
 
 Anchor 2.0.0-rc.3 replaced v2's duplicate mutable account check with the borrows each

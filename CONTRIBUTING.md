@@ -13,6 +13,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for release history. This file had no changel
 
 - Each example lives at `category/example-name/<framework>/`, e.g. `basics/counter/anchor/`.
 - Supported frameworks: `anchor`, `anchor-v1`, `quasar`, `pinocchio`, `native`, `asm`. Use the existing layout as a reference.
+- New examples ship in Anchor v2 (`anchor/`), Anchor v1 (`anchor-v1/`) and Quasar (`quasar/`), the frameworks the README recommends readers use. A `pinocchio/`, `native/` or `asm/` version is welcome alongside them, to show what the frameworks generate, but not on its own: the repository doesn't add examples that would teach readers to write programs without framework-generated account checks.
 - `anchor-v1/` is Anchor v1 (1.2.1), the current stable Anchor. `anchor/` is the same example
   on Anchor v2 (2.0.0-rc.4), the release candidate for the next major version, and is where new
   Anchor work starts; the v1 copy tracks its v2 counterpart. A change to what an example does (a new handler, a new check, a
