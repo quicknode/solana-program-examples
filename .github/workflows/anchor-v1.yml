@@ -188,15 +188,13 @@ jobs:
       # becomes multi-line and the step dies with "Invalid format", aborting the whole
       # job before any project is built. These steps install the toolchain directly
       # (Solana via the Anza installer, the Anchor CLI from crates.io) and read the
-      # version from the first line only. The other workflows that use setup-anchor
-      # (native, quasar, pinocchio, solana-asm) hit the same latent bug once their
-      # matrices run; migrate them the same way once this is confirmed green.
+      # version from the first line only.
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
       # Fetched from the GitHub release rather than release.anza.xyz: that host
-      # has no usable artefact for parts of the 4.x line (the beta-channel notes
-      # in native.yml record a 404 for v4.0), and the release asset is a plain
+      # has no usable artefact for parts of the 4.x line (the beta channel
+      # returned a 404 for v4.0), and the release asset is a plain
       # static URL, so this also avoids the GitHub API rate limiting that made
       # the other workflows pin an exact version.
       #

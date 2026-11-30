@@ -1,6 +1,6 @@
 # Solana Program Examples
 
-> Working, tested, up-to-date Solana program ('smart contract') examples, maintained by Quicknode. Focused on financial software ('DeFi'): every finance example ships LiteSVM integration tests and Kani formal-verification proofs of its arithmetic, and builds in CI on Anchor 1.2. Most examples are available in several frameworks: Anchor v1, Anchor v2, Quasar, Pinocchio, native Rust, and sBPF assembly. Write new programs in Anchor v1, Anchor v2 or Quasar, which generate account checks from declared constraints; the Pinocchio, native Rust and assembly versions are for comparison, since they leave every account check to the author and missed checks are the most common cause of critical vulnerabilities.
+> Working, tested, up-to-date Solana program ('smart contract') examples, maintained by Quicknode. Focused on financial software ('DeFi'): every finance example ships LiteSVM integration tests and Kani formal-verification proofs of its arithmetic, and builds in CI on Anchor 1.2. Every example is written in Anchor v1 and Anchor v2, and most also in Quasar: the frameworks to write new Solana programs in, since they generate account checks from declared constraints and missed checks are the most common cause of critical vulnerabilities. The repository deliberately has no Pinocchio, native Rust or assembly examples.
 
 A Solana program is what other chains call a smart contract. These examples are reference implementations for learning: tested and formally verified, but not audited or deployed to mainnet.
 

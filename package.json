@@ -1,7 +1,7 @@
 {
   "name": "program-examples",
   "version": "1.0.0",
-  "description": "Solana program examples for Anchor, Quasar, Pinocchio, Native Rust, and ASM.",
+  "description": "Solana program examples for Anchor v1, Anchor v2 and Quasar.",
   "scripts": {
     "format:fix": "biome format --write ./",
     "lint:fix": "biome lint --write ./",

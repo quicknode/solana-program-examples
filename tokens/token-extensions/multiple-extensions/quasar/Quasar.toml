@@ -1,0 +1,9 @@
+[project]
+name = "quasar-token-2022-multiple-extensions"
+
+[testing]
+command = { program = "cargo", args = ["test"] }
+
+[clients]
+path = "target/client"
+targets = ["rust"]
