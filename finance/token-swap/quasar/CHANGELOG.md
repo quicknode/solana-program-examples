@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The deposit instructions explain how to quote both inputs at the same pool
+  ratio. `minimum_lp_tokens_out` sets a lower bound on the shares received and
+  does not independently bound the price paid. Tests cover tight and loose
+  input limits. On-chain behavior is unchanged.
+
 ## Unreleased (2026-10-05)
 
 ### Changed

@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - Token swap
+
+### Changed
+
+- The deposit guidance now distinguishes input limits from minimum LP output.
+  All three versions include examples and tests for tight and loose input
+  limits. On-chain behavior is unchanged.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from

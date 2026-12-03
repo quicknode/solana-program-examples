@@ -108,14 +108,19 @@ pub fn handle_deposit_liquidity(
 
     // Clamp the caller's (amount_a, amount_b) to the current pool ratio.
     //
-    // The caller's amounts are *upper bounds*: at most one side can be used in
-    // full, and the other is scaled DOWN to match the current price. This is
+    // Callers should quote both amounts at the pool's current ratio. The ratio
+    // can move before the transaction lands, so at most one amount is used in
+    // full and the other is scaled DOWN to the ratio at landing. Each amount is
+    // an upper bound on what is spent, and the amount a side is set above its
+    // quote is the price move the depositor accepts on that side: a side passed
+    // well above its quote is spent at whatever ratio the pool holds when the
+    // deposit lands (see the `minimum_lp_tokens_out` check below). The clamp is
     // Uniswap V2's `_addLiquidity` pattern: try the full `amount_a` first and
     // compute the token B it requires; if that fits within the caller's
-    // `amount_b`, done - otherwise `amount_b` is the binding side, so use it
-    // in full and scale `amount_a` down. Branching on which USER amount is
-    // binding (never on reserve sizes) guarantees neither side is ever scaled
-    // UP past what the caller offered and the balance check above verified.
+    // `amount_b`, done - otherwise `amount_b` is the binding side, so use it in
+    // full and scale `amount_a` down. Branching on which USER amount is binding
+    // (never on reserve sizes) guarantees neither side is ever scaled UP past
+    // what the caller offered and the balance check above verified.
     //
     // All ratio math is u128 with checked arithmetic: `amount * reserve` can
     // overflow u64, and the final narrowing uses try_from so an oversized
@@ -187,11 +192,22 @@ pub fn handle_deposit_liquidity(
     }
 
     // Depositor's slippage protection: the caller passes the lowest LP amount
-    // they will accept (computed offchain at quote time). If the pool ratio
-    // shifted between quoting and landing, the clamp above used smaller
-    // amounts and the LP mint drops; revert rather than mint fewer LP tokens
-    // than the caller expects. This is the lower-bound guard; the ratio clamp
-    // is the upper-bound guard (caps how much of each token can be spent).
+    // they will accept (computed offchain at quote time). When both amounts
+    // were quoted at the current ratio, a shift in the pool ratio before the
+    // deposit lands makes the clamp use a smaller pair and the LP mint drops;
+    // this check reverts once it falls below the floor.
+    //
+    // It does not protect a side passed well above its quote. A trade that
+    // sells that token into the pool first lowers the other side's reserve, so
+    // the side used in full mints *more* LP and clears this minimum, while the
+    // clamp pulls the loose side up to the moved ratio. The depositor buys in
+    // at the moved price, so once trading restores the price their LP tokens
+    // redeem for less than they paid, and the trader can profit by trading
+    // back, depending on the fee, the pool's depth and how loose the bound is
+    // (`loose_deposit_amount_is_spent_at_a_moved_price`).
+    //
+    // The clamp above caps how much of each token can be spent; only a pair
+    // quoted at the current ratio also bounds the price.
     require!(
         liquidity >= minimum_lp_tokens_out,
         AmmError::DepositBelowMinimum

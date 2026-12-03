@@ -50,6 +50,8 @@ An automated market maker replaces the order book with a liquidity pool: anyone 
 
 `swap_tokens` takes a `min_output_amount` guard: if the pool's balances move so the trade would return less than that minimum, the transaction fails instead of filling at a worse price.
 
+`deposit_liquidity` takes `minimum_lp_tokens_out`, which protects a deposit whose two amounts are both quoted at the pool's current ratio. Quote both amounts at that ratio rather than passing one side as a loose upper bound: a loose side is spent at whatever ratio the pool holds when the deposit lands, and the LP minimum does not stop that (see [`deposit_liquidity`](../README.md#deposit_liquidity)).
+
 ### Where is the full walkthrough for this example?
 
 The example-level [Token Swap overview](../README.md) covers the pool math, LP tokens, and lifecycle; this page covers the Anchor build and test commands. The arithmetic has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/).

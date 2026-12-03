@@ -1933,3 +1933,146 @@ fn test_initialize_pool_when_reserves_already_exist() {
         2_000_000 - MINIMUM_LIQUIDITY
     );
 }
+
+/// Helper: `swap_tokens` by a depositor other than the admin.
+fn send_swap_from(
+    ts: &mut TestSetup,
+    trader: &Depositor,
+    input_is_token_a: bool,
+    input_amount: u64,
+) -> Result<(), String> {
+    let ix = Instruction::new_with_bytes(
+        ts.program_id,
+        &swap_example::instruction::SwapTokens {
+            input_is_token_a,
+            input_amount,
+            min_output_amount: 1,
+        }
+        .data(),
+        swap_example::accounts::SwapTokensAccountConstraints {
+            config: ts.config_key,
+            pool_config: ts.pool_config_key,
+            trader: trader.wallet.pubkey(),
+            mint_a: ts.mint_a,
+            mint_b: ts.mint_b,
+            pool_a: ts.pool_a,
+            pool_b: ts.pool_b,
+            token_a: trader.token_a,
+            token_b: trader.token_b,
+            payer: ts.payer.pubkey(),
+            token_program: token_program_id(),
+            associated_token_program: ata_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        &mut ts.svm,
+        vec![ix],
+        &[&ts.payer, &trader.wallet],
+        &ts.payer.pubkey(),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// Helper: `deposit_liquidity` with an LP floor.
+fn send_deposit_with_floor(
+    ts: &mut TestSetup,
+    depositor: &Depositor,
+    amount_a: u64,
+    amount_b: u64,
+    minimum_lp_tokens_out: u64,
+) -> Result<(), String> {
+    let ix = Instruction::new_with_bytes(
+        ts.program_id,
+        &swap_example::instruction::DepositLiquidity {
+            amount_a,
+            amount_b,
+            minimum_lp_tokens_out,
+        }
+        .data(),
+        swap_example::accounts::DepositLiquidityAccountConstraints {
+            pool_config: ts.pool_config_key,
+            depositor: depositor.wallet.pubkey(),
+            liquidity_provider_mint: ts.liquidity_provider_mint,
+            mint_a: ts.mint_a,
+            mint_b: ts.mint_b,
+            pool_a: ts.pool_a,
+            pool_b: ts.pool_b,
+            liquidity_provider_token: depositor.lp_token,
+            token_a: depositor.token_a,
+            token_b: depositor.token_b,
+            payer: ts.payer.pubkey(),
+            token_program: token_program_id(),
+            associated_token_program: ata_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        &mut ts.svm,
+        vec![ix],
+        &[&ts.payer, &depositor.wallet],
+        &ts.payer.pubkey(),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| format!("{e:?}"))
+}
+
+// A 100 : 100 pool. The depositor quotes 10 A against it at 1 : 1, so 10 B and
+// at least 10 LP tokens. Before the deposit lands, a trader sells 200 B into
+// the pool.
+const POOL_RESERVE: u64 = 100_000_000;
+const QUOTED_AMOUNT: u64 = 10_000_000;
+const QUOTED_LP: u64 = 10_000_000;
+const FRONT_RUN_SALE_OF_B: u64 = 200_000_000;
+
+/// A deposit whose two amounts were quoted at the pool's ratio is protected
+/// by `minimum_lp_tokens_out`: once the pool moves, the clamp uses a smaller
+/// pair and the LP amount falls below the floor.
+#[test]
+fn test_quoted_deposit_reverts_when_the_pool_moves() {
+    let mut ts = setup_pool(POOL_RESERVE, POOL_RESERVE);
+    let depositor = fund_depositor(&mut ts, QUOTED_AMOUNT, QUOTED_AMOUNT);
+    let trader = fund_depositor(&mut ts, 0, FRONT_RUN_SALE_OF_B);
+    send_swap_from(&mut ts, &trader, false, FRONT_RUN_SALE_OF_B).unwrap();
+    assert_error_code(
+        send_deposit_with_floor(&mut ts, &depositor, QUOTED_AMOUNT, QUOTED_AMOUNT, QUOTED_LP),
+        AmmError::DepositBelowMinimum,
+        "DepositBelowMinimum",
+    );
+}
+
+/// A side passed well above its quote is not protected by
+/// `minimum_lp_tokens_out`. The sale of B lowered the A reserve, so the A side
+/// mints more LP tokens than quoted and clears the floor, while the clamp pulls
+/// the B side up to the moved ratio: 86.516569 B instead of 10. This test
+/// documents the behavior the README describes; a ratio check on deposits
+/// would change it.
+#[test]
+fn test_loose_deposit_amount_is_spent_at_a_moved_price() {
+    let mut ts = setup_pool(POOL_RESERVE, POOL_RESERVE);
+    let loose_b = 10 * QUOTED_AMOUNT;
+    let depositor = fund_depositor(&mut ts, QUOTED_AMOUNT, loose_b);
+    let trader = fund_depositor(&mut ts, 0, FRONT_RUN_SALE_OF_B);
+    send_swap_from(&mut ts, &trader, false, FRONT_RUN_SALE_OF_B).unwrap();
+    send_deposit_with_floor(&mut ts, &depositor, QUOTED_AMOUNT, loose_b, QUOTED_LP).unwrap();
+
+    let lp = get_token_account_balance(&ts.svm, &depositor.lp_token).unwrap();
+    let b_spent = loose_b - get_token_account_balance(&ts.svm, &depositor.token_b).unwrap();
+    // With this suite's 5% fee the deposit mints 28_999_999 LP and pulls
+    // 86_516_569 B.
+    assert!(lp >= QUOTED_LP, "the floor of {QUOTED_LP} LP clears: {lp}");
+    assert!(
+        b_spent > 8 * QUOTED_AMOUNT,
+        "B is spent at the moved price, {b_spent} instead of {QUOTED_AMOUNT}"
+    );
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &depositor.token_a).unwrap(),
+        0,
+        "A is the side used in full"
+    );
+}
