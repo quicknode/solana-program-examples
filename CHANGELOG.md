@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - Lending
+
+### Fixed
+
+- Anchor liquidation now supports debt and collateral reserves on different
+  token programs. Clients supply `repay_token_program` and
+  `collateral_token_program` in place of `token_program`.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from

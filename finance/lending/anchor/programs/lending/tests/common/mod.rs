@@ -887,7 +887,8 @@ impl Env {
                 obligation_collateral_vault: vault,
                 liquidator_repay_source: repay_source,
                 liquidator_collateral_dest: collateral_dest,
-                token_program: TOKEN_PROGRAM_ID,
+                repay_token_program: TOKEN_PROGRAM_ID,
+                collateral_token_program: TOKEN_PROGRAM_ID,
             }
             .to_account_metas(None),
             data: lending::instruction::LiquidateObligation {

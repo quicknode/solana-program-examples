@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `liquidate_obligation` uses the debt reserve’s token program for repayment
+  and the collateral reserve’s program for collateral settlement and vault
+  closure. Both mixed and same-program reserves are supported.
+
+### Changed
+
+- Replace `token_program` with `repay_token_program` and
+  `collateral_token_program`. When both reserves use the same program, pass it
+  in both positions.
+
 ## Unreleased (2026-12-16)
 
 An obligation could hold the same reserve as collateral and as debt, and

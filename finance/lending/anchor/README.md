@@ -309,6 +309,15 @@ refreshed in the same transaction, so a typical action transaction is
 obligation with no borrows is the exception: it values nothing, so it is sent
 on its own.
 
+A market can list reserves on both token programs, classic Token and Token
+Extensions. Every handler but one touches a single reserve and takes that
+reserve's token program. `liquidate_obligation` spans two reserves, so it takes
+two: `repay_token_program`, which owns the repay reserve's liquidity mint, and
+`collateral_token_program`, which owns the collateral reserve's share mint and
+the obligation's share vault. A position whose debt and collateral sit on
+different programs can therefore be liquidated like any other
+(`tests/test_mixed_token_programs.rs`).
+
 ## Setup
 
 - Rust and the Solana toolchain (`cargo-build-sbf`), Anchor 2.0.0-rc.4, Solana 3.1.8.

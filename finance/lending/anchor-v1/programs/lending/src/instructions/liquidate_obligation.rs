@@ -32,6 +32,13 @@ use crate::state::{Obligation, PriceFeed, Reserve};
 /// rent returns to the owner, who paid it, when `close_obligation` closes the
 /// obligation with every lamport it holds.
 ///
+/// The two reserves can sit on different token programs (classic Token and
+/// Token Extensions), so the repaid debt and the seized collateral each move
+/// through their own mint's program: `repay_token_program` and
+/// `collateral_token_program`. One token program for both would make a
+/// position whose debt and collateral are on different programs impossible to
+/// liquidate.
+///
 /// Self-liquidation (the owner liquidating their own position) is not blocked:
 /// it is only possible while unhealthy and is economically pointless, matching
 /// how Solend and Kamino behave.
@@ -167,7 +174,7 @@ pub fn handle_liquidate_obligation(
     // Interactions: liquidator repays, then receives the seized share tokens.
     transfer_checked(
         CpiContext::new(
-            context.accounts.token_program.key(),
+            context.accounts.repay_token_program.key(),
             TransferChecked {
                 from: context.accounts.liquidator_repay_source.to_account_info(),
                 mint: context.accounts.repay_liquidity_mint.to_account_info(),
@@ -188,7 +195,7 @@ pub fn handle_liquidate_obligation(
     ];
     transfer_checked(
         CpiContext::new_with_signer(
-            context.accounts.token_program.key(),
+            context.accounts.collateral_token_program.key(),
             TransferChecked {
                 from: context
                     .accounts
@@ -209,7 +216,7 @@ pub fn handle_liquidate_obligation(
 
     if empties_vault {
         close_account(CpiContext::new_with_signer(
-            context.accounts.token_program.key(),
+            context.accounts.collateral_token_program.key(),
             CloseAccount {
                 account: context
                     .accounts
@@ -225,7 +232,7 @@ pub fn handle_liquidate_obligation(
     Ok(())
 }
 
-// Liquidation touches 13 accounts; every Account/InterfaceAccount is boxed so
+// Liquidation touches 14 accounts; every Account/InterfaceAccount is boxed so
 // account deserialization happens on the heap and stays within the BPF stack frame.
 #[derive(Accounts)]
 pub struct LiquidateObligation<'info> {
@@ -251,10 +258,16 @@ pub struct LiquidateObligation<'info> {
     #[account(address = collateral_reserve.price_feed)]
     pub collateral_price_feed: Box<Account<'info, PriceFeed>>,
 
-    #[account(address = repay_reserve.liquidity_mint)]
+    #[account(
+        address = repay_reserve.liquidity_mint,
+        mint::token_program = repay_token_program,
+    )]
     pub repay_liquidity_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = collateral_reserve.share_mint)]
+    #[account(
+        address = collateral_reserve.share_mint,
+        mint::token_program = collateral_token_program,
+    )]
     pub collateral_share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     #[account(mut, address = repay_reserve.liquidity_vault)]
@@ -266,6 +279,7 @@ pub struct LiquidateObligation<'info> {
         bump,
         token::mint = collateral_share_mint,
         token::authority = obligation,
+        token::token_program = collateral_token_program,
     )]
     pub obligation_collateral_vault: Box<InterfaceAccount<'info, TokenAccount>>,
 
@@ -275,5 +289,10 @@ pub struct LiquidateObligation<'info> {
     #[account(mut)]
     pub liquidator_collateral_dest: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    pub token_program: Interface<'info, TokenInterface>,
+    /// The repay reserve's token program, which owns its liquidity mint.
+    pub repay_token_program: Interface<'info, TokenInterface>,
+
+    /// The collateral reserve's token program, which owns its share mint and
+    /// the obligation's share vault.
+    pub collateral_token_program: Interface<'info, TokenInterface>,
 }
