@@ -4,6 +4,21 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-07] - Managed Fund in Solidity, with a guide to migrating it to Solana
+
+### Added
+
+- `finance/managed-fund/solidity/`: the managed fund as Solidity contracts for any EVM chain
+  (`AssetRegistry`, `FundFactory`, `ManagedFund`, `Valuation`, and a mock swap router and
+  tokens), built and tested with Hardhat 3. Its 38 tests in `test/ManagedFund.t.sol` port the
+  Anchor program's scenarios with the same amounts, and every test with a Solana counterpart
+  shares its name.
+- `finance/managed-fund/solidity/MIGRATING-TO-SOLANA.md`: what each contract, mapping,
+  allowance, call and check in the Solidity version becomes in the Anchor program, with a
+  figure of fund creation on each chain.
+- The managed fund's Anchor READMEs, the root README and `llms.txt` link to the Solidity
+  version and the guide.
+
 ## [2026-11-14] - Anchor v2 examples on Anchor 2.0.0-rc.4
 
 Anchor 2.0.0-rc.3 replaced v2's duplicate mutable account check with the borrows each

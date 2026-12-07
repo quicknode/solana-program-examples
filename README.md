@@ -91,6 +91,8 @@ A managed investment fund onchain, the equivalent of a mutual fund. Investors de
 
 [⚓ Anchor v1](./finance/managed-fund/anchor-v1) [⚓ Anchor v2](./finance/managed-fund/anchor) [💫 Quasar](./finance/managed-fund/quasar)
 
+Coming from Ethereum: the same fund [in Solidity](./finance/managed-fund/solidity), with [a guide to migrating it to Solana](./finance/managed-fund/solidity/MIGRATING-TO-SOLANA.md).
+
 📖 Book: Chapter 18, [*The Managed Fund*](https://solanabook.org)
 
 🎬 Video: [Building a Managed Fund](https://www.youtube.com/watch?v=G7z7xsDyoRk)

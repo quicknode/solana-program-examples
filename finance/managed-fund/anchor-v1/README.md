@@ -178,3 +178,7 @@ Shares are priced at the fund's net asset value: the total value of its recorded
 ### How does the manager operate the fund?
 
 `set_weight` reweights or retires an asset, `rebalance`, which anyone may call, trades the vaults back to those weights once prices drift past the fund's threshold, and a management fee accrues over time and is collected with `collect_fees`.
+
+### How do I move a fund like this from Ethereum to Solana?
+
+[`../solidity`](../solidity/) has the same fund written as Solidity contracts for any EVM chain, with tests that assert the same amounts as this program's. Its [MIGRATING-TO-SOLANA.md](../solidity/MIGRATING-TO-SOLANA.md) shows what each contract, mapping, allowance and check becomes in this program, and why.

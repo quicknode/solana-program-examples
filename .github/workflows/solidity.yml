@@ -1,0 +1,40 @@
+name: Solidity
+
+# The managed fund's Solidity version, kept beside the Anchor program for developers
+# migrating from Ethereum. Its tests assert the same amounts as the Anchor program's, and
+# MIGRATING-TO-SOLANA.md compares the two, so a change that breaks them should fail here.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "finance/managed-fund/solidity/**"
+      - ".github/workflows/solidity.yml"
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+    paths:
+      - "finance/managed-fund/solidity/**"
+      - ".github/workflows/solidity.yml"
+
+env:
+  # See https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  managed-fund-solidity:
+    name: Managed fund (Solidity)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: finance/managed-fund/solidity
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Hardhat 3 requires Node.js 22 or later.
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test

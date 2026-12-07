@@ -1,0 +1,21 @@
+{
+  "name": "managed-fund-solidity",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The managed fund example written for Ethereum and EVM chains, for comparison with the Solana programs beside it.",
+  "type": "module",
+  "scripts": {
+    "build": "hardhat build",
+    "test": "hardhat test solidity"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "forge-std": "github:foundry-rs/forge-std#v1.11.0",
+    "hardhat": "3.24.0",
+    "solc": "0.8.30"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.6.1",
+    "@pythnetwork/pyth-sdk-solidity": "4.3.1"
+  }
+}
