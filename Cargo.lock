@@ -29,40 +29,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "account-data-native-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-keypair",
- "solana-message 4.6.0",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-signer 3.0.1",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "account-data-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-system 0.5.0",
- "solana-keypair",
- "solana-message 4.6.0",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-signer 3.0.1",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -195,8 +161,8 @@ checksum = "6874cc1fc71379f3f75d0854e70bd131a5337fbf9ce827e892eecc4d26bbc3df"
 dependencies = [
  "anchor-derive-accounts",
  "bytemuck",
- "pinocchio 0.11.2",
- "pinocchio-system 0.6.1",
+ "pinocchio",
+ "pinocchio-system",
  "sha2 0.10.9",
  "solana-address 2.7.0",
  "solana-instruction 3.5.1",
@@ -255,7 +221,7 @@ dependencies = [
  "borsh 1.7.0",
  "bytemuck",
  "mpl-token-metadata",
- "pinocchio 0.11.2",
+ "pinocchio",
  "pinocchio-token",
  "pinocchio-token-2022",
  "solana-address 2.7.0",
@@ -557,20 +523,6 @@ name = "ascii"
 version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eab1c04a571841102f5345a8fc0f6bb3d31c315dec879b5c6e42e40ce7ffa34e"
-
-[[package]]
-name = "asm"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-address 2.7.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
 
 [[package]]
 name = "autocfg"
@@ -886,20 +838,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "checking-account-asm-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "solana-transaction-error 3.4.0",
-]
-
-[[package]]
 name = "checking-accounts-anchor-program-example"
 version = "0.1.0"
 dependencies = [
@@ -911,36 +849,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "checking-accounts-native-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "checking-accounts-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -948,41 +856,6 @@ checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
 dependencies = [
  "crypto-common 0.1.7",
  "inout",
-]
-
-[[package]]
-name = "close-account-native-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "close-account-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-pubkey",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-message 4.6.0",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-signer 3.0.1",
- "solana-system-interface 2.0.0",
- "solana-transaction",
 ]
 
 [[package]]
@@ -1091,40 +964,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
-name = "counter-solana-native"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "counter-solana-pinocchio"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-pubkey",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "counter_anchor"
 version = "0.1.0"
 dependencies = [
@@ -1172,50 +1011,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "create-account-asm-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "create-account-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-pubkey",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "create-account-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "create-system-account"
 version = "0.1.0"
 dependencies = [
@@ -1235,48 +1030,6 @@ dependencies = [
  "borsh 1.7.0",
  "solana-kite",
  "wincode",
-]
-
-[[package]]
-name = "create-token-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "mpl-token-metadata",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-token-interface",
-]
-
-[[package]]
-name = "cross-program-invocation-pinocchio-hand"
-version = "0.1.0"
-dependencies = [
- "pinocchio 0.10.2",
-]
-
-[[package]]
-name = "cross-program-invocation-pinocchio-lever"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
 ]
 
 [[package]]
@@ -1698,39 +1451,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "favorites-native"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "favorites-pinocchio"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-pubkey",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "feature-probe"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2054,46 +1774,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hello-solana-asm-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "hello-solana-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "hello-solana-program-pinocchio"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "hermit-abi"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2322,7 +2002,7 @@ dependencies = [
  "anchor-spl",
  "anchor-v2-testing",
  "borsh 1.7.0",
- "pinocchio 0.11.2",
+ "pinocchio",
  "solana-clock 3.2.1",
  "solana-kite",
  "solana-pubkey 4.3.0",
@@ -2562,7 +2242,7 @@ dependencies = [
  "anchor-v2-testing",
  "borsh 1.7.0",
  "mock-swap-router",
- "pinocchio 0.11.2",
+ "pinocchio",
  "solana-account 4.7.0",
  "solana-clock 3.2.1",
  "solana-kite",
@@ -2693,7 +2373,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nft-minter"
+name = "multiple-extensions"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
@@ -2705,23 +2385,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "nft-minter-program"
+name = "nft-minter"
 version = "0.1.0"
 dependencies = [
+ "anchor-lang",
+ "anchor-spl",
+ "anchor-v2-testing",
  "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "mpl-token-metadata",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-associated-token-account-interface",
- "spl-token-interface",
+ "solana-kite",
+ "wincode",
 ]
 
 [[package]]
@@ -2937,26 +2609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pda-mint-authority-native-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "mpl-token-metadata",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-associated-token-account-interface",
- "spl-token-interface",
-]
-
-[[package]]
 name = "pda-rent-payer"
 version = "0.1.0"
 dependencies = [
@@ -2964,39 +2616,6 @@ dependencies = [
  "anchor-v2-testing",
  "solana-kite",
  "wincode",
-]
-
-[[package]]
-name = "pda-rent-payer-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-pubkey",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "pda-rent-payer-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
 ]
 
 [[package]]
@@ -3026,7 +2645,7 @@ dependencies = [
  "anchor-v2-testing",
  "borsh 1.7.0",
  "mock_price_feed",
- "pinocchio 0.11.2",
+ "pinocchio",
  "solana-clock 3.2.1",
  "solana-kite",
  "solana-sysvar 3.1.1",
@@ -3043,75 +2662,15 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pinocchio"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8afe4f39c0e25cc471b35b89963312791a5162d45a86578cbeaad9e5e7d1b3b"
-
-[[package]]
-name = "pinocchio"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c06810dac15a4ef83d3dabdb4f2f22fb39c9adff669cd2781da4f716510a647c"
-dependencies = [
- "solana-account-view 1.0.0",
- "solana-address 2.7.0",
- "solana-define-syscall 4.0.1",
- "solana-instruction-view 1.0.0",
- "solana-program-error 3.0.1",
-]
-
-[[package]]
-name = "pinocchio"
 version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cababcb62a2e739c7078ae16eda02789a6e3edd21bbdded864e85c38a7914d"
 dependencies = [
- "solana-account-view 2.0.0",
+ "solana-account-view",
  "solana-address 2.7.0",
  "solana-define-syscall 5.3.0",
- "solana-instruction-view 2.1.0",
+ "solana-instruction-view",
  "solana-program-error 3.0.1",
-]
-
-[[package]]
-name = "pinocchio-log"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd11022408f312e6179ece321c1f7dc0d1b2aa7765fddd39b2a7378d65a899e8"
-dependencies = [
- "pinocchio-log-macro",
-]
-
-[[package]]
-name = "pinocchio-log-macro"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69fb52edb3c5736b044cc462b0957b9767d0f574d138f4e2761438c498a4b467"
-dependencies = [
- "quote",
- "regex",
- "syn 1.0.109",
-]
-
-[[package]]
-name = "pinocchio-pubkey"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb0225638cadcbebae8932cb7f49cb5da7c15c21beb19f048f05a5ca7d93f065"
-dependencies = [
- "five8_const 0.1.4",
- "pinocchio 0.9.3",
- "sha2-const-stable",
-]
-
-[[package]]
-name = "pinocchio-system"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24044a0815753862b558e179e78f03f7344cb755de48617a09d7d23b50883b6c"
-dependencies = [
- "pinocchio 0.10.2",
- "solana-address 2.7.0",
 ]
 
 [[package]]
@@ -3120,7 +2679,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3ae2ee67b42e2ac797dd88312da473c895660e270d8093e0ba2749b885b5778"
 dependencies = [
- "pinocchio 0.11.2",
+ "pinocchio",
  "solana-address 2.7.0",
 ]
 
@@ -3130,9 +2689,9 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "825f59c8348e5c2d3fd56432ef927f5819542b3b05fae4f5b6869801113e775e"
 dependencies = [
- "solana-account-view 2.0.0",
+ "solana-account-view",
  "solana-address 2.7.0",
- "solana-instruction-view 2.1.0",
+ "solana-instruction-view",
  "solana-program-error 3.0.1",
 ]
 
@@ -3142,9 +2701,9 @@ version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57dbab5718ab6ae446b2217c47598fabd29173a09bd32b05344f031739db92b8"
 dependencies = [
- "solana-account-view 2.0.0",
+ "solana-account-view",
  "solana-address 2.7.0",
- "solana-instruction-view 2.1.0",
+ "solana-instruction-view",
  "solana-program-error 3.0.1",
 ]
 
@@ -3254,85 +2813,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "processing-instructions-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "processing-instructions-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "program-derived-addresses-native-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "program-derived-addresses-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "program-derived-addresses-program"
 version = "0.1.0"
 dependencies = [
@@ -3352,7 +2832,7 @@ dependencies = [
  "anchor-v2-testing",
  "borsh 1.7.0",
  "mock_price_feed_prop_amm",
- "pinocchio 0.11.2",
+ "pinocchio",
  "solana-clock 3.2.1",
  "solana-kite",
  "solana-sysvar 3.1.1",
@@ -3549,38 +3029,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "realloc-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "realloc-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3626,23 +3074,6 @@ dependencies = [
  "anchor-v2-testing",
  "solana-kite",
  "wincode",
-]
-
-[[package]]
-name = "rent_pinocchio_program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-log",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
 ]
 
 [[package]]
@@ -3931,16 +3362,6 @@ dependencies = [
  "solana-address 2.7.0",
  "solana-program-error 3.0.1",
  "solana-program-memory 3.1.0",
-]
-
-[[package]]
-name = "solana-account-view"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f37ca34c37f92ee341b73d5ce7c8ef5bb38e9a87955b4bd343c63fa18b149215"
-dependencies = [
- "solana-address 2.7.0",
- "solana-program-error 3.0.1",
 ]
 
 [[package]]
@@ -4571,23 +3992,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "solana-example-mocks"
-version = "4.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0eb265ff95e28eceda117e2e3d2d2a611ecbbfe911dfeeeecd1521814540ffab"
-dependencies = [
- "serde",
- "serde_derive",
- "solana-hash 4.6.0",
- "solana-instruction 3.5.1",
- "solana-nonce 3.3.0",
- "solana-pubkey 4.3.0",
- "solana-sdk-ids 3.1.0",
- "solana-system-interface 3.3.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "solana-feature-gate-interface"
 version = "2.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4781,23 +4185,11 @@ dependencies = [
 
 [[package]]
 name = "solana-instruction-view"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60147e4d0a4620013df40bf30a86dd299203ff12fcb8b593cd51014fce0875d8"
-dependencies = [
- "solana-account-view 1.0.0",
- "solana-address 2.7.0",
- "solana-define-syscall 4.0.1",
- "solana-program-error 3.0.1",
-]
-
-[[package]]
-name = "solana-instruction-view"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ab7a27d0c4214b9f7389c3dd00b68c93093a67f1dcc5b7893aebe299bbcbb47"
 dependencies = [
- "solana-account-view 2.0.0",
+ "solana-account-view",
  "solana-address 2.7.0",
  "solana-define-syscall 5.3.0",
  "solana-program-error 3.0.1",
@@ -5317,53 +4709,6 @@ dependencies = [
  "solana-slot-history 3.2.0",
  "solana-stable-layout 3.0.1",
  "solana-sysvar 3.1.1",
- "solana-sysvar-id 3.1.0",
-]
-
-[[package]]
-name = "solana-program"
-version = "4.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "778f08fb0eaf52c9a3bef2978247f7fab0ccfddc44cfddb936d5ad9f98ede886"
-dependencies = [
- "memoffset",
- "solana-account-info 3.1.1",
- "solana-big-mod-exp 3.0.0",
- "solana-blake3-hasher 3.1.0",
- "solana-borsh 3.0.2",
- "solana-clock 3.2.1",
- "solana-cpi 3.1.0",
- "solana-define-syscall 5.3.0",
- "solana-epoch-rewards 3.2.0",
- "solana-epoch-schedule 3.3.0",
- "solana-epoch-stake",
- "solana-example-mocks 4.0.0",
- "solana-fee-calculator 3.3.0",
- "solana-hash 4.6.0",
- "solana-instruction 3.5.1",
- "solana-instruction-error",
- "solana-instructions-sysvar 3.0.0",
- "solana-keccak-hasher 3.1.0",
- "solana-last-restart-slot 3.2.0",
- "solana-msg 3.1.0",
- "solana-native-token 3.0.0",
- "solana-program-entrypoint 3.1.1",
- "solana-program-error 3.0.1",
- "solana-program-memory 3.1.0",
- "solana-program-option 3.1.0",
- "solana-program-pack 3.1.0",
- "solana-pubkey 4.3.0",
- "solana-rent 4.4.0",
- "solana-sdk-ids 3.1.0",
- "solana-secp256k1-recover 3.3.1",
- "solana-serde-varint 3.0.1",
- "solana-serialize-utils 3.1.2",
- "solana-sha256-hasher 3.1.0",
- "solana-short-vec 3.3.0",
- "solana-slot-hashes 3.2.0",
- "solana-slot-history 3.2.0",
- "solana-stable-layout 3.0.1",
- "solana-sysvar 4.2.0",
  "solana-sysvar-id 3.1.0",
 ]
 
@@ -6285,8 +5630,6 @@ checksum = "0214d668b0aab7a64b49e43b7947307985fca4e03d3ef880cd8ee43f52f13a34"
 dependencies = [
  "base64 0.22.1",
  "bincode",
- "bytemuck",
- "bytemuck_derive",
  "lazy_static",
  "serde",
  "serde_derive",
@@ -7266,93 +6609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "token-2022-default-account-state-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-associated-token-account-interface",
- "spl-token-2022-interface",
- "spl-token-interface",
-]
-
-[[package]]
-name = "token-2022-mint-close-authority-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-token-2022-interface",
-]
-
-[[package]]
-name = "token-2022-multiple-extensions-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-token-2022-interface",
-]
-
-[[package]]
-name = "token-2022-non-transferable-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-token-2022-interface",
-]
-
-[[package]]
-name = "token-2022-transfer-fees-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-token-2022-interface",
-]
-
-[[package]]
 name = "token-minter"
 version = "0.1.0"
 dependencies = [
@@ -7362,26 +6618,6 @@ dependencies = [
  "borsh 1.7.0",
  "solana-kite",
  "wincode",
-]
-
-[[package]]
-name = "token-minter-native-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "mpl-token-metadata",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-associated-token-account-interface",
- "spl-token-interface",
 ]
 
 [[package]]
@@ -7536,37 +6772,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "transfer-sol-pinocchio-program"
-version = "0.1.0"
-dependencies = [
- "litesvm",
- "pinocchio 0.10.2",
- "pinocchio-system 0.5.0",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
-name = "transfer-sol-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
-]
-
-[[package]]
 name = "transfer-switch"
 version = "0.1.0"
 dependencies = [
@@ -7591,26 +6796,6 @@ dependencies = [
  "borsh 1.7.0",
  "solana-kite",
  "wincode",
-]
-
-[[package]]
-name = "transfer-tokens-program"
-version = "0.1.0"
-dependencies = [
- "borsh 1.7.0",
- "borsh-derive 1.7.0",
- "litesvm",
- "mpl-token-metadata",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-native-token 3.0.0",
- "solana-program 3.0.0",
- "solana-program 4.0.0",
- "solana-pubkey 4.3.0",
- "solana-system-interface 2.0.0",
- "solana-transaction",
- "spl-associated-token-account-interface",
- "spl-token-interface",
 ]
 
 [[package]]

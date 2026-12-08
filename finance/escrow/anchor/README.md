@@ -10,7 +10,7 @@ This Solana [program](https://solana.com/docs/terminology#program) is an **escro
 
 For example: Alice offers 250 USDC and wants 1 TSLAx in return. The program holds Alice's USDC in a vault until someone delivers the TSLAx, then releases both sides in a single transaction. Neither party can take the other's tokens and run, and there is no spread or middleman fee on the swap.
 
-See also the [native](../native/) and [Quasar](../quasar/) variants of the same program.
+See also the [Quasar](../quasar/) variant of the same program.
 
 ## Accounts and PDAs
 

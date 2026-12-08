@@ -1,6 +1,6 @@
 # Example README template
 
-Copy this structure for every example's framework directory (`anchor/`, `quasar/`, `native/`, etc.). Replace the placeholder text; delete sections that genuinely do not apply.
+Copy this structure for every example's framework directory (`anchor/`, `anchor-v1/`, `quasar/`). Replace the placeholder text; delete sections that genuinely do not apply.
 
 ## Conventions
 

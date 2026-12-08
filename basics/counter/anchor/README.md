@@ -6,7 +6,7 @@
 > no prebuilt binary for this pre-release). The Anchor v1 version of this example is in
 > [`../anchor-v1`](../anchor-v1/).
 
-Increment a global counter stored in a [PDA](https://solana.com/docs/terminology#program-derived-address-pda). [Anchor](https://solana.com/docs/terminology#anchor) adds an explicit `initialize_counter` handler that the native variant handles differently.
+Increment a global counter stored in a [PDA](https://solana.com/docs/terminology#program-derived-address-pda). An explicit `initialize_counter` [instruction handler](https://solana.com/docs/terminology#instruction-handler) creates the counter before [Anchor](https://solana.com/docs/terminology#anchor) can increment it.
 
 See also: the [repository catalog](../../../README.md).
 
