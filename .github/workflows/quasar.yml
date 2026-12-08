@@ -202,10 +202,19 @@ jobs:
             fi
 
             # Build every program first. The 0.1.0 CLI generates the IDL and
-            # clients before compiling and runs `cargo metadata --locked`, so
-            # a lockfile must exist before the first `quasar build`.
+            # clients before compiling and runs `cargo metadata --locked`
+            # against the project's committed Cargo.lock. A missing lockfile
+            # is an error rather than something to generate here: generating
+            # one resolves dependencies fresh, which is the drift committing
+            # it exists to stop.
             for d in "${prog_dirs[@]}"; do
-              if ! ( cd "$d" && cargo generate-lockfile && quasar build ); then
+              if [ ! -f "$d/Cargo.lock" ]; then
+                echo "::error::$d has no Cargo.lock; run \`cargo generate-lockfile\` there and commit it"
+                echo "$project: $d has no Cargo.lock" >> $GITHUB_WORKSPACE/failed_projects.txt
+                cd - > /dev/null
+                return 1
+              fi
+              if ! ( cd "$d" && quasar build ); then
                 echo "::error::quasar build failed for $project ($d)"
                 echo "$project: quasar build failed with $solana_version" >> $GITHUB_WORKSPACE/failed_projects.txt
                 cd - > /dev/null

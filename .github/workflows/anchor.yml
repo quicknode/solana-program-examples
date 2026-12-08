@@ -8,14 +8,12 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
-  # These projects have no committed Cargo.lock (.gitignore ignores **/*/Cargo.lock),
-  # so their transitive dependencies resolve fresh on every run and can break with
-  # nobody touching the code. Dependabot does not cover them either: it is configured
-  # for directory "/", which is the root workspace, and the per-project anchor/ workspaces are
-  # what `anchor build` actually resolves. A weekly
-  # build catches that drift on a cadence instead of at whatever unrelated pull request
-  # happens to touch these files next. The analyze step already treats a scheduled run
-  # as "build everything".
+  # Every project commits its Cargo.lock, so a run builds the same dependency
+  # versions as the last one. What can still move underneath an untouched project
+  # is the toolchain: the Solana CLI, anchor-cli and the GitHub runner image. A
+  # weekly build catches that on a cadence instead of at whatever unrelated pull
+  # request happens to touch these files next. The analyze step already treats a
+  # scheduled run as "build everything".
   schedule:
     - cron: '0 3 * * 1'
 
