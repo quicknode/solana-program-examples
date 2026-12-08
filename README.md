@@ -36,7 +36,7 @@ Yes. "Program" is Solana's term for what other chains call a smart contract: cod
 
 ### Which framework should I use to write a Solana program?
 
-[Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three encourage safe defaults.
+[Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three encourage programmers to add the essential checks to each instruction handler.
 
 ### How do I build an escrow on Solana?
 
