@@ -152,6 +152,17 @@ jobs:
       failed_projects: ${{ steps.set-failed.outputs.failed_projects }}
     steps:
       - uses: actions/checkout@v5
+      # Rust 1.99, not the runner's stable. From Rust 1.100, Cargo always uses its
+      # new build-dir layout, which puts each package's intermediate artifacts in
+      # target/<profile>/build/<package>/<hash>/out/ and no longer creates the
+      # flat target/<profile>/deps/. The quasar-cli rev pinned below builds the
+      # IDL by linking a runner against the program's rlib with
+      # `-L dependency=<rlib dir>/deps`, so under 1.100 every `quasar build`
+      # fails with "can't find crate for `quasar_lang`". Drop this pin when the
+      # quasar-cli rev moves to one that finds dependencies another way.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.9
       - name: Configure sccache
