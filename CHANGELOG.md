@@ -18,6 +18,10 @@ CI builds are now repeatable: nothing a workflow uses changes unless a commit he
 - Node is exact: 26.13.1 in the Anchor workflows (it was `lts/*`) and 20.20.2 in the TypeScript
   workflow (it was `20`).
 - sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
+- A change to `rust-toolchain.toml` builds every Anchor v1, Anchor v2 and Quasar project, on a
+  pull request and on the push to `main`, as a change to the workflow file already did on a pull
+  request. A push to `main` that changes the workflow file now builds everything too; before, it
+  only built projects whose own files changed, so it built nothing.
 
 ## [2026-12-08] - README banner and book graphic
 

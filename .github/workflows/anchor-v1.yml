@@ -52,6 +52,8 @@ jobs:
               - added|modified: '**/anchor-v1/**'
             workflow:
               - added|modified: '.github/workflows/anchor-v1.yml'
+              # The Rust every job builds with: a toolchain change is a change to every project.
+              - added|modified: 'rust-toolchain.toml'
       - name: Analyze Changes
         id: analyze
         run: |
@@ -105,9 +107,11 @@ jobs:
             # Workflow file changed or schedule — build everything
             projects=$(get_projects)
           elif [[ "${{ github.event_name }}" == "push" ]]; then
-            # On push, only build projects with changes since parent commit
+            # On push, only build projects with changes since parent commit, unless
+            # the commit changed this workflow or rust-toolchain.toml: those change
+            # how every project builds, so build everything, as a pull request does.
             mapfile -t changed_files < <(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-            if [ ${#changed_files[@]} -eq 0 ]; then
+            if [ ${#changed_files[@]} -eq 0 ] || printf '%s\n' "${changed_files[@]}" | grep -qxE '\.github/workflows/anchor-v1\.yml|rust-toolchain\.toml'; then
               projects=$(get_projects)
             else
               projects=$(filter_by_changes "$(get_projects)" "${changed_files[@]}")
