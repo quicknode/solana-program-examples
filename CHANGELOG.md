@@ -19,6 +19,15 @@ CI builds are now repeatable: nothing a workflow uses changes unless a commit he
   workflow (it was `20`).
 - sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
 
+## [2026-12-08] - README banner and book graphic
+
+- A new banner in the Quicknode book's type: the Quicknode mark, the title in Inter Display
+  Light, and a byline naming the three frameworks. It is
+  `assets/quicknode-solana-program-examples-banner.png`; `assets/banner.png` is gone.
+- The book section shows the hardcover, at full width, in place of the small flat cover. The
+  image is `assets/building-financial-software-on-solana.jpg`; `assets/book-cover.png` is gone.
+- The book section links the hardcover on Amazon as well as the paperback.
+
 ## [2026-12-08] - Quasar CI on Rust 1.99
 
 - The Quasar build job pins Rust 1.99.0. Rust 1.100 always uses Cargo's new build-dir layout,
