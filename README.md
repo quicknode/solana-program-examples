@@ -2,9 +2,9 @@
 
 ![Quicknode Solana Program Examples: the definitive set of working Solana programs, in Anchor v1, Anchor v2 and Quasar](assets/quicknode-solana-program-examples-banner.png)
 
-_The largest actively maintained set of Solana programs ('smart contracts') on the internet._
+_The largest actively maintained set of Solana program examples ('smart contract' examples) on the internet._
 
-**57 examples, 166 implementations across Anchor v1, Anchor v2 and Quasar, over 1,000 tests, and 71 Kani model checks.** The same program is written in each framework so you can compare them side by side, every example builds and passes its tests in CI, and the examples are kept on current versions of Anchor and Quasar.
+Every Solana example program here is a working, tested smart contract example, from a first counter and escrow to lending, AMMs, order books and perpetual futures. The same program is written in each framework so you can compare them side by side, every example builds and passes its tests in CI, and the examples are kept on current versions of Anchor and Quasar.
 
 [![Anchor v1](../../actions/workflows/anchor-v1.yml/badge.svg)](../../actions/workflows/anchor-v1.yml) [![Anchor v2](../../actions/workflows/anchor.yml/badge.svg)](../../actions/workflows/anchor.yml) [![Quasar](../../actions/workflows/quasar.yml/badge.svg)](../../actions/workflows/quasar.yml)
 
