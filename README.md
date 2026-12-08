@@ -1,6 +1,6 @@
 # Solana Program Examples
 
-![Quicknode Solana Program Examples](assets/banner.png?v=1)
+![Quicknode Solana Program Examples: the definitive set of working Solana programs, in Anchor v1, Anchor v2 and Quasar](assets/quicknode-solana-program-examples-banner.png)
 
 _The largest actively maintained set of Solana programs ('smart contracts') on the internet._
 
@@ -16,11 +16,9 @@ Each example is available in one or more of the following frameworks, the three 
 
 ## Learn how these programs work
 
-<a href="https://solanabook.org"><img src="assets/book-cover.png" alt="Building Financial Software on Solana, by Mike MacCana" width="200" align="left"></a>
+<a href="https://solanabook.org"><img src="assets/building-financial-software-on-solana.jpg" alt="Building Financial Software on Solana, by Mike MacCana: the definitive guide to creating financial products on Solana. Free to read at solanabook.org, and available at Amazon and Barnes &amp; Noble."></a>
 
-[Building Financial Software on Solana](https://solanabook.org) walks through every finance program here: the market design behind it, the attacks it defends against, and the code. [Download it free](https://solanabook.org), or buy the paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95), [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819) and independent booksellers.
-
-<br clear="left">
+[Building Financial Software on Solana](https://solanabook.org) walks through every finance program here: the market design behind it, the attacks it defends against, and the code. [Download it free](https://solanabook.org), or buy the hardcover from [Amazon](https://www.amazon.com/dp/B0HTWV6YHP), or the paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95), [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819) and independent booksellers.
 
 ## Getting started
 
