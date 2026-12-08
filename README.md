@@ -38,8 +38,6 @@ Yes. "Program" is Solana's term for what other chains call a smart contract: cod
 
 [Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three generate the account checks (owner, signer, type, PDA seeds) that hand-written programs most often get wrong.
 
-That is why this repository only ships those three. Lower-level options such as Pinocchio, native Rust or assembly mean writing every one of those checks yourself, and a single missed check is usually a critical vulnerability. The code is also much harder to read, so reviewers are less likely to catch the missing check. The compute they save rarely matters as much as the bugs they invite, and only a small number of teams have the experience and audit budget to write and review programs at that level.
-
 ### How do I build an escrow on Solana?
 
 Start with the [escrow example](./finance/escrow/anchor/), the best first finance program to learn: one state PDA, one vault, and three instruction handlers that swap two tokens atomically. There is also a [30-minute video walkthrough](https://www.youtube.com/watch?v=B5eBWWQfQuM) building it from scratch.
