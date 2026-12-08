@@ -27,6 +27,10 @@ excluded them, so each CI run resolved dependencies fresh, and the weekly Anchor
   moves to 0.18.3 in one change later.
 - The Quasar workflow no longer runs `cargo generate-lockfile` before `quasar build`; a project
   without a committed lockfile fails with an error that says so.
+- The ten transfer-hook Anchor lockfiles resolve `five8` 1.0 and `five8_const` 1.0 against
+  `five8_core` 1.0. Generated with LiteSVM held at 0.18.2, they had picked `five8_core` 0.1.2,
+  which `five8`'s `>=0.1.1, <2` range allows but which implements `std::error::Error` for
+  `DecodeError` only behind its `std` feature, so `solana-keypair` 3.1.2 failed to compile.
 
 ## [2026-11-30] - Anchor v1, Anchor v2 and Quasar only
 
