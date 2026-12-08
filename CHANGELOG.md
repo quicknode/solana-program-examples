@@ -4,6 +4,21 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-08] - CI pins every toolchain
+
+CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
+
+- `rust-toolchain.toml` at the repository root names Rust 1.99.0 with clippy and rustfmt. Every
+  workflow job that compiles Rust installs it with `rustup toolchain install`, in place of
+  `dtolnay/rust-toolchain@stable` or the runner image's own Rust, which GitHub moves to each new
+  stable release. The Quasar build job's separate 1.99.0 pin is gone; the file explains why 1.99.
+- Every job runs on `ubuntu-26.04` rather than `ubuntu-latest`.
+- Every action is pinned to a commit SHA, with its tag in a comment. Dependabot's existing
+  `github-actions` updates propose new SHAs as pull requests.
+- Node is exact: 26.13.1 in the Anchor workflows (it was `lts/*`) and 20.20.2 in the TypeScript
+  workflow (it was `20`).
+- sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
+
 ## [2026-12-08] - README banner and book graphic
 
 - A new banner in the Quicknode book's type: the Quicknode mark, the title in Inter Display

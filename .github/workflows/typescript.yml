@@ -16,13 +16,13 @@ env:
 jobs:
   biome:
     name: Biome check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 20.20.2
           cache: pnpm
       # --frozen-lockfile: fail if pnpm-lock.yaml is out of date
       # --ignore-workspace: only install root deps, not all 94 subprojects
@@ -36,16 +36,16 @@ jobs:
   # committed IDL, offline, with no validator.
   managed-fund-app:
     name: Managed fund app
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: finance/managed-fund/anchor/app
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 20.20.2
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run verify

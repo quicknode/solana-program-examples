@@ -51,7 +51,7 @@ jobs:
   # catches model regressions without paying for the full model check.
   unit-tests:
     name: Proof unit tests (${{ matrix.program }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +66,9 @@ jobs:
           - prop-amm
           - options
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       # Each Kani crate declares its own `[workspace]`, so the repository-wide
       # `cargo fmt` and `cargo clippy` jobs in rust.yml never see it. Lint here
       # instead, or these crates drift.
@@ -90,7 +89,7 @@ jobs:
   verify:
     name: Kani proofs (${{ matrix.program }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Every crate's harnesses complete in under ~3 minutes. A harness whose bounds
     # make the solver blow up otherwise runs into the runner's 6-hour hard
     # limit and surfaces as an easy-to-miss "cancelled" run (this happened:
@@ -111,8 +110,11 @@ jobs:
           - prop-amm
           - options
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Run Kani
-        uses: model-checking/kani-github-action@v1
+        uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
         with:
           working-directory: finance/${{ matrix.program }}/kani-proofs
+          # Exact, not the action's default of "latest", so a Kani release cannot change
+          # what this job proves without a commit here.
+          kani-version: '0.68.0'

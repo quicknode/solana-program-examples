@@ -8,12 +8,12 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
-  # Every project commits its Cargo.lock, so a run builds the same dependency
-  # versions as the last one. What can still move underneath an untouched project
-  # is the toolchain: the Solana CLI, anchor-cli and the GitHub runner image. A
-  # weekly build catches that on a cadence instead of at whatever unrelated pull
-  # request happens to touch these files next. The analyze step already treats a
-  # scheduled run as "build everything".
+  # Every input is pinned: each project commits its Cargo.lock, rust-toolchain.toml names the
+  # Rust, the Solana CLI and anchor-cli are exact versions, the runner image is ubuntu-26.04 and
+  # every action is a commit SHA. What still moves underneath an untouched project is the
+  # runner image's weekly refresh, which GitHub applies to a pinned image too. A weekly build
+  # catches that on a cadence instead of at whatever unrelated pull request happens to touch
+  # these files next. The analyze step already treats a scheduled run as "build everything".
   schedule:
     - cron: '0 5 * * 1'
 
@@ -31,7 +31,7 @@ env:
 jobs:
   changes:
     name: changes (Anchor v1)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: read
     outputs:
@@ -39,10 +39,10 @@ jobs:
       total_projects: ${{ steps.analyze.outputs.total_projects }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 2
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: changes
         if: github.event_name == 'pull_request'
         with:
@@ -155,7 +155,7 @@ jobs:
   build-and-test:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -164,15 +164,19 @@ jobs:
     outputs:
       failed_projects: ${{ steps.set-failed.outputs.failed_projects }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        with:
+          version: v0.21.0
       - name: Configure sccache
         run: |
           echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
           echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -180,7 +184,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       # Replaces heyAyushh/setup-anchor@v4.999. That action's version-detection step
       # runs `anchor --version | awk '{print $2}'` and writes the result straight to
       # $GITHUB_OUTPUT. `anchor --version` now prints more than one line, so the value
@@ -188,9 +192,9 @@ jobs:
       # job before any project is built. These steps install the toolchain directly
       # (Solana via the Anza installer, the Anchor CLI from crates.io) and read the
       # version from the first line only.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: lts/*
+          node-version: 26.13.1
       # Fetched from the GitHub release rather than release.anza.xyz: that host
       # has no usable artefact for parts of the 4.x line (the beta channel
       # returned a 404 for v4.0), and the release asset is a plain
@@ -209,7 +213,7 @@ jobs:
           tar -xjf /tmp/solana-release.tar.bz2 -C "$HOME/.local/share/solana-release" --strip-components=1
           echo "$HOME/.local/share/solana-release/bin" >> "$GITHUB_PATH"
       - name: Cache Anchor toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/anchor
@@ -355,9 +359,9 @@ jobs:
     name: summary (Anchor v1)
     needs: [changes, build-and-test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Create job summary
         run: |
           echo "## Anchor v1 Workflow Summary" >> $GITHUB_STEP_SUMMARY

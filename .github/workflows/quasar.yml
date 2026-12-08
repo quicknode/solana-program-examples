@@ -24,7 +24,7 @@ env:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: read
     outputs:
@@ -32,10 +32,10 @@ jobs:
       total_projects: ${{ steps.analyze.outputs.total_projects }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 2
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: changes
         if: github.event_name == 'pull_request'
         with:
@@ -142,7 +142,7 @@ jobs:
   build-and-test:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -151,26 +151,20 @@ jobs:
     outputs:
       failed_projects: ${{ steps.set-failed.outputs.failed_projects }}
     steps:
-      - uses: actions/checkout@v5
-      # Rust 1.99, not the runner's stable. From Rust 1.100, Cargo always uses its
-      # new build-dir layout, which puts each package's intermediate artifacts in
-      # target/<profile>/build/<package>/<hash>/out/ and no longer creates the
-      # flat target/<profile>/deps/. The quasar-cli rev pinned below builds the
-      # IDL by linking a runner against the program's rlib with
-      # `-L dependency=<rlib dir>/deps`, so under 1.100 every `quasar build`
-      # fails with "can't find crate for `quasar_lang`". Drop this pin when the
-      # quasar-cli rev moves to one that finds dependencies another way.
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # rust-toolchain.toml holds Rust at 1.99 for quasar-cli; it says why.
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        with:
+          version: v0.21.0
       - name: Configure sccache
         run: |
           echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
           echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -276,7 +270,7 @@ jobs:
 
           chmod +x build_and_test.sh
       - name: Setup Solana Stable
-        uses: heyAyushh/setup-solana@v5.9
+        uses: heyAyushh/setup-solana@667aa7cbe39ba7d585e752a99fb8918c870d1bac # v5.9
         with:
           # Pin an exact version rather than a tag like "stable", which setup-solana resolves via the GitHub API (can fail with 429).
           solana-cli-version: 3.1.14
@@ -327,14 +321,13 @@ jobs:
   lint:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -370,9 +363,9 @@ jobs:
   summary:
     needs: [changes, build-and-test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Create job summary
         run: |
           echo "## Quasar Workflow Summary" >> $GITHUB_STEP_SUMMARY
