@@ -20,6 +20,8 @@ Each example is available in one or more of the 3 [main frameworks](https://x.co
 
 [Building Financial Software on Solana](https://solanabook.org) walks through every finance program here: the market design behind it, the attacks it defends against, and the code. [Download it free](https://solanabook.org), or buy the hardcover from [Amazon](https://www.amazon.com/dp/B0HTWV6YHP), or the paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95), [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819) and independent booksellers.
 
+There are also video walkthroughs of building the [escrow](https://www.youtube.com/watch?v=B5eBWWQfQuM), the [order book exchange](https://www.youtube.com/watch?v=ioFkpaKHXgg), the [managed fund](https://www.youtube.com/watch?v=G7z7xsDyoRk) and the [betting market](https://www.youtube.com/watch?v=jE3-IA1FBs0).
+
 ## Getting started
 
 New to Solana? Go straight to [Escrow](#escrow), the best first program to learn.
@@ -41,10 +43,6 @@ Yes. "Program" is Solana's term for what other chains call a smart contract: cod
 ### Do these examples work with Solana transaction v1?
 
 Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions fit in a single transaction instead of being split across several and bundled together. Every Anchor v1 and Anchor v2 example's tests send their transactions as v1, and the programs themselves read those transactions as is: programs don't need to change their format for transaction v1.
-
-### What is the best way to learn Solana finance programming?
-
-Work through the [finance examples](#financial-software-defi) in order of complexity: [escrow](./finance/escrow/anchor/), then [token swap AMM](./finance/token-swap/anchor/), [order book](./finance/order-book/anchor/), [lending](./finance/lending/anchor/), and [perpetual futures](./finance/perpetual-futures/anchor/). Each README explains the financial mechanics in plain terms before the code.
 
 ### Are these examples production-ready?
 
