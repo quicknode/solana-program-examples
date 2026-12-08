@@ -10,9 +10,9 @@ _The largest actively maintained set of Solana programs ('smart contracts') on t
 
 Each example is available in one or more of the 3 [main frameworks](https://x.com/redacted_noah/status/2125671969446375836):
 
-- [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`. Install with `avm install 1.2.1 && avm use 1.2.1`, build with `anchor build`, test with `anchor test`.
-- [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/`, alongside the v1 copy of the same example, and builds on the release candidate: install with `cargo install anchor-cli --version 2.0.0-rc.4 --locked`, then the same `anchor build` / `anchor test`.
-- [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Build with `quasar build`, test with `quasar test`.
+- [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`.
+- [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/` and builds on the release candidate.
+- [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Lives in `quasar/`.
 
 ## Learn how these programs work
 
@@ -47,10 +47,6 @@ Start with the [escrow example](./finance/escrow/anchor/), the best first financ
 ### Do these examples work with Solana transaction v1?
 
 Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions fit in a single transaction instead of being split across several and bundled together. Every Anchor v1 and Anchor v2 example's tests send their transactions as v1, and the programs themselves read those transactions as is: programs don't need to change their format for transaction v1.
-
-### Is there a book that explains these programs?
-
-Yes. [Building Financial Software on Solana](https://solanabook.org) gives each finance program here its own chapter, covering the market design, the attacks it defends against, and the code, after a first part on Solana's building blocks and the concepts all financial software shares: integer arithmetic for money, oracles, and how attackers take funds. It is [free to download](https://solanabook.org) and in paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95) and [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819).
 
 ### How do I test a Solana program without running a validator?
 
