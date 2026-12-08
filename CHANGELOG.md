@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-08] - Quasar CI on Rust 1.99
+
+- The Quasar build job pins Rust 1.99.0. Rust 1.100 always uses Cargo's new build-dir layout,
+  which has no flat `target/<profile>/deps/`. The pinned `quasar-cli` links its IDL runner
+  against that directory, so every `quasar build` failed with "can't find crate for
+  `quasar_lang`".
+- The order book's `place_order` iterates `plan.fills` directly instead of by index, which
+  Rust 1.100's clippy rejects as `needless_range_loop`.
+
 ## [2026-12-08] - Committed lockfiles, LiteSVM pinned to 0.18.2
 
 Every Cargo workspace now commits its `Cargo.lock` (180 of them: one per Anchor v2, Anchor v1 and
