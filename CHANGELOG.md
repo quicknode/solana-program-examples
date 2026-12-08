@@ -7,7 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [2026-12-08] - README banner and book graphic
 
 - A new banner in the Quicknode book's type: the Quicknode mark, the title in Inter Display
-  Light, and a byline naming the three frameworks.
+  Light, and a byline naming the three frameworks. It is
+  `assets/quicknode-solana-program-examples-banner.png`; `assets/banner.png` is gone.
 - The book section shows the hardcover, at full width, in place of the small flat cover. The
   image is `assets/building-financial-software-on-solana.jpg`; `assets/book-cover.png` is gone.
 - The book section links the hardcover on Amazon as well as the paperback.

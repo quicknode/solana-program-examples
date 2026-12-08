@@ -1,6 +1,6 @@
 # Solana Program Examples
 
-![Quicknode Solana Program Examples: the definitive set of working Solana programs, in Anchor v1, Anchor v2 and Quasar](assets/banner.png?v=2)
+![Quicknode Solana Program Examples: the definitive set of working Solana programs, in Anchor v1, Anchor v2 and Quasar](assets/quicknode-solana-program-examples-banner.png)
 
 _The largest actively maintained set of Solana programs ('smart contracts') on the internet._
 
