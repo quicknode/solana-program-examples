@@ -38,10 +38,6 @@ Yes. "Program" is Solana's term for what other chains call a smart contract: cod
 
 [Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three encourage programmers to add the essential checks to each instruction handler.
 
-### How do I build an escrow on Solana?
-
-Start with the [escrow example](./finance/escrow/anchor/), the best first finance program to learn: one state PDA, one vault, and three instruction handlers that swap two tokens atomically. There is also a [30-minute video walkthrough](https://www.youtube.com/watch?v=B5eBWWQfQuM) building it from scratch.
-
 ### Do these examples work with Solana transaction v1?
 
 Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions fit in a single transaction instead of being split across several and bundled together. Every Anchor v1 and Anchor v2 example's tests send their transactions as v1, and the programs themselves read those transactions as is: programs don't need to change their format for transaction v1.
