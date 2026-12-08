@@ -18,7 +18,9 @@ those frameworks.
   Anchor v1, Anchor v2 and Quasar: one mint with MintCloseAuthority and NonTransferable, with
   tests that check both extensions and that a transfer fails.
 - The **Unity game** under `nft/metadata-pointer/unity/` is removed: 7.9 MB of C# (.NET), shaders
-  and scenes, including vendored copies of DOTween and Frictionless, with no tests or CI.
+  and scenes, including vendored copies of DOTween and Frictionless, with no tests or CI. The
+  `nx.json` and `package.json` the scaffolding left in `nft/metadata-pointer/` go with it; the
+  example's Next.js app in `app/` never used them.
 - **Shank and Codama** is removed: it generated an IDL for a native program, and Anchor and
   Quasar generate their own.
 - The escrow's Kani lamport-close harness modelled the native program's `close_offer_account`.
