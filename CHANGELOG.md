@@ -17,6 +17,8 @@ those frameworks.
 - **Token Extensions - Multiple Extensions** existed only as a native program. It is now in
   Anchor v1, Anchor v2 and Quasar: one mint with MintCloseAuthority and NonTransferable, with
   tests that check both extensions and that a transfer fails.
+- The **Unity game** under `nft/metadata-pointer/unity/` is removed: 7.9 MB of C# (.NET), shaders
+  and scenes, including vendored copies of DOTween and Frictionless, with no tests or CI.
 - **Shank and Codama** is removed: it generated an IDL for a native program, and Anchor and
   Quasar generate their own.
 - The escrow's Kani lamport-close harness modelled the native program's `close_offer_account`.
