@@ -8,7 +8,7 @@ _The largest actively maintained set of Solana programs ('smart contracts') on t
 
 [![Anchor v1](../../actions/workflows/anchor-v1.yml/badge.svg)](../../actions/workflows/anchor-v1.yml) [![Anchor v2](../../actions/workflows/anchor.yml/badge.svg)](../../actions/workflows/anchor.yml) [![Quasar](../../actions/workflows/quasar.yml/badge.svg)](../../actions/workflows/quasar.yml)
 
-Each example is available in one or more of the following frameworks, the three we recommend for writing Solana programs. All three check accounts for you: you declare what each account must be (its owner, its signer, its type, the seeds of its PDA) and the framework generates the checks and rejects any transaction that breaks them. A missing check is the most common way a Solana program loses funds, and these frameworks make it hard to forget one. Their programs are also far easier to read, review and audit.
+Each example is available in one or more of the 3 [main frameworks](https://x.com/redacted_noah/status/2125671969446375836):
 
 - [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`. Install with `avm install 1.2.1 && avm use 1.2.1`, build with `anchor build`, test with `anchor test`.
 - [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/`, alongside the v1 copy of the same example, and builds on the release candidate: install with `cargo install anchor-cli --version 2.0.0-rc.4 --locked`, then the same `anchor build` / `anchor test`.
