@@ -7,7 +7,10 @@ node_modules/
 
 **/*/node_modules
 **/*/package-lock.json
-**/*/Cargo.lock
+# Every Cargo workspace commits its Cargo.lock. Without one, `anchor build` and
+# `quasar build` resolve dependencies fresh on every run, and a semver-compatible
+# release upstream (LiteSVM 0.18.3 turning on direct mapping, for one) breaks CI
+# with nobody touching the code.
 
 **/*/.anchor
 **/*/.DS_Store

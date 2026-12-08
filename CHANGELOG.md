@@ -4,6 +4,21 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-08] - Committed lockfiles, LiteSVM pinned to 0.18.2
+
+Every Cargo workspace now commits its `Cargo.lock` (180 of them: one per Anchor v2, Anchor v1 and
+Quasar project, plus the Kani proof crates and the Quasar helper crates). Until now `.gitignore`
+excluded them, so each CI run resolved dependencies fresh, and the weekly Anchor v2 build on
+2026-12-07 failed with nobody touching the code: LiteSVM 0.18.3, published 2026-12-01, turns on
+`account_data_direct_mapping`, and the cross-program-invocation tests began failing with
+`ExternalAccountDataModified`.
+
+- Every `litesvm` dependency is `=0.18.2`, and every lockfile resolves 0.18.2, including the
+  projects that only reach LiteSVM through `anchor-v2-testing` or `solana-kite`. The repository
+  moves to 0.18.3 in one change later.
+- The Quasar workflow no longer runs `cargo generate-lockfile` before `quasar build`; a project
+  without a committed lockfile fails with an error that says so.
+
 ## [2026-11-30] - Anchor v1, Anchor v2 and Quasar only
 
 The repository now ships only the frameworks it recommends writing Solana programs in: Anchor v1,
