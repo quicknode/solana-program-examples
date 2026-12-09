@@ -5,9 +5,10 @@ import TokenSwap.Proofs.Liquidity
 # Every handler keeps a pool valid
 
 `Pool.Inv` (`u64` vaults, the admin owed no more than each vault holds, both effective reserves
-non-empty) holds once `initialize_pool` succeeds, and every successful handler keeps it. So
-no sequence of deposits, withdrawals, swaps and fee claims can empty a pool's effective
-reserves or leave the admin a claim the vault cannot pay.
+non-empty) holds once `initialize_pool` succeeds, and every successful handler keeps it, as
+does any ordinary token transfer straight into a reserve. So no sequence of deposits,
+withdrawals, swaps, fee claims and transfers can empty a pool's effective reserves or leave
+the admin a claim the vault cannot pay.
 -/
 
 namespace TokenSwap
@@ -102,7 +103,30 @@ theorem claimAdminFees_inv (pool pool' : Pool) (admin admin' : Wallet) (hp : poo
     obtain ⟨rfl, -⟩ := h
     constructor <;> simp only [Pool.effectiveA, Pool.effectiveB] <;> omega
 
-/-- One successful instruction on an existing pool. -/
+/-- An ordinary token transfer straight into a reserve, outside this program. Anyone can send
+tokens to `pool_a` or `pool_b`, and anyone can create them with tokens in them before the pool
+opens. A pool opened on reserves holding `d` tokens ends in the same state as one opened on
+empty reserves and then sent `d`: `initialize_pool` prices the creator's LP tokens from their
+deposit alone. So this step also covers pools whose reserves existed before they opened. -/
+def transferIn (pool : Pool) (toA : Bool) (amount : Nat) : Result Pool :=
+  if toA then do
+    let vaultA ← credit pool.vaultA amount
+    pure { pool with vaultA }
+  else do
+    let vaultB ← credit pool.vaultB amount
+    pure { pool with vaultB }
+
+theorem transferIn_inv (pool pool' : Pool) (toA : Bool) (amount : Nat) (hp : pool.Inv)
+    (h : transferIn pool toA amount = .ok pool') : pool'.Inv := by
+  have := hp.owedA_le; have := hp.owedB_le; have := hp.effectiveA_pos; have := hp.effectiveB_pos
+  have := hp.vaultA_lt; have := hp.vaultB_lt
+  simp only [Pool.effectiveA, Pool.effectiveB] at *
+  unfold transferIn credit at h
+  cases toA <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h <;> split at h <;>
+    simp_all [bind, Except.bind, pure, Except.pure] <;> subst pool' <;>
+    constructor <;> simp only [Pool.effectiveA, Pool.effectiveB] <;> omega
+
+/-- One successful instruction on an existing pool, or a transfer straight into a reserve. -/
 inductive Step (config : Config) : Pool → Pool → Prop where
   | deposit (pool pool' : Pool) (w w' : Wallet) (amountA amountB minimumLpOut : Nat) :
       depositLiquidity pool w amountA amountB minimumLpOut = .ok (pool', w') → Step config pool pool'
@@ -112,6 +136,8 @@ inductive Step (config : Config) : Pool → Pool → Prop where
       swapTokens config pool w inputIsA input minimumOutput = .ok (pool', w') → Step config pool pool'
   | claim (pool pool' : Pool) (w w' : Wallet) :
       claimAdminFees pool w = .ok (pool', w') → Step config pool pool'
+  | transfer (pool pool' : Pool) (toA : Bool) (amount : Nat) :
+      transferIn pool toA amount = .ok pool' → Step config pool pool'
 
 /-- Every pool state a pool can reach: opened by `initialize_pool`, then any number of steps. -/
 inductive Reachable (config : Config) : Pool → Prop where
@@ -119,7 +145,8 @@ inductive Reachable (config : Config) : Pool → Prop where
       initializePool creator amountA amountB = .ok (pool, creator') → Reachable config pool
   | step (pool pool' : Pool) : Reachable config pool → Step config pool pool' → Reachable config pool'
 
-/-- **Every reachable pool is valid**, whoever calls which handler in whatever order. -/
+/-- **Every reachable pool is valid**, whoever calls which handler in whatever order, and
+whatever anyone sends straight into the reserves. -/
 theorem reachable_inv (config : Config) (hc : config.Valid) (pool : Pool)
     (h : Reachable config pool) : pool.Inv := by
   induction h with
@@ -130,6 +157,7 @@ theorem reachable_inv (config : Config) (hc : config.Valid) (pool : Pool)
     | withdraw w w' a ma mb h => exact withdrawLiquidity_inv pool pool' w w' a ma mb ih h
     | swap w w' d i m h => exact swapTokens_inv config pool pool' w w' d i m hc ih h
     | claim w w' h => exact claimAdminFees_inv pool pool' w w' ih h
+    | transfer t a h => exact transferIn_inv pool pool' t a ih h
 
 /-- So on every reachable pool, a swap whose input fits in the input vault can only fail with
 `InsufficientBalance`, `SlippageExceeded` or a token-program error: its `MathOverflow`,

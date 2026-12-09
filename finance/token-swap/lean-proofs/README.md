@@ -8,7 +8,7 @@ Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lak
 
 Each statement below is a Lean theorem, checked by `lake build`, with no `sorry` and no axioms beyond Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`).
 
-**Every pool a sequence of instructions can reach is valid.** `reachable_inv` in [Invariant.lean](TokenSwap/Proofs/Invariant.lean): after `initialize_pool` and any sequence of successful `deposit_liquidity`, `withdraw_liquidity`, `swap_tokens` and `claim_admin_fees` calls, by anyone and in any order, the pool satisfies `Pool.Inv`:
+**Every pool a sequence of instructions can reach is valid.** `reachable_inv` in [Invariant.lean](TokenSwap/Proofs/Invariant.lean): after `initialize_pool` and any sequence of successful `deposit_liquidity`, `withdraw_liquidity`, `swap_tokens` and `claim_admin_fees` calls, by anyone and in any order, with any tokens anyone sends straight into a reserve in between (`transferIn`), the pool satisfies `Pool.Inv`:
 
 - both vault balances fit in `u64`
 - the admin is owed no more than each vault holds
@@ -59,6 +59,7 @@ The model makes these choices:
 
 - **Checked arithmetic.** `checked_mul`, `checked_add`, `checked_sub`, `checked_div` and `try_from` on `u64` and `u128` are modelled as operations that return `MathOverflow` outside the type's range ([Rust.lean](TokenSwap/Rust.lean)).
 - **Token transfers.** A `transfer_checked` or `mint_to` CPI is modelled by its effect on two balances: it fails if the source lacks the amount, or if the destination would pass `u64::MAX`. Burning works the same way. A failed handler changes nothing, as a failed transaction does.
+- **Transfers into the reserves.** Anyone can send tokens straight to `pool_a` or `pool_b` with an ordinary token transfer, outside this program. `transferIn` models that, and it is one of the steps `reachable_inv` covers. Anyone can also create a reserve, with tokens in it, before its pool opens. `initialize_pool` prices the creator's LP tokens from their deposit alone, so a pool opened on such a reserve ends in the same state as one opened on an empty reserve and then sent those tokens, which `reachable_inv` already covers.
 - **Exact amounts.** The model assumes every transfer moves exactly the amount requested. The program accepts any mint the Token Extensions Program or the Classic Token Program owns. That assumption fails for a mint with a transfer fee, where the vault receives less than the amount sent, and the model says nothing about such mints.
 - **Accounts.** Account validation is not modelled: signers, PDA seeds, mint and owner constraints. Each handler takes the balances of accounts the Anchor constraints have already matched.
 - **Config.** `Config.Valid` is the constraint `initialize_config` enforces: the fee and the admin share are both below 10,000 basis points.
