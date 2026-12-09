@@ -1,0 +1,56 @@
+# Lean 4 proofs (https://lean-lang.org/) for the finance/ example programs. Each
+# <program>/lean-proofs project is a hand-written Lean model of its program's
+# handlers, with theorems about it that hold for every input, not a bounded
+# range. `lake build` has Lean's kernel check every proof and runs the `#guard`
+# checks that replay the Rust tests' numbers on the model; CheckAxioms.lean
+# fails if any declaration rests on `sorry` or a non-standard axiom.
+#
+# The projects use core Lean only (no Mathlib), so a clean build takes about a
+# minute and this runs on every push and pull request.
+
+name: Lean
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # See https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  proofs:
+    name: Lean proofs (${{ matrix.program }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        program:
+          - escrow
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # The installer script is fetched at the commit of elan's v4.5.0 tag, and it
+      # installs no toolchain itself: elan then installs the exact Lean version
+      # each project's lean-toolchain file names.
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the model, proofs and tests
+        working-directory: finance/${{ matrix.program }}/lean-proofs
+        run: lake build
+      - name: Check axioms
+        working-directory: finance/${{ matrix.program }}/lean-proofs
+        run: lake env lean scripts/CheckAxioms.lean
