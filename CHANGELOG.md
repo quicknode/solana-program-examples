@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-09] - Lean proofs for the token swap
+
+- `finance/token-swap/lean-proofs/` is a Lean 4 model of the token swap's handlers, written from
+  `finance/token-swap/anchor/`, with theorems about it that hold for every `u64` amount: every pool
+  a sequence of `initialize_pool`, `deposit_liquidity`, `withdraw_liquidity`, `swap_tokens` and
+  `claim_admin_fees` calls can reach stays valid; on such a pool `swap_tokens` never fails with
+  `MathOverflow`, `EmptyPoolReserve` or `InvariantViolated`; a swap never decreases `k`;
+  depositing then withdrawing never profits; the fee split and `integer_sqrt` are exact. The
+  project uses core Lean only, and `#guard` checks replay the Anchor tests' numbers on the model.
+- The `lean.yml` workflow builds it, which checks every proof, and fails if any declaration rests
+  on `sorry` or an axiom beyond Lean's standard three. It runs on every push and pull request.
+
 ## [2026-12-08] - CI pins every toolchain
 
 CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
