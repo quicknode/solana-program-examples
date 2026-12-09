@@ -22,8 +22,17 @@ pub struct InitializeFundraiserAccountConstraints {
     )]
     pub fundraiser: BorshAccount<Fundraiser>,
 
+    // `init_if_needed`, not `init`: the vault's address is the fundraiser PDA's
+    // associated token account, and the fundraiser PDA comes only from the
+    // maker's public key, so anyone can create the vault before the maker's
+    // transaction lands. With `init`, that would stop this maker from ever
+    // raising this mint: only this program can close the vault, and only in
+    // `close_fundraiser`, which needs a fundraiser to exist. A vault created
+    // that way holds no tokens or tokens someone gave away, and
+    // `check_contributions` and `close_fundraiser` send its whole balance to
+    // the maker.
     #[account(
-        init,
+        init_if_needed,
         payer = maker,
         associated_token::mint = mint_to_raise,
         associated_token::authority = fundraiser,

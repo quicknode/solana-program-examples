@@ -171,7 +171,7 @@ fn test_create_token_and_mint_and_transfer() {
 
     send_transaction_from_instructions(
         &mut svm,
-        vec![transfer_ix],
+        vec![transfer_ix.clone()],
         &[&payer],
         &payer.pubkey(),
         None,
@@ -189,5 +189,24 @@ fn test_create_token_and_mint_and_transfer() {
         &payer_ata,
         mint_amount - transfer_amount,
         "Payer should have remaining tokens",
+    );
+
+    // Step 5: Transfer again to the same receiver. Their token account exists
+    // now, so the transfer must not try to create it a second time.
+    svm.expire_blockhash();
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![transfer_ix],
+        &[&payer],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    assert_token_account_balance(
+        &svm,
+        &receiver_ata,
+        2 * transfer_amount,
+        "Receiver should have both transfers",
     );
 }

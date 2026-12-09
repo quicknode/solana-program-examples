@@ -2530,3 +2530,30 @@ fn test_partially_verified_price_rejected() {
     );
     assert_holdings_match_vaults(&ctx);
 }
+
+/// Every vault is an associated token account of the fund PDA, whose address
+/// comes only from the fund's index, so anyone can work out the address of a
+/// fund's vault for any mint, before or after the fund exists. Mallory creates
+/// the USDC vault before the fund is opened and both basket vaults before
+/// their assets are added, paying the rent herself. The manager can still
+/// open the fund and add both assets, and deposits are recorded as usual.
+#[test]
+fn test_fund_opens_when_vaults_already_exist() {
+    let mut ctx = setup_full();
+    let mallory = create_wallet(&mut ctx.svm, 1_000_000_000).unwrap();
+    let fund_pda = ctx.fund_pda;
+    for mint in [ctx.usdc_mint, ctx.tsla_mint, ctx.nvda_mint] {
+        create_associated_token_account(&mut ctx.svm, &fund_pda, &mint, &mallory, None).unwrap();
+    }
+
+    standard_fund(&mut ctx);
+
+    let amount = 1_000_000u64; // 1 USDC
+    let user = fund_user(&mut ctx, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    assert_eq!(
+        get_token_account_balance(&ctx.svm, &user_share).unwrap(),
+        amount
+    );
+    assert_holdings_match_vaults(&ctx);
+}

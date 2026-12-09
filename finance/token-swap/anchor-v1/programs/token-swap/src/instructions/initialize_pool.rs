@@ -103,8 +103,16 @@ pub struct InitializePoolAccountConstraints<'info> {
 
     /// The pool's token-A reserve: the associated token account of
     /// `pool_config`, which signs every transfer out of it.
+    // `init_if_needed`, not `init`, for both reserves: a reserve's address is
+    // `pool_config`'s associated token account, and `pool_config`'s address
+    // comes only from the config and the two mints, so anyone can create a
+    // reserve before the pool exists. With `init`, that would stop anyone from
+    // ever opening a pool for this pair, since this program never closes a
+    // reserve. Tokens already in a reserve when the pool opens count toward
+    // its reserves, so they belong to the LP holders, starting with the
+    // creator.
     #[account(
-        init,
+        init_if_needed,
         payer = payer,
         associated_token::mint = mint_a,
         associated_token::authority = pool_config,
@@ -113,8 +121,9 @@ pub struct InitializePoolAccountConstraints<'info> {
     pub pool_a: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// The pool's token-B reserve, likewise owned by `pool_config`.
+    // `init_if_needed`, not `init`: see `pool_a`.
     #[account(
-        init,
+        init_if_needed,
         payer = payer,
         associated_token::mint = mint_b,
         associated_token::authority = pool_config,

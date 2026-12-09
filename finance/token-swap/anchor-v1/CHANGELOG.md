@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- `initialize_pool` creates both reserves with `init_if_needed` instead of `init`. A reserve is `pool_config`'s associated token account, and `pool_config` comes only from the config and the two mints, so anyone could create a reserve for any pair first; `init` then stopped anyone from ever opening a pool for that pair, because the program never closes a reserve. Tokens already in a reserve count toward the pool's reserves and belong to its LP holders. `test_initialize_pool_when_reserves_already_exist` creates both reserves first, with a token in one, then opens the pool.
+
 ## Unreleased (2026-10-05)
 
 `swap_tokens` rounds the trading fee up: `fee_amount` is `input * fee /

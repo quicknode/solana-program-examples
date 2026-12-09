@@ -89,10 +89,10 @@ All balance and counter arithmetic uses `checked_*` operations and returns `Fund
 
 [`programs/fundraiser/src/instructions/initialize_fundraiser.rs`](programs/fundraiser/src/instructions/initialize_fundraiser.rs), account constraints `InitializeFundraiserAccountConstraints`.
 
-The maker signs and pays for two new accounts:
+The maker signs and pays for two accounts:
 
 - `fundraiser` - the state account, derived from `b"fundraiser"` and the maker's public key. Anchor calculates the canonical bump and the handler stores it.
-- `vault` - the [ATA](https://solana.com/docs/terminology#associated-token-account-ata) that receives contributions, owned by the Fundraiser PDA.
+- `vault` - the [ATA](https://solana.com/docs/terminology#associated-token-account-ata) that receives contributions, owned by the Fundraiser PDA. Its address comes from the maker's public key and the mint alone, so anyone can create it before the maker does; the handler creates it with `init_if_needed`, so the fundraiser still opens if someone has, and the maker pays no rent for it. `test_initialize_fundraiser_when_vault_already_exists` covers this.
 
 The handler requires `amount >= MIN_AMOUNT_TO_RAISE * 10^decimals` (the target must be at least 3 major units of the mint, expressed in minor units), then initializes the Fundraiser state with `current_amount = 0`, `claimed = false`, `open_contributions = 0`, and `time_started` from the `Clock` sysvar. A target below the minimum fails with `InvalidAmount`.
 

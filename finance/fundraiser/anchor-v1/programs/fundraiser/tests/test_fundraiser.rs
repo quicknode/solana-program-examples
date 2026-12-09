@@ -1159,3 +1159,31 @@ fn test_close_fundraiser_sweeps_direct_donations_to_maker() {
     assert!(setup.svm.get_account(&setup.fundraiser_pda).is_none());
     assert!(setup.svm.get_account(&setup.vault).is_none());
 }
+
+#[test]
+fn test_initialize_fundraiser_when_vault_already_exists() {
+    let mut setup = full_setup();
+
+    // The vault's address is the fundraiser PDA's associated token account,
+    // and the fundraiser PDA comes only from the maker's public key, so anyone
+    // can work it out. Mallory creates that account before the maker opens
+    // their fundraiser, paying its rent herself.
+    let mallory = create_wallet(&mut setup.svm, 1_000_000_000).unwrap();
+    let fundraiser_pda = setup.fundraiser_pda;
+    let mint = setup.mint;
+    create_associated_token_account(&mut setup.svm, &fundraiser_pda, &mint, &mallory, None)
+        .unwrap();
+
+    // The maker can still open the fundraiser, raise the target and claim it.
+    initialize_fundraiser(&mut setup, AMOUNT_TO_RAISE, DURATION_DAYS);
+    assert_eq!(
+        read_fundraiser_state(&setup.svm, &setup.fundraiser_pda).amount_to_raise,
+        AMOUNT_TO_RAISE
+    );
+    fund_to_target(&mut setup);
+    let maker_ata = claim(&mut setup).unwrap();
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &maker_ata).unwrap(),
+        AMOUNT_TO_RAISE
+    );
+}

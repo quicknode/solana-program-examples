@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- `initialize_fundraiser` creates the vault with `init_if_needed` instead of `init`. The vault is the fundraiser PDA's associated token account, and the fundraiser PDA comes only from the maker's public key, so anyone could create the vault first; `init` then stopped that maker from ever raising that mint, because only this program can close the vault, in `close_fundraiser`, which needs a fundraiser to exist. `test_initialize_fundraiser_when_vault_already_exists` creates the vault first, then opens, funds and claims the fundraiser.
+
 ## 2026-10-07
 
 ### Changed

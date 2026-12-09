@@ -9,8 +9,12 @@ pub struct TransferTokenAccountConstraints<'info> {
     #[account(mut)]
     pub from: InterfaceAccount<'info, TokenAccount>,
     pub to: SystemAccount<'info>,
+    // `init_if_needed`, not `init`: the receiver's associated token account
+    // exists after their first transfer, and anyone can create it before
+    // that. With `init`, every transfer to a receiver who already has one
+    // would fail.
     #[account(
-        init,
+        init_if_needed,
         associated_token::mint = mint,
         payer = signer,
         associated_token::authority = to
