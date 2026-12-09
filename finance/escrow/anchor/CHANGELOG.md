@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- `make_offer` creates the vault with `init_if_needed` instead of `init`. The vault is the offer PDA's associated token account, and the offer PDA comes from the maker and the `id`, so anyone could create a future offer's vault first; `init` then made every `make_offer` for that maker and `id` fail, permanently, because only this program can close the vault and it only does so when an offer is taken or cancelled. `test_make_offer_when_vault_already_exists` creates the vault first, then makes and takes the offer.
+
 ## Unreleased, 2026-10-05
 
 - The tests tell the book's story the way the book does: token A is USDC, minted at 6 decimals, token B is TSLAx at 8, and Alice offers 250 USDC (`USDC_OFFERED`, 250,000,000 minor units) for 1 TSLAx (`TSLAX_WANTED`, 100,000,000 minor units), which Bob takes. Both start with the standard wallet of 1 SOL and 1,000 USDC, and Bob also holds 1 TSLAx, so the take leaves him at 1,250 USDC. The switched-offer tests re-make the offer at 1 USDC for the same 1 TSLAx, and at the same 250 USDC for 2 TSLAx. The take test asserts both sides' balances in both tokens. `test_cancel_offer_rejects_non_maker` asserts Anchor's `ConstraintAddress` (2012), so every refusal test asserts its error code.

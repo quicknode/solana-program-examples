@@ -834,3 +834,75 @@ fn test_take_offer_rejects_switched_offer_wanting_more_token_b() {
     // 250 USDC.
     assert_switched_offer_refused(USDC_OFFERED, 2 * TSLAX_WANTED);
 }
+
+// The vault's address is the offer PDA's ATA for token A, and the offer PDA is
+// derived from the maker and the id, so anyone can work out a future offer's
+// vault and create it first: the ATA program creates an ATA for any owner.
+// Mallory does that for Alice's offer 9. Alice's `make_offer` must still work,
+// and so must Bob's take; the vault's rent, which Mallory paid, goes to Alice
+// when the vault closes.
+#[test]
+fn test_make_offer_when_vault_already_exists() {
+    let mut es = full_setup();
+    let offer_id: u64 = 9;
+    let (offer_pda, _bump) = Address::find_program_address(
+        &[
+            b"offer",
+            es.alice.pubkey().as_ref(),
+            &offer_id.to_le_bytes(),
+        ],
+        &es.program_id,
+    );
+    let mallory = create_wallet(&mut es.svm, ONE_SOL).unwrap();
+    let vault =
+        create_associated_token_account(&mut es.svm, &offer_pda, &es.mint_a, &mallory, None)
+            .unwrap();
+    assert_eq!(vault, derive_ata(&offer_pda, &es.mint_a));
+    let vault_rent = lamports(&es.svm, &vault);
+    let alice_lamports_before_make = lamports(&es.svm, &es.alice.pubkey());
+
+    let (mint_b, alice_ata_b) = (es.mint_b, es.alice_ata_b);
+    try_make_offer(
+        &mut es,
+        offer_id,
+        USDC_OFFERED,
+        TSLAX_WANTED,
+        mint_b,
+        alice_ata_b,
+    )
+    .unwrap();
+    assert_eq!(
+        get_token_account_balance(&es.svm, &vault).unwrap(),
+        USDC_OFFERED
+    );
+    assert_eq!(
+        get_token_account_balance(&es.svm, &es.alice_ata_a).unwrap(),
+        ALICE_USDC - USDC_OFFERED
+    );
+
+    let take_offer_ix = take_offer_instruction(&es, offer_id, USDC_OFFERED, TSLAX_WANTED);
+    send_transaction_from_instructions(
+        &mut es.svm,
+        vec![take_offer_ix],
+        &[&es.payer, &es.bob],
+        &es.payer.pubkey(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        get_token_account_balance(&es.svm, &es.bob_ata_a).unwrap(),
+        BOB_USDC + USDC_OFFERED
+    );
+    assert_eq!(
+        get_token_account_balance(&es.svm, &es.alice_ata_b).unwrap(),
+        TSLAX_WANTED
+    );
+    assert!(es.svm.get_account(&vault).is_none());
+    assert!(es.svm.get_account(&offer_pda).is_none());
+    // Alice paid only the offer account's rent and has it back, plus the
+    // vault's rent, which Mallory paid.
+    assert_eq!(
+        lamports(&es.svm, &es.alice.pubkey()),
+        alice_lamports_before_make + vault_rent
+    );
+}

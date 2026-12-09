@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-09] - Escrow: an offer opens even if someone created its vault first
+
+- In both Anchor copies of the escrow, `make_offer` creates the vault with `init_if_needed`
+  instead of `init`. The vault's address is the offer PDA's associated token account, so anyone
+  could create it before the maker's transaction, and `init` then failed every `make_offer` for
+  that maker and `id`, permanently. `test_make_offer_when_vault_already_exists` covers it. The
+  Quasar copy already created its vault with `init(idempotent)`.
+
 ## [2026-12-08] - CI pins every toolchain
 
 CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
