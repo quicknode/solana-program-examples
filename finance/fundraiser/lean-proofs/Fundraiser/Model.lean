@@ -157,7 +157,7 @@ def initializeFundraiser (s : State) (maker : Wallet) (mint : Mint) (amount dura
   match s.fundraiser maker with
   | some _ => .error .accountAlreadyInUse
   | none =>
-  -- `vault`: `init`. The model assumes it can create the vault (see the README).
+  -- `vault`: `init_if_needed`, created empty (see the README).
   -- `handle_initialize_fundraiser`
   if ¬ oneMajorUnit s mint < u64Limit then .error .mathOverflow else
   if ¬ minAmountToRaise * oneMajorUnit s mint < u64Limit then .error .mathOverflow else
