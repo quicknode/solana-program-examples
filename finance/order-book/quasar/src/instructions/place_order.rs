@@ -245,9 +245,7 @@ pub fn handle_place_order(
     // vs one CPI per fill.
     let mut total_fee_quote: u64 = 0;
 
-    for fill_index in 0..plan.count {
-        let fill = plan.fills[fill_index];
-
+    for (fill_index, &fill) in plan.fills.iter().take(plan.count).enumerate() {
         let mut order_ra = remaining
             .get(fill_index * ACCOUNTS_PER_MAKER)?
             .ok_or(OrderBookError::MissingMakerAccounts)?;
@@ -380,8 +378,7 @@ pub fn handle_place_order(
         let data =
             unsafe { core::slice::from_raw_parts_mut(view.data_ptr() as *mut u8, view.data_len()) };
         let order_book = load_order_book_mut(data)?;
-        for fill_index in 0..plan.count {
-            let fill = plan.fills[fill_index];
+        for fill in plan.fills.iter().take(plan.count) {
             order_book.apply_fill_to_maker(
                 maker_side,
                 fill.maker_order_id,

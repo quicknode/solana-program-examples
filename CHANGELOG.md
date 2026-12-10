@@ -4,6 +4,149 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-08] - CI pins every toolchain
+
+CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
+
+- `rust-toolchain.toml` at the repository root names Rust 1.99.0 with clippy and rustfmt. Every
+  workflow job that compiles Rust installs it with `rustup toolchain install`, in place of
+  `dtolnay/rust-toolchain@stable` or the runner image's own Rust, which GitHub moves to each new
+  stable release. The Quasar build job's separate 1.99.0 pin is gone; the file explains why 1.99.
+- Every job runs on `ubuntu-26.04` rather than `ubuntu-latest`.
+- Every action is pinned to a commit SHA, with its tag in a comment. Dependabot's existing
+  `github-actions` updates propose new SHAs as pull requests.
+- Node is exact: 26.13.1 in the Anchor workflows (it was `lts/*`) and 20.20.2 in the TypeScript
+  workflow (it was `20`).
+- sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
+- A build no longer fails when GitHub's cache service refuses sccache (HTTP 503, egress over the
+  account limit). The Anchor and Quasar jobs start the sccache server once, keep it running for
+  the job, and build without sccache if it cannot start.
+- The prop-amm Kani proofs fit inside the job's 45-minute limit again; the weekly run had timed out
+  on the sell-side harness every week. The buy and sell harnesses loop over each decimal exponent
+  instead of leaving them symbolic, which checks the same cases. The buy side's amount and price
+  bounds go from 8 bits to 7, because its divisor (the ask) is still symbolic. All four harnesses
+  finish in under 30 minutes.
+- A change to `rust-toolchain.toml` builds every Anchor v1, Anchor v2 and Quasar project, on a
+  pull request and on the push to `main`, as a change to the workflow file already did on a pull
+  request. A push to `main` that changes the workflow file now builds everything too; before, it
+  only built projects whose own files changed, so it built nothing.
+
+## [2026-12-08] - README banner and book graphic
+
+- A new banner in the Quicknode book's type: the Quicknode mark, the title in Inter Display
+  Light, and a byline naming the three frameworks. It is
+  `assets/quicknode-solana-program-examples-banner.png`; `assets/banner.png` is gone.
+- The book section shows the hardcover, at full width, in place of the small flat cover. The
+  image is `assets/building-financial-software-on-solana.jpg`; `assets/book-cover.png` is gone.
+- The book section links the hardcover on Amazon as well as the paperback.
+
+## [2026-12-08] - Quasar CI on Rust 1.99
+
+- The Quasar build job pins Rust 1.99.0. Rust 1.100 always uses Cargo's new build-dir layout,
+  which has no flat `target/<profile>/deps/`. The pinned `quasar-cli` links its IDL runner
+  against that directory, so every `quasar build` failed with "can't find crate for
+  `quasar_lang`".
+- The order book's `place_order` iterates `plan.fills` directly instead of by index, which
+  Rust 1.100's clippy rejects as `needless_range_loop`.
+
+## [2026-12-08] - Committed lockfiles, LiteSVM pinned to 0.18.2
+
+Every Cargo workspace now commits its `Cargo.lock` (180 of them: one per Anchor v2, Anchor v1 and
+Quasar project, plus the Kani proof crates and the Quasar helper crates). Until now `.gitignore`
+excluded them, so each CI run resolved dependencies fresh, and the weekly Anchor v2 build on
+2026-12-07 failed with nobody touching the code: LiteSVM 0.18.3, published 2026-12-01, turns on
+`account_data_direct_mapping`, and the cross-program-invocation tests began failing with
+`ExternalAccountDataModified`.
+
+- Every `litesvm` dependency is `=0.18.2`, and every lockfile resolves 0.18.2, including the
+  projects that only reach LiteSVM through `anchor-v2-testing` or `solana-kite`. The repository
+  moves to 0.18.3 in one change later.
+- The Quasar workflow no longer runs `cargo generate-lockfile` before `quasar build`; a project
+  without a committed lockfile fails with an error that says so.
+- The ten transfer-hook Anchor lockfiles resolve `five8` 1.0 and `five8_const` 1.0 against
+  `five8_core` 1.0. Generated with LiteSVM held at 0.18.2, they had picked `five8_core` 0.1.2,
+  which `five8`'s `>=0.1.1, <2` range allows but which implements `std::error::Error` for
+  `DecodeError` only behind its `std` feature, so `solana-keypair` 3.1.2 failed to compile.
+
+## [2026-11-30] - Anchor v1, Anchor v2 and Quasar only
+
+The repository now ships only the frameworks it recommends writing Solana programs in: Anchor v1,
+Anchor v2 and Quasar, which generate account checks from declared constraints. The Pinocchio
+(14), native Rust (26) and sBPF assembly (4) implementations are removed, with their CI workflows
+(`pinocchio.yml`, `native.yml`, `solana-asm.yml`), their root workspace members and the
+workspace dependencies only they used. A new README FAQ entry, *Which framework should I use to
+write a Solana program?*, gives the reasons, and `CONTRIBUTING.md` no longer accepts versions in
+those frameworks.
+
+- **Token Extensions - Multiple Extensions** existed only as a native program. It is now in
+  Anchor v1, Anchor v2 and Quasar: one mint with MintCloseAuthority and NonTransferable, with
+  tests that check both extensions and that a transfer fails.
+- The **Unity game** under `nft/metadata-pointer/unity/` is removed: 7.9 MB of C# (.NET), shaders
+  and scenes, including vendored copies of DOTween and Frictionless, with no tests or CI. The
+  `nx.json` and `package.json` the scaffolding left in `nft/metadata-pointer/` go with it; the
+  example's Next.js app in `app/` never used them.
+- **Shank and Codama** is removed: it generated an IDL for a native program, and Anchor and
+  Quasar generate their own.
+- The escrow's Kani lamport-close harness modelled the native program's `close_offer_account`.
+  It now documents the same compute-then-commit order in Anchor's `close = maker` constraint,
+  which is what the remaining escrow versions use.
+
+## [2026-11-14] - Anchor v2 examples on Anchor 2.0.0-rc.4
+
+Anchor 2.0.0-rc.3 replaced v2's duplicate mutable account check with the borrows each
+account wrapper takes on account data, removed the `unsafe(dup)` constraint, and made
+`Context::remaining_accounts()` infallible. 2.0.0-rc.4's changelog lists only TypeScript
+client changes, but it also ships anchor#5185, which takes heap-allocated types out of
+v2's public API: `Box` accounts are gone, CPI account lists and `declare_program!`
+instruction data go in fixed-capacity buffers the caller sizes, and onchain CPIs take a
+`CpiInstruction` rather than a `solana_instruction::Instruction`. anchor#4891 also drops
+`Interface`'s lifetime parameter.
+
+### Changed
+
+- All 56 Anchor v2 examples move `anchor-lang` and `anchor-spl` from `2.0.0-rc.2` to
+  `2.0.0-rc.4`, and `anchor-v2-testing` from revision `a2066021` to `2cdb58ba`, the
+  commit the `v2.0.0-rc.4` tag points at. `wincode` stays on 0.6, which rc.4 also uses.
+- The Anchor v2 workflow installs and caches `anchor-cli 2.0.0-rc.4`. Every Anchor v2
+  README, `CONTRIBUTING.md`, the root `README.md` and `docs/anchor-v2-migration.md` name
+  rc.4.
+- `token-minter`'s and `transfer-tokens`' `mint`, and `transfer-switch`'s
+  `configure_admin`, mark the fields that may name the same account `#[account(mut)]`
+  instead of `#[account(unsafe(dup))]`. `Signer`, `SystemAccount` and `UncheckedAccount`
+  take no borrow on account data, so they may alias with no constraint.
+- The eleven calls to `remaining_accounts()` in `cnft-burn`, `cnft-vault`, `cutils`,
+  `lending`, `managed-fund`, `order-book` and `transfer-fee` drop the `?`. The method
+  returns `&[AccountView]`; `transfer-fee`'s `harvest` copies it with `.to_vec()` to
+  build `CpiHandleMut`s, which take `&mut AccountView`.
+- The 245 `Box<...>` account fields across nine finance examples, `transfer-cost` and
+  `allow-block-list-token` are unboxed, and the comments and `order-book` README notes
+  that explained the boxing are removed. No Anchor v2 example exceeds the 4 KB stack
+  frame unboxed. The three `**context.accounts.x = ...` assignments become `*...`.
+- The 81 `Interface<'static, TokenInterface>` fields are `Interface<TokenInterface>`.
+- All 176 `CpiContext::new` and `CpiContext::new_with_signer` calls name their account
+  capacity, `CpiContext::<_, N>`, with `N` the number of accounts in the CPI's accounts
+  struct.
+- `transfer-fee`'s `harvest` takes at most `MAX_HARVEST_SOURCES` (16) token accounts and
+  sizes its `CpiContext` for the mint plus that many; more fail with the new
+  `TooManyHarvestSources` error, which `test_transfer_fee_full_flow` checks.
+- `cross-program-invocation`'s `hand` passes `switch_power` the `FixedVec` instruction-data
+  buffer the generated CPI function takes onchain, and refuses a `name` over
+  `MAX_NAME_LEN` (32) bytes with the new `NameTooLong` error.
+  `test_pull_lever_name_length_limit` tests a 32-byte and a 33-byte name.
+- `cnft-burn`, `cnft-vault` and `cutils` build their Bubblegum and account-compression
+  CPIs as a local `OwnedInstruction`, which implements `CpiInstruction`.
+- `order-book`'s `place_order` calls `BorshAccount::load_mut` without `unsafe`; the
+  method is safe in rc.4.
+- `escrow`'s `test_make_offer_rejects_same_mint` and `options`'
+  `test_writer_cannot_buy_their_own_option` expect `AccountBorrowFailed`, the error a
+  mutable account in two slots now fails with.
+- `docs/anchor-v2-migration.md` replaces "Duplicate Mutable Accounts Are Rejected" with
+  "Duplicate Accounts Fail Through Borrows", and covers unboxed accounts, `CpiContext`
+  capacities, `declare_program!` data buffers, `OwnedInstruction` and the safe
+  `load_mut`.
+- `basics/transaction-v1/anchor/README.md` states that `@anchor-lang/core` 2.0.0-rc.4
+  needs `@solana/kit` 8.5 or later and builds v1 transaction messages by default.
+
 ## [2026-11-07] - Transfer Hook - Whitelist becomes Transfer Hook - Allow List, with no size limit
 
 The whitelist example kept every allowed address in one account, capped at eleven,

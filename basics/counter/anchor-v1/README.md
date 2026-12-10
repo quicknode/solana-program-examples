@@ -6,7 +6,7 @@
 > `avm install 1.2.1 && avm use 1.2.1`. The Anchor v2 version of this example is in
 > [`../anchor`](../anchor/).
 
-Increment a global counter stored in a [PDA](https://solana.com/docs/terminology#program-derived-address-pda). [Anchor](https://solana.com/docs/terminology#anchor) adds an explicit `initialize` handler that the native variant handles differently.
+Increment a global counter stored in a [PDA](https://solana.com/docs/terminology#program-derived-address-pda). An explicit `initialize` [instruction handler](https://solana.com/docs/terminology#instruction-handler) creates the counter before [Anchor](https://solana.com/docs/terminology#anchor) can increment it.
 
 See also: the [repository catalog](../../../README.md).
 

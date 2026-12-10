@@ -7,22 +7,16 @@ node_modules/
 
 **/*/node_modules
 **/*/package-lock.json
-**/*/Cargo.lock
-# Exception: escrow native is a standalone (non-workspace) crate, so it keeps
-# its Cargo.lock tracked for reproducible builds.
-!finance/escrow/native/Cargo.lock
-# Exception: shank-and-codama native is also a standalone (non-workspace) crate.
-!tools/shank-and-codama/native/program/Cargo.lock
+# Every Cargo workspace commits its Cargo.lock. Without one, `anchor build` and
+# `quasar build` resolve dependencies fresh on every run, and a semver-compatible
+# release upstream (LiteSVM 0.18.3 turning on direct mapping, for one) breaks CI
+# with nobody touching the code.
 
 **/*/.anchor
 **/*/.DS_Store
 **/*/target
 **/*/tests/fixtures/*
 !**/*/tests/fixtures/*.so
-# Exception to the exception: escrow native's fixture .so is OUR program's
-# build output (cargo build-sbf --sbf-out-dir=tests/fixtures regenerates it),
-# not a third-party dump, so it stays untracked.
-finance/escrow/native/tests/fixtures/escrow_native_program.so
 **/*.rs.bk
 **/*/test-ledger
 **/*/yarn.lock

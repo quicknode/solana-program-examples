@@ -8,13 +8,12 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
-  # These projects have no committed Cargo.lock (.gitignore ignores **/*/Cargo.lock),
-  # so their transitive dependencies resolve fresh on every run and can break with
-  # nobody touching the code. Dependabot does not cover them either: it is configured
-  # for directory "/", which is the root workspace, and the anchor-v1 crates are not members of it. A weekly
-  # build catches that drift on a cadence instead of at whatever unrelated pull request
-  # happens to touch these files next. The analyze step already treats a scheduled run
-  # as "build everything".
+  # Every input is pinned: each project commits its Cargo.lock, rust-toolchain.toml names the
+  # Rust, the Solana CLI and anchor-cli are exact versions, the runner image is ubuntu-26.04 and
+  # every action is a commit SHA. What still moves underneath an untouched project is the
+  # runner image's weekly refresh, which GitHub applies to a pinned image too. A weekly build
+  # catches that on a cadence instead of at whatever unrelated pull request happens to touch
+  # these files next. The analyze step already treats a scheduled run as "build everything".
   schedule:
     - cron: '0 5 * * 1'
 
@@ -32,7 +31,7 @@ env:
 jobs:
   changes:
     name: changes (Anchor v1)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: read
     outputs:
@@ -40,10 +39,10 @@ jobs:
       total_projects: ${{ steps.analyze.outputs.total_projects }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 2
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: changes
         if: github.event_name == 'pull_request'
         with:
@@ -53,6 +52,8 @@ jobs:
               - added|modified: '**/anchor-v1/**'
             workflow:
               - added|modified: '.github/workflows/anchor-v1.yml'
+              # The Rust every job builds with: a toolchain change is a change to every project.
+              - added|modified: 'rust-toolchain.toml'
       - name: Analyze Changes
         id: analyze
         run: |
@@ -106,9 +107,11 @@ jobs:
             # Workflow file changed or schedule — build everything
             projects=$(get_projects)
           elif [[ "${{ github.event_name }}" == "push" ]]; then
-            # On push, only build projects with changes since parent commit
+            # On push, only build projects with changes since parent commit, unless
+            # the commit changed this workflow or rust-toolchain.toml: those change
+            # how every project builds, so build everything, as a pull request does.
             mapfile -t changed_files < <(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-            if [ ${#changed_files[@]} -eq 0 ]; then
+            if [ ${#changed_files[@]} -eq 0 ] || printf '%s\n' "${changed_files[@]}" | grep -qxE '\.github/workflows/anchor-v1\.yml|rust-toolchain\.toml'; then
               projects=$(get_projects)
             else
               projects=$(filter_by_changes "$(get_projects)" "${changed_files[@]}")
@@ -156,7 +159,7 @@ jobs:
   build-and-test:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -165,15 +168,30 @@ jobs:
     outputs:
       failed_projects: ${{ steps.set-failed.outputs.failed_projects }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        with:
+          version: v0.21.0
+      # GitHub's cache service sometimes refuses reads (HTTP 503, "Egress is over the account
+      # limit"), and an sccache server that cannot read its storage refuses to start, which fails
+      # the compile. Start the server once here and keep it up for the whole job; if it cannot
+      # start, build without sccache. SCCACHE_IGNORE_SERVER_IO_ERROR covers a later failure the same way.
       - name: Configure sccache
         run: |
-          echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
-          echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          export SCCACHE_GHA_ENABLED=true SCCACHE_IDLE_TIMEOUT=0 SCCACHE_IGNORE_SERVER_IO_ERROR=1
+          if sccache --start-server; then
+            echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
+            echo "SCCACHE_IDLE_TIMEOUT=0" >> $GITHUB_ENV
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> $GITHUB_ENV
+            echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          else
+            echo "::warning::sccache could not start against the GitHub Actions cache; building without it"
+          fi
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -181,25 +199,36 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
           restore-keys: |
             cargo-${{ runner.os }}-
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       # Replaces heyAyushh/setup-anchor@v4.999. That action's version-detection step
       # runs `anchor --version | awk '{print $2}'` and writes the result straight to
       # $GITHUB_OUTPUT. `anchor --version` now prints more than one line, so the value
       # becomes multi-line and the step dies with "Invalid format", aborting the whole
       # job before any project is built. These steps install the toolchain directly
       # (Solana via the Anza installer, the Anchor CLI from crates.io) and read the
-      # version from the first line only. The other workflows that use setup-anchor
-      # (native, quasar, pinocchio, solana-asm) hit the same latent bug once their
-      # matrices run; migrate them the same way once this is confirmed green.
-      - uses: actions/setup-node@v4
+      # version from the first line only.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: lts/*
+          node-version: 26.13.1
+      # Fetched from the GitHub release rather than release.anza.xyz: that host
+      # has no usable artefact for parts of the 4.x line (the beta channel
+      # returned a 404 for v4.0), and the release asset is a plain
+      # static URL, so this also avoids the GitHub API rate limiting that made
+      # the other workflows pin an exact version.
+      #
+      # 4.3.2 matches the Agave crate line the examples pin: LiteSVM 0.18.1
+      # resolves solana-* at ~4.3 (see the pins added in 3134c69b), so the
+      # toolchain that builds the .so is from the same era as the runtime that
+      # executes it. Bump this together with those crate pins.
       - name: Install Solana CLI
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/v3.1.14/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          curl -sSfL -o /tmp/solana-release.tar.bz2 \
+            https://github.com/anza-xyz/agave/releases/download/v4.3.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+          mkdir -p "$HOME/.local/share/solana-release"
+          tar -xjf /tmp/solana-release.tar.bz2 -C "$HOME/.local/share/solana-release" --strip-components=1
+          echo "$HOME/.local/share/solana-release/bin" >> "$GITHUB_PATH"
       - name: Cache Anchor toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/bin/anchor
@@ -345,9 +374,9 @@ jobs:
     name: summary (Anchor v1)
     needs: [changes, build-and-test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Create job summary
         run: |
           echo "## Anchor v1 Workflow Summary" >> $GITHUB_STEP_SUMMARY

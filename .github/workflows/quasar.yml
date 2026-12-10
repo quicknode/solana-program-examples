@@ -24,7 +24,7 @@ env:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: read
     outputs:
@@ -32,10 +32,10 @@ jobs:
       total_projects: ${{ steps.analyze.outputs.total_projects }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 2
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: changes
         if: github.event_name == 'pull_request'
         with:
@@ -45,6 +45,8 @@ jobs:
               - added|modified: '**/quasar/**'
             workflow:
               - added|modified: '.github/workflows/quasar.yml'
+              # The Rust every job builds with: a toolchain change is a change to every project.
+              - added|modified: 'rust-toolchain.toml'
       - name: Analyze Changes
         id: analyze
         run: |
@@ -93,9 +95,11 @@ jobs:
             # Workflow file changed or schedule — build everything
             projects=$(get_projects)
           elif [[ "${{ github.event_name }}" == "push" ]]; then
-            # On push, only build projects with changes since parent commit
+            # On push, only build projects with changes since parent commit, unless
+            # the commit changed this workflow or rust-toolchain.toml: those change
+            # how every project builds, so build everything, as a pull request does.
             mapfile -t changed_files < <(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-            if [ ${#changed_files[@]} -eq 0 ]; then
+            if [ ${#changed_files[@]} -eq 0 ] || printf '%s\n' "${changed_files[@]}" | grep -qxE '\.github/workflows/quasar\.yml|rust-toolchain\.toml'; then
               projects=$(get_projects)
             else
               projects=$(filter_by_changes "$(get_projects)" "${changed_files[@]}")
@@ -142,7 +146,7 @@ jobs:
   build-and-test:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -151,15 +155,31 @@ jobs:
     outputs:
       failed_projects: ${{ steps.set-failed.outputs.failed_projects }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # rust-toolchain.toml holds Rust at 1.99 for quasar-cli; it says why.
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        with:
+          version: v0.21.0
+      # GitHub's cache service sometimes refuses reads (HTTP 503, "Egress is over the account
+      # limit"), and an sccache server that cannot read its storage refuses to start, which fails
+      # the compile. Start the server once here and keep it up for the whole job; if it cannot
+      # start, build without sccache. SCCACHE_IGNORE_SERVER_IO_ERROR covers a later failure the same way.
       - name: Configure sccache
         run: |
-          echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
-          echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          export SCCACHE_GHA_ENABLED=true SCCACHE_IDLE_TIMEOUT=0 SCCACHE_IGNORE_SERVER_IO_ERROR=1
+          if sccache --start-server; then
+            echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
+            echo "SCCACHE_IDLE_TIMEOUT=0" >> $GITHUB_ENV
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> $GITHUB_ENV
+            echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          else
+            echo "::warning::sccache could not start against the GitHub Actions cache; building without it"
+          fi
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -202,10 +222,19 @@ jobs:
             fi
 
             # Build every program first. The 0.1.0 CLI generates the IDL and
-            # clients before compiling and runs `cargo metadata --locked`, so
-            # a lockfile must exist before the first `quasar build`.
+            # clients before compiling and runs `cargo metadata --locked`
+            # against the project's committed Cargo.lock. A missing lockfile
+            # is an error rather than something to generate here: generating
+            # one resolves dependencies fresh, which is the drift committing
+            # it exists to stop.
             for d in "${prog_dirs[@]}"; do
-              if ! ( cd "$d" && cargo generate-lockfile && quasar build ); then
+              if [ ! -f "$d/Cargo.lock" ]; then
+                echo "::error::$d has no Cargo.lock; run \`cargo generate-lockfile\` there and commit it"
+                echo "$project: $d has no Cargo.lock" >> $GITHUB_WORKSPACE/failed_projects.txt
+                cd - > /dev/null
+                return 1
+              fi
+              if ! ( cd "$d" && quasar build ); then
                 echo "::error::quasar build failed for $project ($d)"
                 echo "$project: quasar build failed with $solana_version" >> $GITHUB_WORKSPACE/failed_projects.txt
                 cd - > /dev/null
@@ -256,7 +285,7 @@ jobs:
 
           chmod +x build_and_test.sh
       - name: Setup Solana Stable
-        uses: heyAyushh/setup-solana@v5.9
+        uses: heyAyushh/setup-solana@667aa7cbe39ba7d585e752a99fb8918c870d1bac # v5.9
         with:
           # Pin an exact version rather than a tag like "stable", which setup-solana resolves via the GitHub API (can fail with 429).
           solana-cli-version: 3.1.14
@@ -307,14 +336,13 @@ jobs:
   lint:
     needs: changes
     if: needs.changes.outputs.total_projects != '0'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -350,9 +378,9 @@ jobs:
   summary:
     needs: [changes, build-and-test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Create job summary
         run: |
           echo "## Quasar Workflow Summary" >> $GITHUB_STEP_SUMMARY

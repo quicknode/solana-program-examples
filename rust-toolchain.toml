@@ -1,0 +1,18 @@
+# The Rust every CI job uses, and the one rustup picks for any cargo command run inside this
+# repository. Each workflow installs it with `rustup toolchain install`, which reads this file,
+# so the runner image's own Rust never reaches a build. Move it deliberately, in one change,
+# and only after every workflow passes on the new version.
+#
+# Held at 1.99 for Quasar: from Rust 1.100, Cargo always uses its new build-dir layout, which
+# puts each package's intermediate artifacts in target/<profile>/build/<package>/<hash>/out/
+# and no longer creates the flat target/<profile>/deps/. The quasar-cli rev the Quasar workflow
+# installs links its IDL runner with `-L dependency=<rlib dir>/deps`, so under 1.100 every
+# `quasar build` fails with "can't find crate for `quasar_lang`". Moving past 1.99 needs a
+# quasar-cli that finds its dependencies another way.
+#
+# Platform-tools builds (`cargo build-sbf`, which `anchor build` and `quasar build` call) use
+# the Rust that ships with the Solana CLI, not this one, and Kani uses its own toolchain.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

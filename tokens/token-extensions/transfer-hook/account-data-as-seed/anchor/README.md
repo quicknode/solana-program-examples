@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > This is the **Anchor v2** copy of this example. Every `anchor` command on this page
-> needs the v2 CLI: `cargo install anchor-cli --version 2.0.0-rc.2 --locked` (avm has
+> needs the v2 CLI: `cargo install anchor-cli --version 2.0.0-rc.4 --locked` (avm has
 > no prebuilt binary for this pre-release). The Anchor v1 version of this example is in
 > [`../anchor-v1`](../anchor-v1/).
 
@@ -135,3 +135,23 @@ const [counterPDA] = PublicKey.findProgramAddressSync(
 ```
 
 Note: the counter account must exist before a transfer, since the hook reads/writes it. In this example we initialize it alongside the extra-account-metas, so there's only ever one counter - the one for the wallet that initialized the metas. If you want a counter per holder, you'd need to expose an opt-in handler to create it (a "sign up for counter" button in your dapp, for example).
+
+## Setup
+
+From this directory (`tokens/token-extensions/transfer-hook/account-data-as-seed/anchor/`):
+
+```bash
+anchor build
+```
+
+Prerequisites: [Agave](https://docs.anza.xyz/) CLI (version in `Anchor.toml` `[toolchain]`), [Anchor](https://www.anchor-lang.com/docs).
+
+## Testing
+
+Tests run in-process with [LiteSVM](https://www.anchor-lang.com/docs/testing/litesvm). No local validator.
+
+```bash
+anchor test
+```
+
+This runs `cargo test` as configured in `Anchor.toml`. The tests are in `programs/transfer-hook/tests/test_transfer_hook.rs`.

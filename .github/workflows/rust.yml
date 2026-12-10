@@ -24,25 +24,22 @@ jobs:
   # `fmt` container job
   fmt:
     name: Rustfmt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # Specific to dtolnay/rust-toolchain: Comma-separated string of additional components to install
-          components: rustfmt
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Enforce formatting
         run: cargo fmt --check
 
   # `clippy` container job
   clippy:
     name: Clippy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc -V
       - name: Linting
         # Allow diverging_sub_expression: false positive from Anchor v2's #[program] macro expansion
         run: cargo clippy -- -D warnings -A clippy::diverging_sub_expression
