@@ -185,4 +185,4 @@ After the deadline, `refund` returns each contributor exactly what they put in; 
 
 ### How is this fundraiser tested and verified?
 
-`anchor build` then `cargo test` runs LiteSVM tests that warp the clock across the deadline to exercise contribution windows, claims, refunds, and closing on both paths. The arithmetic has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/).
+`anchor build` then `cargo test` runs LiteSVM tests that warp the clock across the deadline to exercise contribution windows, claims, refunds, and closing on both paths. The arithmetic has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/), and [Lean](https://lean-lang.org/) proofs in [`../lean-proofs/`](../lean-proofs/) cover any sequence of calls across any number of fundraisers, such as that a failed raise can always refund each contributor exactly what they put in.

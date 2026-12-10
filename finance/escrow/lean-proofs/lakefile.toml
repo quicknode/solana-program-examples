@@ -1,0 +1,12 @@
+name = "Escrow"
+version = "0.1.0"
+defaultTargets = ["Escrow", "Tests"]
+
+# Core Lean only (no Mathlib), so a clean build takes seconds and pins nothing but the toolchain.
+[[lean_lib]]
+name = "Escrow"
+
+# Replays the Rust tests' scenarios on the model; a failed `#guard` fails the build.
+[[lean_lib]]
+name = "Tests"
+globs = ["Tests.+"]

@@ -379,3 +379,5 @@ What makes this work: `x × y = K` on the effective reserves keeps the pool solv
 ## Tests
 
 Run `cargo test` from the `anchor/` directory (or `anchor test`, which `Anchor.toml` wires to the same command). Tests are Rust + LiteSVM, in `programs/token-swap/tests/`.
+
+[`kani-proofs/`](kani-proofs/) model-checks the swap arithmetic over bounded inputs. [`lean-proofs/`](lean-proofs/) proves, in Lean 4 and for every `u64` amount, that the fee split and the integer square root are exact, that a swap never decreases `k`, that every pool a sequence of handler calls can reach stays valid, and that depositing then withdrawing never profits.

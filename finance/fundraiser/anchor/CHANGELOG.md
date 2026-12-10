@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10
+
+### Fixed
+
+- **`check_contributions` accepted any mint.** It took `mint_to_raise` without checking it against the fundraiser's mint, unlike `contribute`, `refund` and `close_fundraiser`. Once the target was met, the maker could pass another mint, with the fundraiser PDA's associated token account for that mint as `vault`: the fundraiser was marked claimed while the real vault kept every contribution. `mint_to_raise` now has `#[account(address = fundraiser.mint_to_raise)]`, and `test_check_contributions_with_another_mint_fails` runs the attack and asserts it fails with Anchor's `ConstraintAddress` (2012), leaves the fundraiser unclaimed and the vault full, and that the real claim still pays out.
+
 ## 2026-12-09
 
 - `initialize_fundraiser` creates the vault with `init_if_needed` instead of `init`. The vault is the fundraiser PDA's associated token account, and the fundraiser PDA comes only from the maker's public key, so anyone could create the vault first; `init` then stopped that maker from ever raising that mint, because only this program can close the vault, in `close_fundraiser`, which needs a fundraiser to exist. `test_initialize_fundraiser_when_vault_already_exists` creates the vault first, then opens, funds and claims the fundraiser.
