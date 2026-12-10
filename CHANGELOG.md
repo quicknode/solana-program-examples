@@ -21,6 +21,11 @@ CI builds are now repeatable: nothing a workflow uses changes unless a commit he
 - A build no longer fails when GitHub's cache service refuses sccache (HTTP 503, egress over the
   account limit). The Anchor and Quasar jobs start the sccache server once, keep it running for
   the job, and build without sccache if it cannot start.
+- The prop-amm Kani proofs fit inside the job's 45-minute limit again; the weekly run had timed out
+  on the sell-side harness every week. The buy and sell harnesses loop over each decimal exponent
+  instead of leaving them symbolic, which checks the same cases. The buy side's amount and price
+  bounds go from 8 bits to 7, because its divisor (the ask) is still symbolic. All four harnesses
+  finish in under 30 minutes.
 - A change to `rust-toolchain.toml` builds every Anchor v1, Anchor v2 and Quasar project, on a
   pull request and on the push to `main`, as a change to the workflow file already did on a pull
   request. A push to `main` that changes the workflow file now builds everything too; before, it
