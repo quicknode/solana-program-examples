@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-10] - Every merge to main is built
+
+- The Anchor v1, Anchor v2 and Quasar workflows no longer cancel a run on `main` when the next
+  merge lands. A push to `main` builds only the projects it changed, so the cancelled run's
+  projects were never built: merging #214 23 seconds after #213 left #213's escrow changes
+  unbuilt on `main`. Each commit on `main` now runs in its own concurrency group; a pull
+  request's newer push still cancels its older run.
+
 ## [2026-12-08] - CI pins every toolchain
 
 CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
