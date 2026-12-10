@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2026-12-10] - Every merge to main is built
 
+- **Quasar is held on Solana CLI 3.1.14; every other workflow uses 4.3.2.** From Agave 4.x,
+  `cargo build-sbf` targets SBPFv3 by default, and the pinned quasar-cli (`be60fca`) always runs it
+  with platform tools v1.52, which cannot build SBPFv3. On 4.3.2 every Quasar project fails, and
+  `quasar build` has no option to pass `--arch v0` through. The README, a comment on the install
+  step in `quasar.yml`, and a warning on every Quasar run say so. The pin lifts when a quasar-cli
+  release builds with a 4.x CLI.
+- No workflow uses `heyAyushh/setup-solana` any more, which has had no release since December
+  2024. The Quasar workflow downloads Solana CLI 3.1.14 from Agave's GitHub release, as the Anchor
+  workflows already did for 4.3.2.
 - The Anchor v1, Anchor v2 and Quasar workflows no longer cancel a run on `main` when the next
   merge lands. A push to `main` builds only the projects it changed, so the cancelled run's
   projects were never built: merging #214 23 seconds after #213 left #213's escrow changes
