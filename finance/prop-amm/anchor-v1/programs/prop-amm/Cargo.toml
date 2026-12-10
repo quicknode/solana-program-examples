@@ -34,7 +34,7 @@ spl-token = { version = "9.0.0", features = ["no-entrypoint"] }
 spl-associated-token-account = { version = "8.0.0", features = ["no-entrypoint"] }
 
 [dev-dependencies]
-litesvm = "0.18.2"
+litesvm = "=0.18.2"
 solana-signer = "3.0.0"
 solana-keypair = "3.0.1"
 solana-kite = "0.7.0"

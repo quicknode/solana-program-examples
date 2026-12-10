@@ -26,7 +26,7 @@ spl-token-metadata-interface = "0.8.0"
 spl-type-length-value = "0.9.1"
 
 [dev-dependencies]
-litesvm = "0.18.2"
+litesvm = "=0.18.2"
 solana-kite = "0.7.0"
 solana-signer = "3.0.0"
 solana-keypair = "3.0.1"

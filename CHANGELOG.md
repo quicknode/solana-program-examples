@@ -4,6 +4,93 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-08] - CI pins every toolchain
+
+CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
+
+- `rust-toolchain.toml` at the repository root names Rust 1.99.0 with clippy and rustfmt. Every
+  workflow job that compiles Rust installs it with `rustup toolchain install`, in place of
+  `dtolnay/rust-toolchain@stable` or the runner image's own Rust, which GitHub moves to each new
+  stable release. The Quasar build job's separate 1.99.0 pin is gone; the file explains why 1.99.
+- Every job runs on `ubuntu-26.04` rather than `ubuntu-latest`.
+- Every action is pinned to a commit SHA, with its tag in a comment. Dependabot's existing
+  `github-actions` updates propose new SHAs as pull requests.
+- Node is exact: 26.13.1 in the Anchor workflows (it was `lts/*`) and 20.20.2 in the TypeScript
+  workflow (it was `20`).
+- sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
+- A build no longer fails when GitHub's cache service refuses sccache (HTTP 503, egress over the
+  account limit). The Anchor and Quasar jobs start the sccache server once, keep it running for
+  the job, and build without sccache if it cannot start.
+- The prop-amm Kani proofs fit inside the job's 45-minute limit again; the weekly run had timed out
+  on the sell-side harness every week. The buy and sell harnesses loop over each decimal exponent
+  instead of leaving them symbolic, which checks the same cases. The buy side's amount and price
+  bounds go from 8 bits to 7, because its divisor (the ask) is still symbolic. All four harnesses
+  finish in under 30 minutes.
+- A change to `rust-toolchain.toml` builds every Anchor v1, Anchor v2 and Quasar project, on a
+  pull request and on the push to `main`, as a change to the workflow file already did on a pull
+  request. A push to `main` that changes the workflow file now builds everything too; before, it
+  only built projects whose own files changed, so it built nothing.
+
+## [2026-12-08] - README banner and book graphic
+
+- A new banner in the Quicknode book's type: the Quicknode mark, the title in Inter Display
+  Light, and a byline naming the three frameworks. It is
+  `assets/quicknode-solana-program-examples-banner.png`; `assets/banner.png` is gone.
+- The book section shows the hardcover, at full width, in place of the small flat cover. The
+  image is `assets/building-financial-software-on-solana.jpg`; `assets/book-cover.png` is gone.
+- The book section links the hardcover on Amazon as well as the paperback.
+
+## [2026-12-08] - Quasar CI on Rust 1.99
+
+- The Quasar build job pins Rust 1.99.0. Rust 1.100 always uses Cargo's new build-dir layout,
+  which has no flat `target/<profile>/deps/`. The pinned `quasar-cli` links its IDL runner
+  against that directory, so every `quasar build` failed with "can't find crate for
+  `quasar_lang`".
+- The order book's `place_order` iterates `plan.fills` directly instead of by index, which
+  Rust 1.100's clippy rejects as `needless_range_loop`.
+
+## [2026-12-08] - Committed lockfiles, LiteSVM pinned to 0.18.2
+
+Every Cargo workspace now commits its `Cargo.lock` (180 of them: one per Anchor v2, Anchor v1 and
+Quasar project, plus the Kani proof crates and the Quasar helper crates). Until now `.gitignore`
+excluded them, so each CI run resolved dependencies fresh, and the weekly Anchor v2 build on
+2026-12-07 failed with nobody touching the code: LiteSVM 0.18.3, published 2026-12-01, turns on
+`account_data_direct_mapping`, and the cross-program-invocation tests began failing with
+`ExternalAccountDataModified`.
+
+- Every `litesvm` dependency is `=0.18.2`, and every lockfile resolves 0.18.2, including the
+  projects that only reach LiteSVM through `anchor-v2-testing` or `solana-kite`. The repository
+  moves to 0.18.3 in one change later.
+- The Quasar workflow no longer runs `cargo generate-lockfile` before `quasar build`; a project
+  without a committed lockfile fails with an error that says so.
+- The ten transfer-hook Anchor lockfiles resolve `five8` 1.0 and `five8_const` 1.0 against
+  `five8_core` 1.0. Generated with LiteSVM held at 0.18.2, they had picked `five8_core` 0.1.2,
+  which `five8`'s `>=0.1.1, <2` range allows but which implements `std::error::Error` for
+  `DecodeError` only behind its `std` feature, so `solana-keypair` 3.1.2 failed to compile.
+
+## [2026-11-30] - Anchor v1, Anchor v2 and Quasar only
+
+The repository now ships only the frameworks it recommends writing Solana programs in: Anchor v1,
+Anchor v2 and Quasar, which generate account checks from declared constraints. The Pinocchio
+(14), native Rust (26) and sBPF assembly (4) implementations are removed, with their CI workflows
+(`pinocchio.yml`, `native.yml`, `solana-asm.yml`), their root workspace members and the
+workspace dependencies only they used. A new README FAQ entry, *Which framework should I use to
+write a Solana program?*, gives the reasons, and `CONTRIBUTING.md` no longer accepts versions in
+those frameworks.
+
+- **Token Extensions - Multiple Extensions** existed only as a native program. It is now in
+  Anchor v1, Anchor v2 and Quasar: one mint with MintCloseAuthority and NonTransferable, with
+  tests that check both extensions and that a transfer fails.
+- The **Unity game** under `nft/metadata-pointer/unity/` is removed: 7.9 MB of C# (.NET), shaders
+  and scenes, including vendored copies of DOTween and Frictionless, with no tests or CI. The
+  `nx.json` and `package.json` the scaffolding left in `nft/metadata-pointer/` go with it; the
+  example's Next.js app in `app/` never used them.
+- **Shank and Codama** is removed: it generated an IDL for a native program, and Anchor and
+  Quasar generate their own.
+- The escrow's Kani lamport-close harness modelled the native program's `close_offer_account`.
+  It now documents the same compute-then-commit order in Anchor's `close = maker` constraint,
+  which is what the remaining escrow versions use.
+
 ## [2026-11-14] - Anchor v2 examples on Anchor 2.0.0-rc.4
 
 Anchor 2.0.0-rc.3 replaced v2's duplicate mutable account check with the borrows each

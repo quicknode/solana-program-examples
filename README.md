@@ -1,39 +1,52 @@
 # Solana Program Examples
 
-![Quicknode Solana Program Examples](assets/banner.png?v=1)
+![Quicknode Solana Program Examples: the definitive set of working Solana programs, in Anchor v1, Anchor v2 and Quasar](assets/quicknode-solana-program-examples-banner.png)
 
-_The largest actively maintained set of Solana programs ('smart contracts') on the internet._
+_The largest actively maintained set of Solana program examples ('smart contract' examples) on the internet._
 
-**58 examples, 208 implementations across six frameworks, over 1,000 tests, and 71 Kani model checks.** The same program is written in several frameworks so you can compare them side by side, every example builds and passes its tests in CI, and the examples are kept on current versions of Anchor and Quasar.
+Every Solana example program here is a working, tested smart contract example, from a first counter and escrow to lending, AMMs, order books and perpetual futures. The same program is written in each framework so you can compare them side by side, every example builds and passes its tests in CI, and the examples are kept on current versions of Anchor and Quasar.
 
-[![Anchor v1](../../actions/workflows/anchor-v1.yml/badge.svg)](../../actions/workflows/anchor-v1.yml) [![Anchor v2](../../actions/workflows/anchor.yml/badge.svg)](../../actions/workflows/anchor.yml) [![Quasar](../../actions/workflows/quasar.yml/badge.svg)](../../actions/workflows/quasar.yml) [![Pinocchio](../../actions/workflows/pinocchio.yml/badge.svg)](../../actions/workflows/pinocchio.yml) [![Native](../../actions/workflows/native.yml/badge.svg)](../../actions/workflows/native.yml) [![ASM](../../actions/workflows/solana-asm.yml/badge.svg)](../../actions/workflows/solana-asm.yml)
+[![Anchor v1](../../actions/workflows/anchor-v1.yml/badge.svg)](../../actions/workflows/anchor-v1.yml) [![Anchor v2](../../actions/workflows/anchor.yml/badge.svg)](../../actions/workflows/anchor.yml) [![Quasar](../../actions/workflows/quasar.yml/badge.svg)](../../actions/workflows/quasar.yml)
 
-Each example is available in one or more of the following frameworks:
+Each example is available in one or more of the 3 [main frameworks](https://x.com/redacted_noah/status/2125671969446375836):
 
-- [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`. Install with `avm install 1.2.1 && avm use 1.2.1`, build with `anchor build`, test with `anchor test`.
-- [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/`, alongside the v1 copy of the same example, and builds on the release candidate: install with `cargo install anchor-cli --version 2.0.0-rc.4 --locked`, then the same `anchor build` / `anchor test`.
-- [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Build with `quasar build`, test with `quasar test`.
-- [🤥 Pinocchio](https://github.com/anza-xyz/pinocchio) - a zero-copy, zero-allocation library for Solana programs. Build with `cargo build-sbf --manifest-path=./program/Cargo.toml`, test with `cargo test --manifest-path=./program/Cargo.toml`.
-- [🦀 Native Rust](https://docs.anza.xyz/) - vanilla Rust using Solana's native crates. Build with `cargo build-sbf --manifest-path=./program/Cargo.toml`, test with `cargo test --manifest-path=./program/Cargo.toml`.
-- [🧬 ASM](https://github.com/blueshift-gg/sbpf) - hand-written sBPF assembly built with the `sbpf` toolchain. Build with `sbpf build`, test with `cargo test`.
+- [⚓ Anchor v1](https://www.anchor-lang.com/) - the most popular framework for Solana development, in its current major version. Lives in `anchor-v1/`.
+- [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/` and builds on the release candidate.
+- [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Lives in `quasar/`.
 
 ## Learn how these programs work
 
-<a href="https://solanabook.org"><img src="assets/book-cover.png" alt="Building Financial Software on Solana, by Mike MacCana" width="200" align="left"></a>
+<a href="https://solanabook.org"><img src="assets/building-financial-software-on-solana.jpg" alt="Building Financial Software on Solana, by Mike MacCana: the definitive guide to creating financial products on Solana. Free to read at solanabook.org, and available at Amazon and Barnes &amp; Noble."></a>
 
-[Building Financial Software on Solana](https://solanabook.org) walks through every finance program here: the market design behind it, the attacks it defends against, and the code. [Download it free](https://solanabook.org), or buy the paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95), [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819) and independent booksellers.
+[Building Financial Software on Solana](https://solanabook.org) walks through every finance program here: the market design behind it, the attacks it defends against, and the code. [Download it free](https://solanabook.org), or buy the hardcover from [Amazon](https://www.amazon.com/dp/B0HTWV6YHP), or the paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95), [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819) and independent booksellers.
 
-<br clear="left">
+There are also video walkthroughs of building the [escrow](https://www.youtube.com/watch?v=B5eBWWQfQuM), the [order book exchange](https://www.youtube.com/watch?v=ioFkpaKHXgg), the [managed fund](https://www.youtube.com/watch?v=G7z7xsDyoRk) and the [betting market](https://www.youtube.com/watch?v=jE3-IA1FBs0).
 
 ## Getting started
 
-The examples are grouped into [Financial software](#financial-software-defi), [Single concept examples](#single-concept-examples), [Tokens](#tokens), [Token Extensions](#token-extensions), [NFTs](#nfts), [Compression](#compression), and [Tools](#tools), followed by an [FAQ](#faq).
+New to Solana? Go straight to [Escrow](#escrow), the best first program to learn.
 
-New to Solana? Start with [Hello Solana](#hello-solana), then [Escrow](#escrow), the best first finance program.
-
-You need [Rust](https://www.rust-lang.org/tools/install), [Solana CLI](https://docs.anza.xyz/cli/install), [Anchor](https://www.anchor-lang.com/docs/installation), and [pnpm](https://pnpm.io/installation) installed. Clone the repo and `cd` into any example directory, then run its tests with the command for that framework (shown above) - for an Anchor example, `anchor test`. `pnpm` is used for repo-wide formatting and linting, not for running an example's tests.
+Every example has its own README with its prerequisites and the commands to build and test it.
 
 To deploy to mainnet or devnet you'll need an RPC endpoint. [Quicknode](https://www.quicknode.com/chains/solana) provides Solana endpoints - create one and set it as your cluster in `Anchor.toml` or with `solana config set --url <your-endpoint>`.
+
+## FAQ
+
+### Is a Solana program the same as a smart contract?
+
+Yes. "Program" is Solana's term for what other chains call a smart contract: code deployed onchain that holds state in accounts and executes instructions. Everything in this repository is a Solana program.
+
+### Which framework should I use to write a Solana program?
+
+[Anchor v1](https://www.anchor-lang.com/), [Anchor v2](https://www.anchor-lang.com/) or [Quasar](https://quasar-lang.com/docs). Anchor v1 is the current stable release and the safe default; Anchor v2 is its successor, still a release candidate; Quasar has Anchor-like ergonomics with lower compute costs. All three encourage programmers to add the essential checks to each instruction handler.
+
+### Do these examples work with Solana transaction v1?
+
+Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions fit in a single transaction instead of being split across several and bundled together. Every Anchor v1 and Anchor v2 example's tests send their transactions as v1, and the programs themselves read those transactions as is: programs don't need to change their format for transaction v1.
+
+### Are these examples production-ready?
+
+They are teaching examples: every one builds and passes CI. Every finance program has tests that try the attacks it defends against, such as front-running a pool's creation or cancelling another trader's offer, and assert the program refuses them, and [Kani](https://github.com/model-checking/kani) model checks of its arithmetic. None are audited or deployed to mainnet, so treat them as reference implementations to learn from, not code to deploy as-is.
 
 ## Financial software ("DeFi")
 
@@ -43,7 +56,7 @@ The programs are examples of common financial primitives on Solana. As well as t
 
 **Start here - the best first finance program to learn on Solana.** A neutral account that holds funds until both sides deliver, like a real-estate escrow or a lawyer's trust account. The maker deposits token A and names how much token B they want; when a taker supplies token B, the program swaps both in a single all-or-nothing transaction. This swap is the core idea behind every onchain exchange.
 
-[⚓ Anchor v1](./finance/escrow/anchor-v1) [⚓ Anchor v2](./finance/escrow/anchor) [💫 Quasar](./finance/escrow/quasar) [🦀 Native](./finance/escrow/native)
+[⚓ Anchor v1](./finance/escrow/anchor-v1) [⚓ Anchor v2](./finance/escrow/anchor) [💫 Quasar](./finance/escrow/quasar)
 
 📖 Book: Chapter 11, [*Escrow*](https://solanabook.org)
 
@@ -136,85 +149,85 @@ Onchain crowdfunding, like Kickstarter or GoFundMe. A creator sets a target amou
 
 A minimal program that logs a greeting.
 
-[⚓ Anchor v1](./basics/hello-solana/anchor-v1) [⚓ Anchor v2](./basics/hello-solana/anchor) [💫 Quasar](./basics/hello-solana/quasar) [🤥 Pinocchio](./basics/hello-solana/pinocchio) [🦀 Native](./basics/hello-solana/native) [🧬 ASM](./basics/hello-solana/asm)
+[⚓ Anchor v1](./basics/hello-solana/anchor-v1) [⚓ Anchor v2](./basics/hello-solana/anchor) [💫 Quasar](./basics/hello-solana/quasar)
 
 ### Account Data
 
 Store and retrieve data using Solana accounts.
 
-[⚓ Anchor v1](./basics/account-data/anchor-v1) [⚓ Anchor v2](./basics/account-data/anchor) [💫 Quasar](./basics/account-data/quasar) [🤥 Pinocchio](./basics/account-data/pinocchio) [🦀 Native](./basics/account-data/native)
+[⚓ Anchor v1](./basics/account-data/anchor-v1) [⚓ Anchor v2](./basics/account-data/anchor) [💫 Quasar](./basics/account-data/quasar)
 
 ### Counter
 
 Use a [PDA](https://solana.com/docs/terminology#program-derived-address-pda) to store global state - a counter that increments when called.
 
-[⚓ Anchor v1](./basics/counter/anchor-v1) [⚓ Anchor v2](./basics/counter/anchor) [💫 Quasar](./basics/counter/quasar) [🤥 Pinocchio](./basics/counter/pinocchio) [🦀 Native](./basics/counter/native)
+[⚓ Anchor v1](./basics/counter/anchor-v1) [⚓ Anchor v2](./basics/counter/anchor) [💫 Quasar](./basics/counter/quasar)
 
 ### Favorites
 
 Save and update per-user state, ensuring users can only modify their own data.
 
-[⚓ Anchor v1](./basics/favorites/anchor-v1) [⚓ Anchor v2](./basics/favorites/anchor) [💫 Quasar](./basics/favorites/quasar) [🤥 Pinocchio](./basics/favorites/pinocchio) [🦀 Native](./basics/favorites/native)
+[⚓ Anchor v1](./basics/favorites/anchor-v1) [⚓ Anchor v2](./basics/favorites/anchor) [💫 Quasar](./basics/favorites/quasar)
 
 ### Checking Accounts
 
 Validate that accounts provided in incoming [instructions](https://solana.com/docs/terminology#instruction) meet specific criteria.
 
-[⚓ Anchor v1](./basics/checking-accounts/anchor-v1) [⚓ Anchor v2](./basics/checking-accounts/anchor) [💫 Quasar](./basics/checking-accounts/quasar) [🤥 Pinocchio](./basics/checking-accounts/pinocchio) [🦀 Native](./basics/checking-accounts/native) [🧬 ASM](./basics/checking-accounts/asm)
+[⚓ Anchor v1](./basics/checking-accounts/anchor-v1) [⚓ Anchor v2](./basics/checking-accounts/anchor) [💫 Quasar](./basics/checking-accounts/quasar)
 
 ### Close Account
 
 Close an account and reclaim its [lamports](https://solana.com/docs/terminology#lamport).
 
-[⚓ Anchor v1](./basics/close-account/anchor-v1) [⚓ Anchor v2](./basics/close-account/anchor) [💫 Quasar](./basics/close-account/quasar) [🤥 Pinocchio](./basics/close-account/pinocchio) [🦀 Native](./basics/close-account/native)
+[⚓ Anchor v1](./basics/close-account/anchor-v1) [⚓ Anchor v2](./basics/close-account/anchor) [💫 Quasar](./basics/close-account/quasar)
 
 ### Create Account
 
 Create new accounts on the blockchain.
 
-[⚓ Anchor v1](./basics/create-account/anchor-v1) [⚓ Anchor v2](./basics/create-account/anchor) [💫 Quasar](./basics/create-account/quasar) [🤥 Pinocchio](./basics/create-account/pinocchio) [🦀 Native](./basics/create-account/native) [🧬 ASM](./basics/create-account/asm)
+[⚓ Anchor v1](./basics/create-account/anchor-v1) [⚓ Anchor v2](./basics/create-account/anchor) [💫 Quasar](./basics/create-account/quasar)
 
 ### Cross-Program Invocation
 
 Call one program from another - the hand program invokes the lever program to toggle a switch.
 
-[⚓ Anchor v1](./basics/cross-program-invocation/anchor-v1) [⚓ Anchor v2](./basics/cross-program-invocation/anchor) [💫 Quasar](./basics/cross-program-invocation/quasar) [🦀 Native](./basics/cross-program-invocation/native)
+[⚓ Anchor v1](./basics/cross-program-invocation/anchor-v1) [⚓ Anchor v2](./basics/cross-program-invocation/anchor) [💫 Quasar](./basics/cross-program-invocation/quasar)
 
 ### PDA Rent Payer
 
 Use a PDA to pay [rent](https://solana.com/docs/terminology#rent) for creating a new account.
 
-[⚓ Anchor v1](./basics/pda-rent-payer/anchor-v1) [⚓ Anchor v2](./basics/pda-rent-payer/anchor) [💫 Quasar](./basics/pda-rent-payer/quasar) [🤥 Pinocchio](./basics/pda-rent-payer/pinocchio) [🦀 Native](./basics/pda-rent-payer/native)
+[⚓ Anchor v1](./basics/pda-rent-payer/anchor-v1) [⚓ Anchor v2](./basics/pda-rent-payer/anchor) [💫 Quasar](./basics/pda-rent-payer/quasar)
 
 ### Processing Instructions
 
 Add parameters to an [instruction handler](https://solana.com/docs/terminology#instruction-handler) and use them.
 
-[⚓ Anchor v1](./basics/processing-instructions/anchor-v1) [⚓ Anchor v2](./basics/processing-instructions/anchor) [💫 Quasar](./basics/processing-instructions/quasar) [🤥 Pinocchio](./basics/processing-instructions/pinocchio) [🦀 Native](./basics/processing-instructions/native)
+[⚓ Anchor v1](./basics/processing-instructions/anchor-v1) [⚓ Anchor v2](./basics/processing-instructions/anchor) [💫 Quasar](./basics/processing-instructions/quasar)
 
 ### Program Derived Addresses
 
 Store and retrieve state using PDAs as deterministic account addresses.
 
-[⚓ Anchor v1](./basics/program-derived-addresses/anchor-v1) [⚓ Anchor v2](./basics/program-derived-addresses/anchor) [💫 Quasar](./basics/program-derived-addresses/quasar) [🤥 Pinocchio](./basics/program-derived-addresses/pinocchio) [🦀 Native](./basics/program-derived-addresses/native)
+[⚓ Anchor v1](./basics/program-derived-addresses/anchor-v1) [⚓ Anchor v2](./basics/program-derived-addresses/anchor) [💫 Quasar](./basics/program-derived-addresses/quasar)
 
 ### Resizing Accounts
 
 Grow or shrink an account after it has been created, a process Solana calls **realloc** (reallocation): the account's data is resized and its rent-exempt balance topped up or refunded to match.
 
-[⚓ Anchor v1](./basics/resizing-accounts/anchor-v1) [⚓ Anchor v2](./basics/resizing-accounts/anchor) [💫 Quasar](./basics/resizing-accounts/quasar) [🤥 Pinocchio](./basics/resizing-accounts/pinocchio) [🦀 Native](./basics/resizing-accounts/native)
+[⚓ Anchor v1](./basics/resizing-accounts/anchor-v1) [⚓ Anchor v2](./basics/resizing-accounts/anchor) [💫 Quasar](./basics/resizing-accounts/quasar)
 
 ### Rent
 
 Calculate an account's size to determine the minimum rent-exempt balance.
 
-[⚓ Anchor v1](./basics/rent/anchor-v1) [⚓ Anchor v2](./basics/rent/anchor) [💫 Quasar](./basics/rent/quasar) [🤥 Pinocchio](./basics/rent/pinocchio) [🦀 Native](./basics/rent/native)
+[⚓ Anchor v1](./basics/rent/anchor-v1) [⚓ Anchor v2](./basics/rent/anchor) [💫 Quasar](./basics/rent/quasar)
 
 ### Transfer SOL
 
 Send SOL between two accounts.
 
-[⚓ Anchor v1](./basics/transfer-sol/anchor-v1) [⚓ Anchor v2](./basics/transfer-sol/anchor) [💫 Quasar](./basics/transfer-sol/quasar) [🤥 Pinocchio](./basics/transfer-sol/pinocchio) [🦀 Native](./basics/transfer-sol/native) [🧬 ASM](./basics/transfer-sol/asm)
+[⚓ Anchor v1](./basics/transfer-sol/anchor-v1) [⚓ Anchor v2](./basics/transfer-sol/anchor) [💫 Quasar](./basics/transfer-sol/quasar)
 
 ### Transaction v1
 
@@ -234,25 +247,25 @@ An **oracle** brings real-world market prices - a dollar, a stock, a token - [on
 
 Create a token mint with a symbol and icon.
 
-[⚓ Anchor v1](./tokens/create-token/anchor-v1) [⚓ Anchor v2](./tokens/create-token/anchor) [💫 Quasar](./tokens/create-token/quasar) [🦀 Native](./tokens/create-token/native)
+[⚓ Anchor v1](./tokens/create-token/anchor-v1) [⚓ Anchor v2](./tokens/create-token/anchor) [💫 Quasar](./tokens/create-token/quasar)
 
 ### Token Minter
 
 Mint tokens from inside your own program using the [Classic Token Program](https://solana.com/docs/terminology#token-program).
 
-[⚓ Anchor v1](./tokens/token-minter/anchor-v1) [⚓ Anchor v2](./tokens/token-minter/anchor) [💫 Quasar](./tokens/token-minter/quasar) [🦀 Native](./tokens/token-minter/native)
+[⚓ Anchor v1](./tokens/token-minter/anchor-v1) [⚓ Anchor v2](./tokens/token-minter/anchor) [💫 Quasar](./tokens/token-minter/quasar)
 
 ### Transfer Tokens
 
 Transfer tokens between accounts.
 
-[⚓ Anchor v1](./tokens/transfer-tokens/anchor-v1) [⚓ Anchor v2](./tokens/transfer-tokens/anchor) [💫 Quasar](./tokens/transfer-tokens/quasar) [🦀 Native](./tokens/transfer-tokens/native)
+[⚓ Anchor v1](./tokens/transfer-tokens/anchor-v1) [⚓ Anchor v2](./tokens/transfer-tokens/anchor) [💫 Quasar](./tokens/transfer-tokens/quasar)
 
 ### PDA Mint Authority
 
 Mint tokens using a PDA as the mint authority, so your program controls token issuance.
 
-[⚓ Anchor v1](./tokens/pda-mint-authority/anchor-v1) [⚓ Anchor v2](./tokens/pda-mint-authority/anchor) [💫 Quasar](./tokens/pda-mint-authority/quasar) [🦀 Native](./tokens/pda-mint-authority/native)
+[⚓ Anchor v1](./tokens/pda-mint-authority/anchor-v1) [⚓ Anchor v2](./tokens/pda-mint-authority/anchor) [💫 Quasar](./tokens/pda-mint-authority/quasar)
 
 ### External Delegate Token Master
 
@@ -278,7 +291,7 @@ Prevent certain token actions from occurring within [cross-program invocations](
 
 Create new [token accounts](https://solana.com/docs/terminology#token-account) that are frozen by default.
 
-[⚓ Anchor v1](./tokens/token-extensions/default-account-state/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/default-account-state/anchor) [💫 Quasar](./tokens/token-extensions/default-account-state/quasar) [🦀 Native](./tokens/token-extensions/default-account-state/native)
+[⚓ Anchor v1](./tokens/token-extensions/default-account-state/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/default-account-state/anchor) [💫 Quasar](./tokens/token-extensions/default-account-state/quasar)
 
 ### Group Pointer
 
@@ -314,19 +327,20 @@ Store metadata directly inside the token [mint account](https://solana.com/docs/
 
 Allow a designated account to close a token mint.
 
-[⚓ Anchor v1](./tokens/token-extensions/mint-close-authority/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/mint-close-authority/anchor) [💫 Quasar](./tokens/token-extensions/mint-close-authority/quasar) [🦀 Native](./tokens/token-extensions/mint-close-authority/native)
+[⚓ Anchor v1](./tokens/token-extensions/mint-close-authority/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/mint-close-authority/anchor) [💫 Quasar](./tokens/token-extensions/mint-close-authority/quasar)
 
 ### Multiple Extensions
 
-Use multiple Token Extensions on a single mint at once.
+Use multiple Token Extensions on a single mint at once: one mint with both a close authority and the non-transferable extension, each initialized by its own CPI before the mint itself.
 
-[🦀 Native](./tokens/token-extensions/multiple-extensions/native)
+[⚓ Anchor v1](./tokens/token-extensions/multiple-extensions/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/multiple-extensions/anchor) [💫 Quasar](./tokens/token-extensions/multiple-extensions/quasar)
+
 
 ### Non-Transferable Tokens
 
 Create tokens that cannot be transferred between accounts.
 
-[⚓ Anchor v1](./tokens/token-extensions/non-transferable/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/non-transferable/anchor) [💫 Quasar](./tokens/token-extensions/non-transferable/quasar) [🦀 Native](./tokens/token-extensions/non-transferable/native)
+[⚓ Anchor v1](./tokens/token-extensions/non-transferable/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/non-transferable/anchor) [💫 Quasar](./tokens/token-extensions/non-transferable/quasar)
 
 ### Permanent Delegate
 
@@ -338,7 +352,7 @@ Create tokens that remain under the control of a designated account, even when t
 
 Create tokens with a built-in transfer fee.
 
-[⚓ Anchor v1](./tokens/token-extensions/transfer-fee/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/transfer-fee/anchor) [💫 Quasar](./tokens/token-extensions/transfer-fee/quasar) [🦀 Native](./tokens/token-extensions/transfer-fee/native)
+[⚓ Anchor v1](./tokens/token-extensions/transfer-fee/anchor-v1) [⚓ Anchor v2](./tokens/token-extensions/transfer-fee/anchor) [💫 Quasar](./tokens/token-extensions/transfer-fee/quasar)
 
 ### Transfer Hook - Hello World
 
@@ -388,7 +402,7 @@ Enable or disable token transfers with an onchain switch.
 
 Mint an NFT from inside your own program using the Token and Metaplex Token Metadata programs.
 
-[⚓ Anchor v1](./nft/minter/anchor-v1) [⚓ Anchor v2](./nft/minter/anchor) [💫 Quasar](./nft/minter/quasar) [🦀 Native](./nft/minter/native)
+[⚓ Anchor v1](./nft/minter/anchor-v1) [⚓ Anchor v2](./nft/minter/anchor) [💫 Quasar](./nft/minter/quasar)
 
 ### NFT Operations
 
@@ -421,44 +435,6 @@ Store Metaplex compressed NFTs inside a PDA.
 Work with Metaplex compressed NFTs.
 
 [⚓ Anchor v1](./compression/cutils/anchor-v1) [⚓ Anchor v2](./compression/cutils/anchor) [💫 Quasar](./compression/cutils/quasar)
-
-## Tools
-
-### Shank and Codama
-
-Generate an IDL from a native Rust program with [Shank](https://github.com/metaplex-foundation/shank), then generate a Rust client from that IDL with [Codama](https://github.com/codama-idl/codama).
-
-[🦀 Native](./tools/shank-and-codama/native)
-
-## FAQ
-
-### Is a Solana program the same as a smart contract?
-
-Yes. "Program" is Solana's term for what other chains call a smart contract: code deployed onchain that holds state in accounts and executes instructions. Everything in this repository is a Solana program.
-
-### How do I build an escrow on Solana?
-
-Start with the [escrow example](./finance/escrow/anchor/), the best first finance program to learn: one state PDA, one vault, and three instruction handlers that swap two tokens atomically. There is also a [30-minute video walkthrough](https://www.youtube.com/watch?v=B5eBWWQfQuM) building it from scratch.
-
-### Do these examples work with Solana transaction v1?
-
-Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions fit in a single transaction instead of being split across several and bundled together. Every Anchor v1 and Anchor v2 example's tests send their transactions as v1, and the programs themselves read those transactions as is: programs don't need to change their format for transaction v1.
-
-### Is there a book that explains these programs?
-
-Yes. [Building Financial Software on Solana](https://solanabook.org) gives each finance program here its own chapter, covering the market design, the attacks it defends against, and the code, after a first part on Solana's building blocks and the concepts all financial software shares: integer arithmetic for money, oracles, and how attackers take funds. It is [free to download](https://solanabook.org) and in paperback from [Amazon](https://www.amazon.com/dp/B0HMJSSB95) and [Barnes & Noble](https://www.barnesandnoble.com/w/building-financial-software-on-solana-mike-maccana/1151680819).
-
-### How do I test a Solana program without running a validator?
-
-Use [LiteSVM](https://www.anchor-lang.com/docs/testing/litesvm): Rust integration tests that run the program in-process, orders of magnitude faster than `solana-test-validator`. Every example in this repository tests this way, and `anchor init` scaffolds it by default since Anchor 1.0.
-
-### What is the best way to learn Solana finance programming?
-
-Work through the [finance examples](#financial-software-defi) in order of complexity: [escrow](./finance/escrow/anchor/), then [token swap AMM](./finance/token-swap/anchor/), [order book](./finance/order-book/anchor/), [lending](./finance/lending/anchor/), and [perpetual futures](./finance/perpetual-futures/anchor/). Each README explains the financial mechanics in plain terms before the code.
-
-### Are these examples production-ready?
-
-They are teaching examples: every one builds and passes CI. Every finance program has tests that try the attacks it defends against, such as front-running a pool's creation or cancelling another trader's offer, and assert the program refuses them, and [Kani](https://github.com/model-checking/kani) model checks of its arithmetic. None are audited or deployed to mainnet, so treat them as reference implementations to learn from, not code to deploy as-is.
 
 ## Acknowledgements
 
