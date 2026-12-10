@@ -14,7 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `minimum_token_a_out` for at most `maximum_token_b_in`, even after the maker cancels and
   re-makes the offer; and the maker's cancel always succeeds while their token-A ATA exists.
   `#guard` checks replay the Anchor tests' outcomes on the model.
-- A `lean.yml` workflow builds it and checks its axioms on every push and pull request.
+- A `lean.yml` workflow builds it and checks its axioms on every push and pull request. It installs
+  elan from the v4.5.0 release archive, checked against its sha256 digest, rather than running
+  elan's install script, which downloads whatever elan release is latest.
 
 ## [2026-12-10] - Every merge to main is built
 
