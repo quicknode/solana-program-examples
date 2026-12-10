@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-10] - Fundraiser claims check the mint
+
+- **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took
+  `mint_to_raise` without checking it against the fundraiser's mint, unlike every other handler.
+  Once the target was met, the maker could pass another mint and the fundraiser PDA's account for
+  it, which anyone can create, as `vault`: the fundraiser was marked claimed while the real vault
+  kept every contribution, until `close_fundraiser` paid it out. `mint_to_raise` now has
+  `address = fundraiser.mint_to_raise`, and `test_check_contributions_with_another_mint_fails` runs
+  the attack. The Quasar fundraiser already checked it with `has_one(mint_to_raise)`. Found by the
+  fundraiser's Lean model (#236); closes #240.
+
 ## [2026-12-10] - Lean proofs for the token swap
 
 - `finance/token-swap/lean-proofs/` is a Lean 4 model of the token swap's handlers, written from
