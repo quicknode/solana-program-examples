@@ -17,8 +17,11 @@ on:
   schedule:
     - cron: '0 3 * * 1'
 
+# A pull request's newer push cancels its older run. On main every commit gets its own group,
+# because a push builds only the projects it changed: a merge that cancelled the one before it
+# would leave that merge's projects unbuilt on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
