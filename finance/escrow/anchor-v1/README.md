@@ -65,7 +65,7 @@ Build with `anchor build`, then run `cargo test`. The tests are Rust integration
 
 ### How is this escrow program tested?
 
-Two ways: LiteSVM integration tests covering the make, take, and cancel flows, and [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/) that check the arithmetic invariants for every input in their declared ranges, not just test cases.
+Three ways: LiteSVM integration tests covering the make, take, and cancel flows; [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/) that check the arithmetic invariants for every input in their declared ranges, not just test cases; and [Lean](https://lean-lang.org/) proofs in [`../lean-proofs/`](../lean-proofs/) about any sequence of make, take and cancel calls, such as that no run creates or destroys a token and that a maker can always cancel.
 
 ## Credit
 

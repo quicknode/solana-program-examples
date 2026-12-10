@@ -132,76 +132,109 @@ pub fn quote_out_for_base_in(
 /// price, spread, amount, and decimal configuration. This is exactly the
 /// `require!(respects_oracle_value)` assert in the swap handler; the model
 /// check shows that assert can never fire while the math above it is intact.
+///
+/// The decimal exponents are enumerated rather than symbolic. With symbolic
+/// exponents every `10^e` is a 128-bit operation on an unknown, and neither
+/// this harness nor its sell-side twin finished inside the job's 45-minute
+/// limit. Looping over every combination in range checks exactly the same
+/// cases, and only the ask stays symbolic in the divisor.
 #[cfg(kani)]
 #[kani::proof]
+#[kani::unwind(4)]
 #[kani::solver(cadical)]
 fn proof_buy_never_exceeds_oracle_value() {
     let quote_in: u64 = kani::any();
     let price: u64 = kani::any();
     let spread_bps: u16 = kani::any();
-    let oracle_scale: u32 = kani::any();
-    let base_decimals: u8 = kani::any();
-    let quote_decimals: u8 = kani::any();
 
     // Bounded model checking: the division by a *symbolic* ask is the hard
     // part for the bit-precise solver, and its cost grows with the divisor's
     // bit-width (ask spans one more bit than price). Amounts and price are
-    // capped at 8 bits — in line with the symbolic-divisor bounds the other
-    // finance Kani crates stay tractable with — and the decimal exponents
-    // are kept small (the identity is independent of the exponents' actual
+    // capped at 7 bits, one fewer than the sell side, whose divisors are all
+    // constants: at 8 bits this harness alone runs past 13 minutes, and the
+    // job's four harnesses share a 45-minute limit. The decimal exponents
+    // run over 0..=2 (the identity is independent of the exponents' actual
     // values — they enter both sides of the comparison symmetrically — so
     // tiny exponents exercise the same rounding edges as scale 8 with an
     // 8-decimal base and a 6-decimal quote).
-    kani::assume(quote_in <= 255);
-    kani::assume(price >= 1 && price <= 255);
+    kani::assume(quote_in <= 127);
+    kani::assume(price >= 1 && price <= 127);
     kani::assume(spread_bps >= 1 && (spread_bps as u128) < BASIS_POINTS);
-    kani::assume(oracle_scale <= 2);
-    kani::assume(base_decimals <= 2 && quote_decimals <= 2);
 
     let ask = ask_price(price, spread_bps).expect("ask computes");
-    let base_out =
-        base_out_for_quote_in(quote_in, ask, oracle_scale, base_decimals, quote_decimals)
-            .expect("output computes within bounds");
+    for oracle_scale in 0..=2u32 {
+        for base_decimals in 0..=2u8 {
+            for quote_decimals in 0..=2u8 {
+                let base_out = base_out_for_quote_in(
+                    quote_in,
+                    ask,
+                    oracle_scale,
+                    base_decimals,
+                    quote_decimals,
+                )
+                .expect("output computes within bounds");
 
-    // base_out * price * 10^q <= quote_in * 10^S * 10^b
-    let base_value = (base_out as u128) * (price as u128) * 10u128.pow(quote_decimals as u32);
-    let quote_value =
-        (quote_in as u128) * 10u128.pow(oracle_scale) * 10u128.pow(base_decimals as u32);
-    assert!(base_value <= quote_value, "buy paid out above oracle value");
+                // base_out * price * 10^q <= quote_in * 10^S * 10^b
+                let base_value =
+                    (base_out as u128) * (price as u128) * 10u128.pow(quote_decimals as u32);
+                let quote_value = (quote_in as u128)
+                    * 10u128.pow(oracle_scale)
+                    * 10u128.pow(base_decimals as u32);
+                assert!(base_value <= quote_value, "buy paid out above oracle value");
+            }
+        }
+    }
 }
 
 /// The same property, sell side: the quote handed out is never worth more, at
 /// the raw oracle price, than the base taken in.
+///
+/// The decimal exponents are enumerated rather than symbolic. With symbolic
+/// exponents every `10^e` and the division by `10^S * 10^b` are 128-bit
+/// operations on unknowns, and this harness never finished inside the job's
+/// 45-minute limit. Looping over every combination in range checks exactly
+/// the same cases, and each iteration divides by a constant.
 #[cfg(kani)]
 #[kani::proof]
+#[kani::unwind(4)]
 #[kani::solver(cadical)]
 fn proof_sell_never_exceeds_oracle_value() {
     let base_in: u64 = kani::any();
     let price: u64 = kani::any();
     let spread_bps: u16 = kani::any();
-    let oracle_scale: u32 = kani::any();
-    let base_decimals: u8 = kani::any();
-    let quote_decimals: u8 = kani::any();
 
-    // Same bounds as the buy side (see proof_buy_never_exceeds_oracle_value).
+    // Amounts and price capped at 8 bits; the exponents run over 0..=2 for the
+    // reason given on proof_buy_never_exceeds_oracle_value. Every divisor here
+    // is a constant, so this side affords one more bit than the buy side.
     kani::assume(base_in <= 255);
     kani::assume(price >= 1 && price <= 255);
     kani::assume(spread_bps >= 1 && (spread_bps as u128) < BASIS_POINTS);
-    kani::assume(oracle_scale <= 2);
-    kani::assume(base_decimals <= 2 && quote_decimals <= 2);
 
     let bid = bid_price(price, spread_bps).expect("bid computes");
-    let quote_out =
-        quote_out_for_base_in(base_in, bid, oracle_scale, base_decimals, quote_decimals)
-            .expect("output computes within bounds");
+    for oracle_scale in 0..=2u32 {
+        for base_decimals in 0..=2u8 {
+            for quote_decimals in 0..=2u8 {
+                let quote_out = quote_out_for_base_in(
+                    base_in,
+                    bid,
+                    oracle_scale,
+                    base_decimals,
+                    quote_decimals,
+                )
+                .expect("output computes within bounds");
 
-    let base_value = (base_in as u128) * (price as u128) * 10u128.pow(quote_decimals as u32);
-    let quote_value =
-        (quote_out as u128) * 10u128.pow(oracle_scale) * 10u128.pow(base_decimals as u32);
-    assert!(
-        quote_value <= base_value,
-        "sell paid out above oracle value"
-    );
+                let base_value =
+                    (base_in as u128) * (price as u128) * 10u128.pow(quote_decimals as u32);
+                let quote_value = (quote_out as u128)
+                    * 10u128.pow(oracle_scale)
+                    * 10u128.pow(base_decimals as u32);
+                assert!(
+                    quote_value <= base_value,
+                    "sell paid out above oracle value"
+                );
+            }
+        }
+    }
 }
 
 // ===========================================================================
