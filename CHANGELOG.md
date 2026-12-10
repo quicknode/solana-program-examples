@@ -13,8 +13,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `MathOverflow`, `EmptyPoolReserve` or `InvariantViolated`; a swap never decreases `k`;
   depositing then withdrawing never profits; the fee split and `integer_sqrt` are exact. The
   project uses core Lean only, and `#guard` checks replay the Anchor tests' numbers on the model.
-- The `lean.yml` workflow builds it alongside the escrow's, which checks every proof, and fails if
-  any declaration rests on `sorry` or an axiom beyond Lean's standard three.
+- The `lean.yml` workflow builds it alongside the escrow's and the fundraiser's, which checks
+  every proof, and fails if any declaration rests on `sorry` or an axiom beyond Lean's standard
+  three.
+
+## [2026-12-10] - Lean proofs for the fundraiser
+
+- `finance/fundraiser/lean-proofs/` is a Lean 4 model of the fundraiser's handlers, written from
+  `finance/fundraiser/anchor/`, with theorems about any sequence of `initialize_fundraiser`,
+  `contribute`, `check_contributions`, `refund`, `close_fundraiser` and `close_contribution`
+  calls, token transfers and clock advances, across any number of fundraisers: no run creates or
+  destroys a token; while a fundraiser is unclaimed its `current_amount` equals the sum of its
+  open contributions and its vault holds at least that; a failed raise refunds each contributor
+  exactly what they put in, with no signature needed; only the maker claims, and only once the
+  target is met; and no contribution account outlives its fundraiser. `#guard` checks replay the
+  Anchor tests' outcomes on the model.
+- The `lean.yml` workflow builds it and checks its axioms alongside the escrow's.
 
 ## [2026-12-10] - Lean proofs for the escrow
 
