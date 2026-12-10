@@ -175,10 +175,21 @@ jobs:
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
         with:
           version: v0.21.0
+      # GitHub's cache service sometimes refuses reads (HTTP 503, "Egress is over the account
+      # limit"), and an sccache server that cannot read its storage refuses to start, which fails
+      # the compile. Start the server once here and keep it up for the whole job; if it cannot
+      # start, build without sccache. SCCACHE_IGNORE_SERVER_IO_ERROR covers a later failure the same way.
       - name: Configure sccache
         run: |
-          echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
-          echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          export SCCACHE_GHA_ENABLED=true SCCACHE_IDLE_TIMEOUT=0 SCCACHE_IGNORE_SERVER_IO_ERROR=1
+          if sccache --start-server; then
+            echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
+            echo "SCCACHE_IDLE_TIMEOUT=0" >> $GITHUB_ENV
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> $GITHUB_ENV
+            echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          else
+            echo "::warning::sccache could not start against the GitHub Actions cache; building without it"
+          fi
       - name: Cache Cargo registry and git
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
