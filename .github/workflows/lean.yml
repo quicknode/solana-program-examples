@@ -1,0 +1,62 @@
+# Lean 4 proofs (https://lean-lang.org/) for the finance/ example programs. Each
+# <program>/lean-proofs project is a hand-written Lean model of its program's
+# handlers, with theorems about it that hold for every input, not a bounded
+# range. `lake build` has Lean's kernel check every proof and runs the `#guard`
+# checks that replay the Rust tests' numbers on the model; CheckAxioms.lean
+# fails if any declaration rests on `sorry` or a non-standard axiom.
+#
+# The projects use core Lean only (no Mathlib), so a clean build takes about a
+# minute and this runs on every push and pull request.
+
+name: Lean
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # See https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  proofs:
+    name: Lean proofs (${{ matrix.program }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        program:
+          - escrow
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # elan v4.5.0's release archive, checked against GitHub's sha256 digest for
+      # it. elan's own elan-init.sh is not used: even fetched at a pinned commit,
+      # it downloads whatever elan release is latest, unchecked. elan installs no
+      # toolchain itself: it then installs the exact Lean version each project's
+      # lean-toolchain file names.
+      - name: Install elan
+        run: |
+          curl -sSfL -o elan.tar.gz \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum -c -
+          tar -xzf elan.tar.gz
+          ./elan-init -y --default-toolchain none
+          rm elan-init elan.tar.gz
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the model, proofs and tests
+        working-directory: finance/${{ matrix.program }}/lean-proofs
+        run: lake build
+      - name: Check axioms
+        working-directory: finance/${{ matrix.program }}/lean-proofs
+        run: lake env lean scripts/CheckAxioms.lean
