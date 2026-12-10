@@ -4,7 +4,7 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [2026-12-09] - Lean proofs for the escrow
+## [2026-12-10] - Lean proofs for the escrow
 
 - `finance/escrow/lean-proofs/` is a Lean 4 model of the escrow's handlers, written from
   `finance/escrow/anchor/`, with theorems about any sequence of `make_offer`, `take_offer` and
@@ -15,6 +15,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   re-makes the offer; and the maker's cancel always succeeds while their token-A ATA exists.
   `#guard` checks replay the Anchor tests' outcomes on the model.
 - A `lean.yml` workflow builds it and checks its axioms on every push and pull request.
+
+## [2026-12-10] - Every merge to main is built
+
+- **Quasar is held on Solana CLI 3.1.14; every other workflow uses 4.3.2.** From Agave 4.x,
+  `cargo build-sbf` targets SBPFv3 by default, and the pinned quasar-cli (`be60fca`) always runs it
+  with platform tools v1.52, which cannot build SBPFv3. On 4.3.2 every Quasar project fails, and
+  `quasar build` has no option to pass `--arch v0` through. A banner comment on the install step
+  in `quasar.yml`, a note beside the 4.3.2 install in both Anchor workflows, and a warning on every
+  Quasar run say so. The pin lifts when a quasar-cli release builds with a 4.x CLI.
+- No workflow uses `heyAyushh/setup-solana` any more, which has had no release since December
+  2024. The Quasar workflow downloads Solana CLI 3.1.14 from Agave's GitHub release, as the Anchor
+  workflows already did for 4.3.2.
+- The Anchor v1, Anchor v2 and Quasar workflows no longer cancel a run on `main` when the next
+  merge lands. A push to `main` builds only the projects it changed, so the cancelled run's
+  projects were never built: merging #214 23 seconds after #213 left #213's escrow changes
+  unbuilt on `main`. Each commit on `main` now runs in its own concurrency group; a pull
+  request's newer push still cancels its older run.
 
 ## [2026-12-08] - CI pins every toolchain
 
@@ -30,6 +47,14 @@ CI builds are now repeatable: nothing a workflow uses changes unless a commit he
 - Node is exact: 26.13.1 in the Anchor workflows (it was `lts/*`) and 20.20.2 in the TypeScript
   workflow (it was `20`).
 - sccache is 0.21.0 and Kani is 0.68.0; both actions installed their latest release before.
+- A build no longer fails when GitHub's cache service refuses sccache (HTTP 503, egress over the
+  account limit). The Anchor and Quasar jobs start the sccache server once, keep it running for
+  the job, and build without sccache if it cannot start.
+- The prop-amm Kani proofs fit inside the job's 45-minute limit again; the weekly run had timed out
+  on the sell-side harness every week. The buy and sell harnesses loop over each decimal exponent
+  instead of leaving them symbolic, which checks the same cases. The buy side's amount and price
+  bounds go from 8 bits to 7, because its divisor (the ask) is still symbolic. All four harnesses
+  finish in under 30 minutes.
 - A change to `rust-toolchain.toml` builds every Anchor v1, Anchor v2 and Quasar project, on a
   pull request and on the push to `main`, as a change to the workflow file already did on a pull
   request. A push to `main` that changes the workflow file now builds everything too; before, it

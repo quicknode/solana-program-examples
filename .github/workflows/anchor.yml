@@ -17,8 +17,11 @@ on:
   schedule:
     - cron: '0 3 * * 1'
 
+# A pull request's newer push cancels its older run. On main every commit gets its own group,
+# because a push builds only the projects it changed: a merge that cancelled the one before it
+# would leave that merge's projects unbuilt on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -175,10 +178,21 @@ jobs:
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
         with:
           version: v0.21.0
+      # GitHub's cache service sometimes refuses reads (HTTP 503, "Egress is over the account
+      # limit"), and an sccache server that cannot read its storage refuses to start, which fails
+      # the compile. Start the server once here and keep it up for the whole job; if it cannot
+      # start, build without sccache. SCCACHE_IGNORE_SERVER_IO_ERROR covers a later failure the same way.
       - name: Configure sccache
         run: |
-          echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
-          echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          export SCCACHE_GHA_ENABLED=true SCCACHE_IDLE_TIMEOUT=0 SCCACHE_IGNORE_SERVER_IO_ERROR=1
+          if sccache --start-server; then
+            echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
+            echo "SCCACHE_IDLE_TIMEOUT=0" >> $GITHUB_ENV
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> $GITHUB_ENV
+            echo "RUSTC_WRAPPER=sccache" >> $GITHUB_ENV
+          else
+            echo "::warning::sccache could not start against the GitHub Actions cache; building without it"
+          fi
       - name: Cache Cargo registry and git
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -199,16 +213,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26.13.1
-      # Fetched from the GitHub release rather than release.anza.xyz: that host
-      # has no usable artefact for parts of the 4.x line (the beta channel
-      # returned a 404 for v4.0), and the release asset is a plain
-      # static URL, so this also avoids the GitHub API rate limiting that made
-      # the other workflows pin an exact version.
+      # Fetched from the GitHub release rather than release.anza.xyz, which has
+      # no usable artefact for parts of the 4.x line. The release asset is a
+      # plain static URL, so this also avoids the GitHub API rate limiting that
+      # made every workflow pin an exact version through setup-solana.
       #
-      # 4.3.2 matches the Agave crate line the examples pin: LiteSVM 0.18.1
-      # resolves solana-* at ~4.3 (see the pins added in 3134c69b), so the
-      # toolchain that builds the .so is from the same era as the runtime that
-      # executes it. Bump this together with those crate pins.
+      # 4.3.2 matches the Agave crate line the examples pin: LiteSVM 0.18.2
+      # resolves solana-* at ~4.3.2, so the toolchain that builds the .so is
+      # from the same era as the runtime that executes it. Bump this together
+      # with the litesvm version.
+      #
+      # !!! DO NOT COPY THIS VERSION INTO quasar.yml. Quasar is held on Solana
+      # !!! CLI 3.1.14: its pinned CLI cannot build with Agave 4.x (SBPFv3).
+      # !!! The banner above quasar.yml's "Install Solana CLI" step explains.
       - name: Install Solana CLI
         run: |
           curl -sSfL -o /tmp/solana-release.tar.bz2 \
