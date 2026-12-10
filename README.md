@@ -52,6 +52,8 @@ They are teaching examples: every one builds and passes CI. Every finance progra
 
 The programs are examples of common financial primitives on Solana. As well as tests these all have [Kani](https://github.com/model-checking/kani) model checks. Every finance program ships with Kani harnesses that check its arithmetic invariants exhaustively over the inputs each harness declares. Kani marks a harness with `#[kani::proof]`, which is why each program's directory is `kani-proofs/` and the harnesses are named `proof_*`; each one is a model check. See each program's `kani-proofs/` directory for the harnesses and what they check.
 
+The fundraiser also has [Lean 4](https://lean-lang.org/) proofs, in [`finance/fundraiser/lean-proofs/`](finance/fundraiser/lean-proofs/): a model of its handlers, with theorems that hold for every `u64` amount and every sequence of handler calls rather than a bounded range, such as that a failed raise can always refund each contributor exactly what they put in.
+
 ### Escrow
 
 **Start here - the best first finance program to learn on Solana.** A neutral account that holds funds until both sides deliver, like a real-estate escrow or a lawyer's trust account. The maker deposits token A and names how much token B they want; when a taker supplies token B, the program swaps both in a single all-or-nothing transaction. This swap is the core idea behind every onchain exchange.

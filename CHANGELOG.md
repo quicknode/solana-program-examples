@@ -4,6 +4,19 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-10] - Lean proofs for the fundraiser
+
+- `finance/fundraiser/lean-proofs/` is a Lean 4 model of the fundraiser's handlers, written from
+  `finance/fundraiser/anchor/`, with theorems about any sequence of `initialize_fundraiser`,
+  `contribute`, `check_contributions`, `refund`, `close_fundraiser` and `close_contribution`
+  calls, token transfers and clock advances, across any number of fundraisers: no run creates or
+  destroys a token; while a fundraiser is unclaimed its `current_amount` equals the sum of its
+  open contributions and its vault holds at least that; a failed raise refunds each contributor
+  exactly what they put in, with no signature needed; only the maker claims, and only once the
+  target is met; and no contribution account outlives its fundraiser. `#guard` checks replay the
+  Anchor tests' outcomes on the model.
+- A `lean.yml` workflow builds it and checks its axioms on every push and pull request.
+
 ## [2026-12-08] - CI pins every toolchain
 
 CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
