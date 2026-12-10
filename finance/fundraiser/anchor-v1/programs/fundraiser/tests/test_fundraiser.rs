@@ -434,6 +434,9 @@ fn lamports(setup: &FundraiserSetup, address: &Pubkey) -> u64 {
 
 /// Anchor numbers a program's `#[error_code]` variants from 6000.
 const ANCHOR_ERROR_CODE_OFFSET: u32 = 6000;
+/// Anchor's `ConstraintAddress`: an account is not the address an
+/// `address = ...` constraint names.
+const ANCHOR_CONSTRAINT_ADDRESS: u32 = 2012;
 
 /// Asserts that a transaction failed with the given program error.
 fn assert_error<T: std::fmt::Debug>(result: Result<T, String>, expected_error: FundraiserError) {
@@ -817,6 +820,68 @@ fn test_check_contributions_ignores_direct_vault_donations() {
     assert_error(claim(&mut setup), FundraiserError::TargetNotMet);
     let fundraiser_state = read_fundraiser_state(&setup.svm, &setup.fundraiser_pda);
     assert!(!fundraiser_state.claimed);
+}
+
+#[test]
+fn test_check_contributions_with_another_mint_fails() {
+    let mut setup = full_setup();
+    initialize_fundraiser(&mut setup, AMOUNT_TO_RAISE, DURATION_DAYS);
+    fund_to_target(&mut setup);
+
+    // A second mint, and the fundraiser PDA's ATA for it, which anyone can
+    // create. Without a check that `mint_to_raise` is the fundraiser's mint,
+    // the maker could claim against this empty vault: the fundraiser would be
+    // marked claimed while the real vault kept every contribution.
+    let other_mint =
+        create_token_mint(&mut setup.svm, &setup.payer, MINT_DECIMALS, None, None).unwrap();
+    let other_vault = create_associated_token_account(
+        &mut setup.svm,
+        &setup.fundraiser_pda,
+        &other_mint,
+        &setup.payer,
+        None,
+    )
+    .unwrap();
+    let check_instruction = Instruction::new_with_bytes(
+        setup.program_id,
+        &fundraiser::instruction::CheckContributions {}.data(),
+        fundraiser::accounts::CheckContributionsAccountConstraints {
+            maker: setup.maker.pubkey(),
+            mint_to_raise: other_mint,
+            fundraiser: setup.fundraiser_pda,
+            vault: other_vault,
+            maker_ata: derive_ata(&setup.maker.pubkey(), &other_mint),
+            token_program: token_program_id(),
+            system_program: system_program::ID,
+            associated_token_program: ata_program_id(),
+        }
+        .to_account_metas(None),
+    );
+    let maker = setup.maker.insecure_clone();
+    let result = send_transaction_from_instructions(
+        &mut setup.svm,
+        vec![check_instruction],
+        &[&maker],
+        &maker.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"));
+
+    assert_error_code(result, ANCHOR_CONSTRAINT_ADDRESS);
+    let fundraiser_state = read_fundraiser_state(&setup.svm, &setup.fundraiser_pda);
+    assert!(!fundraiser_state.claimed);
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &setup.vault).unwrap(),
+        AMOUNT_TO_RAISE
+    );
+
+    // The real claim still pays out the whole vault.
+    setup.svm.expire_blockhash();
+    let maker_ata = claim(&mut setup).unwrap();
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &maker_ata).unwrap(),
+        AMOUNT_TO_RAISE
+    );
 }
 
 #[test]

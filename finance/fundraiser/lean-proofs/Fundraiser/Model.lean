@@ -197,11 +197,10 @@ def contribute (s : State) (contributor maker : Wallet) (amount : Nat) : Except 
   .ok (setContribution (setFundraiser s maker (some { f' with vault := f.vault + amount }))
     maker contributor (some (prior.getD 0 + amount)))
 
-/-- `check_contributions()`, signed by `signer`, on the fundraiser at `maker`. The Rust takes
-`mint_to_raise` without an `address = fundraiser.mint_to_raise` constraint; the model always uses
-the fundraiser's mint (see the README). -/
+/-- `check_contributions()`, signed by `signer`, on the fundraiser at `maker`. -/
 def checkContributions (s : State) (signer maker : Wallet) : Except Failure State :=
-  -- `fundraiser`: must exist, at the PDA of the signer.
+  -- `fundraiser`: must exist, at the PDA of the signer; `mint_to_raise` is its mint by
+  -- `address = fundraiser.mint_to_raise`.
   match s.fundraiser maker with
   | none => .error .accountNotInitialized
   | some f =>

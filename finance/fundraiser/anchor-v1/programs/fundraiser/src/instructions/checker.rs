@@ -11,6 +11,7 @@ pub struct CheckContributionsAccountConstraints<'info> {
     #[account(mut)]
     pub maker: Signer<'info>,
 
+    #[account(address = fundraiser.mint_to_raise)]
     pub mint_to_raise: InterfaceAccount<'info, Mint>,
 
     #[account(
