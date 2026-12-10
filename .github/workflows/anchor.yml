@@ -222,6 +222,10 @@ jobs:
       # resolves solana-* at ~4.3.2, so the toolchain that builds the .so is
       # from the same era as the runtime that executes it. Bump this together
       # with the litesvm version.
+      #
+      # !!! DO NOT COPY THIS VERSION INTO quasar.yml. Quasar is held on Solana
+      # !!! CLI 3.1.14: its pinned CLI cannot build with Agave 4.x (SBPFv3).
+      # !!! The banner above quasar.yml's "Install Solana CLI" step explains.
       - name: Install Solana CLI
         run: |
           curl -sSfL -o /tmp/solana-release.tar.bz2 \
