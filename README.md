@@ -14,9 +14,6 @@ Each example is available in one or more of the 3 [main frameworks](https://x.co
 - [⚓ Anchor v2](https://www.anchor-lang.com/) - the next major version of Anchor, a ground-up rewrite that is not yet released. Lives in `anchor/` and builds on the release candidate.
 - [💫 Quasar](https://quasar-lang.com/docs) - a newer, more performant framework with Anchor-compatible ergonomics. Lives in `quasar/`.
 
-> [!WARNING]
-> **The Quasar examples need Solana CLI 3.1.14, not a current Agave 4.x.** The Anchor examples build with 4.3.2. From Agave 4.x, `cargo build-sbf` targets SBPFv3 by default, and the Quasar CLI these examples pin (`be60fca`) always builds with platform tools v1.52, which cannot produce SBPFv3. `quasar build` has no option to choose another target, so with a 4.x CLI every Quasar example fails with `Platform tools v1.52 is incompatible with SBPFv3`. The examples move to 4.x once a Quasar CLI release builds with it.
-
 ## Learn how these programs work
 
 <a href="https://solanabook.org"><img src="assets/building-financial-software-on-solana.jpg" alt="Building Financial Software on Solana, by Mike MacCana: the definitive guide to creating financial products on Solana. Free to read at solanabook.org, and available at Amazon and Barnes &amp; Noble."></a>
