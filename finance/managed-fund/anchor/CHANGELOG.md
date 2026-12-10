@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- `initialize_fund` and `add_asset` create their vaults with `init_if_needed` instead of `init`. Every vault is the fund PDA's associated token account for a mint, and the fund PDA comes only from its index, so anyone could create a vault first; `init` then stopped that fund from ever being opened, or stopped the manager from ever adding that asset, because the program never closes a vault. `test_fund_opens_when_vaults_already_exist` creates all three vaults first, then opens the fund, adds both assets and takes a deposit.
+
 ## Unreleased (2026-11-10)
 
 ### Added

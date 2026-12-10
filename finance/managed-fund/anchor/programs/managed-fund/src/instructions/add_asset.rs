@@ -42,8 +42,14 @@ pub struct AddAssetAccountConstraints {
     pub asset_config: BorshAccount<AssetConfig>,
 
     /// Fund-owned vault for this asset.
+    // `init_if_needed`, not `init`: the vault's address is the fund PDA's
+    // associated token account for `asset_mint`, which anyone can create,
+    // before or after the fund exists. With `init`, that would stop the
+    // manager from ever adding this asset, since this program never closes the
+    // vault. Tokens already in it sit outside `asset_holdings`, like any other
+    // donation.
     #[account(
-        init,
+        init_if_needed,
         payer = manager,
         associated_token::mint = asset_mint,
         associated_token::authority = fund,

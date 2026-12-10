@@ -89,7 +89,7 @@ An [in-kind distribution](https://www.investopedia.com/terms/i/in-kind.asp) retu
 
 ### Maria initializes the fund
 
-`initialize_fund(index=0, fee_bps=100, max_slippage_bps=100, swap_router)` creates the `Fund` PDA (`["fund", 0]`), the share mint, and the USDC vault, binding the fund to Victor's registry. The fund is addressed by a caller-chosen index (`"fund" + 0`, `"fund" + 1`, …) rather than the manager's key. No assets yet.
+`initialize_fund(index=0, fee_bps=100, max_slippage_bps=100, swap_router)` creates the `Fund` PDA (`["fund", 0]`), the share mint, and the USDC vault, binding the fund to Victor's registry. Every vault is the fund PDA's associated token account for its mint, so anyone can work out its address and create it first; `initialize_fund` and `add_asset` create vaults with `init_if_needed`, so neither fails if someone has, and tokens already in a vault stay outside the recorded holdings like any donation. The fund is addressed by a caller-chosen index (`"fund" + 0`, `"fund" + 1`, …) rather than the manager's key. No assets yet.
 
 ### Maria adds assets
 

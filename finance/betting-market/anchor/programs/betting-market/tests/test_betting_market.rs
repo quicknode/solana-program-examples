@@ -2120,3 +2120,38 @@ fn test_only_admin_can_close_outcomes_and_event() {
 
     close_outcomes_and_event(&mut market, event_id, 2);
 }
+
+// The event's vault is the event PDA's associated token account, and the
+// event PDA comes only from the event id, so anyone can work it out for any
+// future event. Mallory creates the vault for event 7 before the admin opens
+// it, paying its rent herself. The admin can still open event 7.
+#[test]
+fn test_initialize_event_when_vault_already_exists() {
+    let mut market = setup();
+    let event_id: u64 = 7;
+    init_config(&mut market);
+
+    let mallory = create_wallet(&mut market.svm, 1_000_000_000).unwrap();
+    let event = event_pda(event_id);
+    let mint = market.mint;
+    let vault =
+        create_associated_token_account(&mut market.svm, &event, &mint, &mallory, None).unwrap();
+
+    let admin = market.admin.pubkey();
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![initialize_event_ix(
+            admin,
+            mint,
+            event_id,
+            "Will it rain tomorrow?",
+        )],
+        &[&market.admin],
+        &admin,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(read_event(&market, event_id).event_id, event_id);
+    assert_eq!(get_token_account_balance(&market.svm, &vault).unwrap(), 0);
+}

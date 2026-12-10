@@ -102,7 +102,8 @@ def makeOffer (s : State) (maker : Wallet) (id : Nat) (mintA mintB : Mint)
   | none =>
   -- `handle_validate_offer`
   if ¬ (0 < amount ∧ 0 < wanted) then .error .zeroAmount else
-  -- `handle_send_offered_tokens_to_vault`: the vault, created empty by `init`, receives `amount`.
+  -- `handle_send_offered_tokens_to_vault`: the vault, created empty by `init_if_needed` (see the
+  -- README), receives `amount`.
   match debit s maker mintA amount with
   | .error e => .error e
   | .ok s =>

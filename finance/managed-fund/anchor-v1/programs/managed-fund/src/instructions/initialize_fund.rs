@@ -61,8 +61,14 @@ pub struct InitializeFundAccountConstraints<'info> {
     pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     /// Vault's USDC token account - fund PDA is the authority
+    // `init_if_needed`, not `init`: this vault's address is the fund PDA's
+    // associated token account, and the fund PDA comes only from `index`, so
+    // anyone can create the vault before the fund is opened. With `init`, that
+    // would stop the fund at this index from ever being opened, since this
+    // program never closes the vault. Tokens already in it sit outside
+    // `usdc_holdings`, like any other donation.
     #[account(
-        init,
+        init_if_needed,
         payer = manager,
         associated_token::mint = usdc_mint,
         associated_token::authority = fund,

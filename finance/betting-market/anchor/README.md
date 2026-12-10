@@ -97,7 +97,9 @@ to the fee recipient once every bet is closed.
 - `initialize_config` - anyone (the signer becomes admin). One-time setup: sets admin, stake
   token, default fee, fee recipient.
 - `initialize_event` - admin. Creates a market as a `Draft`, fixes its `betting_closes_at` (which
-  must be in the future), and creates its vault.
+  must be in the future), and creates its vault. The vault's address comes from the event id
+  and the mint alone, so anyone can create it first; the handler uses `init_if_needed`, so the
+  event still opens if someone has.
 - `add_outcome` - admin. Adds a possible result. Only while the event is a `Draft`.
 - `open_betting` - admin. Moves a `Draft` with at least two outcomes to `Open`, which fixes the
   outcome list.

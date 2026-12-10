@@ -1869,3 +1869,40 @@ fn test_swap_fee_rounds_up() {
         "the trader pays the whole input; the fee is taken from it"
     );
 }
+
+/// The reserves are the associated token accounts of `pool_config`, whose
+/// address comes only from the config and the two mints, so anyone can work
+/// it out for any pair before a pool exists. Mallory creates both reserve
+/// accounts first, paying their rent, and even sends 1 token A into the
+/// token-A reserve. The pool still opens: the first deposit lands on top of
+/// her token, and the creator's LP tokens claim all of it.
+#[test]
+fn test_initialize_pool_when_reserves_already_exist() {
+    let mut ts = setup_config_and_mints();
+    let mallory = create_wallet(&mut ts.svm, 1_000_000_000).unwrap();
+    let (pool_config_key, mint_a, mint_b) = (ts.pool_config_key, ts.mint_a, ts.mint_b);
+    create_associated_token_account(&mut ts.svm, &pool_config_key, &mint_a, &mallory, None)
+        .unwrap();
+    create_associated_token_account(&mut ts.svm, &pool_config_key, &mint_b, &mallory, None)
+        .unwrap();
+    let pool_a = ts.pool_a;
+    let admin = ts.admin.insecure_clone();
+    mint_tokens_to_token_account(&mut ts.svm, &mint_a, &pool_a, 1_000_000, &admin, None).unwrap();
+
+    send_initialize_pool(&mut ts, 4_000_000, 1_000_000).expect("open the pool");
+
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.pool_a).unwrap(),
+        5_000_000
+    );
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.pool_b).unwrap(),
+        1_000_000
+    );
+    // The LP tokens are priced from the deposit alone:
+    // sqrt(4_000_000 * 1_000_000) = 2_000_000, minus the 100 floor.
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.liquidity_account).unwrap(),
+        2_000_000 - MINIMUM_LIQUIDITY
+    );
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+- `make_offer` creates the vault with `init_if_needed` instead of `init`. The vault is the offer PDA's associated token account, and the offer PDA comes from the maker and the `id`, so anyone could create a future offer's vault first; `init` then made every `make_offer` for that maker and `id` fail, permanently, because only this program can close the vault and it only does so when an offer is taken or cancelled. `test_make_offer_when_vault_already_exists` creates the vault first, then makes and takes the offer.
+
 ## Unreleased (2026-11-10)
 
 - Tests run the three wrong-account attacks on `take_offer`, and each asserts that no token moves. `test_take_offer_rejects_taker_account_as_maker_token_account_b`: Bob names a second TSLAx account of his own as Alice's, refused by `associated_token::authority = maker` with `ConstraintAddress` (2012); naming his associated token account there is already refused as a duplicate mutable account. `test_take_offer_rejects_vault_of_another_offer`: with two of Alice's offers open, Bob takes the first and names the second's vault, refused by `associated_token::authority = offer` with `ConstraintAddress`. `test_take_offer_rejects_worthless_token_mint_b`: Bob pays in a mint he created, refused by `address = offer.token_mint_b` with `ConstraintAddress`.

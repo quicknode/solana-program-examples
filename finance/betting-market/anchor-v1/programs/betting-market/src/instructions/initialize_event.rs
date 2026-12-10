@@ -36,8 +36,14 @@ pub struct InitializeEventAccountConstraints<'info> {
     pub event: Account<'info, Event>,
 
     // The single pool for the whole market: an ATA owned by the Event PDA.
+    // `init_if_needed`, not `init`: the vault's address is the event PDA's
+    // associated token account, and the event PDA comes only from the event
+    // id, so anyone can create the vault for any id before the admin uses it.
+    // With `init`, that would stop the admin from ever opening an event with
+    // that id: only this program can close the vault, and only in
+    // `close_event`, which needs the event to exist.
     #[account(
-        init,
+        init_if_needed,
         payer = admin,
         associated_token::mint = token_mint,
         associated_token::authority = event,

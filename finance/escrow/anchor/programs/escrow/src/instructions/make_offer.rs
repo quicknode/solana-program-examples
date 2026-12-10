@@ -55,8 +55,14 @@ pub struct MakeOfferAccountConstraints {
     )]
     pub offer: BorshAccount<Offer>,
 
+    // `init_if_needed`, not `init`: the vault's address is the offer PDA's ATA, so
+    // anyone can work it out and create that ATA before the maker's transaction
+    // lands. With `init`, that would make every `make_offer` for this maker and
+    // id fail, for good: only this program can close the vault, and it closes it
+    // only when an offer is taken or cancelled. An ATA created that way is empty
+    // or holds tokens someone gave away, so the offer is backed either way.
     #[account(
-        init,
+        init_if_needed,
         payer = maker,
         associated_token::mint = token_mint_a,
         associated_token::authority = offer,

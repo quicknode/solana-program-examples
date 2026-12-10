@@ -72,6 +72,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   unbuilt on `main`. Each commit on `main` now runs in its own concurrency group; a pull
   request's newer push still cancels its older run.
 
+## [2026-12-09] - Vaults that anyone could create first no longer block a program
+
+- Several Anchor programs created a token account with `init` at an address anyone can work out
+  in advance: an associated token account owned by a PDA whose seeds are public. Anyone could
+  create that account first, and `init` then failed, for good, because the program never closes
+  it or closes it only from a state that can no longer be reached. Each now uses
+  `init_if_needed`, in both Anchor copies, with a regression test that creates the account first:
+  - escrow `make_offer` (the vault), for that maker and `id`;
+  - fundraiser `initialize_fundraiser` (the vault), for that maker and mint;
+  - token-swap `initialize_pool` (both reserves), for that pair of mints;
+  - betting-market `initialize_event` (the vault), for that event id;
+  - managed-fund `initialize_fund` (the USDC vault) and `add_asset` (each asset's vault), for
+    that fund index and asset;
+  - token-extensions basics `transfer_token` (the receiver's token account), which failed for
+    every receiver who already had one, including on a second transfer.
+- The Quasar copies are not affected. Escrow and fundraiser create their vaults with
+  `init(idempotent)`; token-swap, betting-market and managed-fund keep their vaults at PDAs,
+  which only the program can create; token-extensions basics transfers to an existing account
+  and creates none.
+
 ## [2026-12-08] - CI pins every toolchain
 
 CI builds are now repeatable: nothing a workflow uses changes unless a commit here changes it.
