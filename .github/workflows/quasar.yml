@@ -287,11 +287,39 @@ jobs:
           EOF
 
           chmod +x build_and_test.sh
-      - name: Setup Solana Stable
-        uses: heyAyushh/setup-solana@667aa7cbe39ba7d585e752a99fb8918c870d1bac # v5.9
-        with:
-          # Pin an exact version rather than a tag like "stable", which setup-solana resolves via the GitHub API (can fail with 429).
-          solana-cli-version: 3.1.14
+      # ======================================================================
+      # QUASAR IS STUCK ON SOLANA CLI 3.1.14. Every other workflow uses 4.3.2.
+      # ======================================================================
+      # Do not bump this to a 4.x CLI until Quasar ships a CLI that can build
+      # with it. Tried on #220: every Quasar project fails with
+      #
+      #   Platform tools v1.52 is incompatible with SBPFv3. ... Run
+      #   `cargo-build-sbf --arch v0` if you wish to use this platform tools
+      #   version.
+      #
+      # From Agave 4.x, `cargo build-sbf` targets SBPFv3 by default. The pinned
+      # quasar-cli (`be60fca`, below) always runs
+      # `cargo build-sbf --tools-version v1.52`, and v1.52 cannot build SBPFv3.
+      # `quasar build` has no flag to pass `--arch v0` through, so nothing in
+      # this repository can work around it.
+      #
+      # To lift this: when a quasar-cli release builds with a 4.x CLI, bump
+      # the `rev` below, every quasar Cargo.toml's `rev`, and this version
+      # together, to the 4.3.2 the Anchor workflows install.
+      #
+      # Fetched from the GitHub release, as the Anchor workflows do, rather
+      # than through heyAyushh/setup-solana (no release since December 2024).
+      - name: Install Solana CLI (3.1.14; see above for why not 4.x)
+        run: |
+          curl -sSfL -o /tmp/solana-release.tar.bz2 \
+            https://github.com/anza-xyz/agave/releases/download/v3.1.14/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+          mkdir -p "$HOME/.local/share/solana-release"
+          tar -xjf /tmp/solana-release.tar.bz2 -C "$HOME/.local/share/solana-release" --strip-components=1
+          echo "$HOME/.local/share/solana-release/bin" >> "$GITHUB_PATH"
+          # One annotation per run, from the first group, rather than one per group.
+          if [ "${{ matrix.index }}" = "0" ]; then
+            echo "::warning title=Quasar is held on Solana CLI 3.1.14::The pinned quasar-cli runs cargo build-sbf with platform tools v1.52, which cannot build the SBPFv3 that Agave 4.x targets by default. Every other workflow uses 4.3.2. See the comment above this step in quasar.yml."
+          fi
       - name: Install Quasar CLI
         # Pinned to the 0.1.0-release branch head. crates.io still hosts
         # 0.0.0 placeholders for quasar-cli, so the release line installs
