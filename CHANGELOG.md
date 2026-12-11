@@ -4,6 +4,22 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-11] - Lean proofs for the lending market
+
+- `finance/lending/lean-proofs/` is a Lean 4 model of the lending market's handlers, written from
+  the Anchor program with its exact `u128` rounding (`mul_div_floor`, `mul_div_ceil`, the kinked
+  rate curve and `accrue_interest`), and theorems about it. Over any sequence of calls, across any
+  number of reserves, obligations and wallets, and whatever the price feeds and health checks say:
+  no liquidity token is created or destroyed, each reserve's share tokens add up to its
+  `share_mint_supply`, the vault holds at least `available_liquidity`, program fees never exceed
+  the pool, the accumulation factor never falls, and an obligation's collateral shares sit in its
+  collateral vault. Per handler, with the real price math: depositing then redeeming never returns
+  more than was deposited, a borrow or withdrawal leaves the obligation within its limit,
+  liquidation only succeeds on an unhealthy obligation and seizes at most the repayment plus the
+  bonus, and the borrow rate stays between the configured minimum and maximum. The project uses
+  core Lean only, and `#guard` checks replay the Anchor tests' numbers on the model.
+- The `lean.yml` workflow builds it alongside the other Lean projects and checks its axioms.
+
 ## [2026-12-10] - Fundraiser claims check the mint
 
 - **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took

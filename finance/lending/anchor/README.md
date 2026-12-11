@@ -332,4 +332,4 @@ The admin `set_price` instruction handler stands in for an oracle feed in this e
 
 ### How is this lending program tested?
 
-`anchor build` then `cargo test` runs LiteSVM integration tests covering interest accrual, borrowing at the LTV limit, liquidation after a price move, and the share-inflation guard. The arithmetic also has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/).
+`anchor build` then `cargo test` runs LiteSVM integration tests covering interest accrual, borrowing at the LTV limit, liquidation after a price move, and the share-inflation guard. The arithmetic also has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/), and [Lean](https://lean-lang.org/) proofs in [`../lean-proofs/`](../lean-proofs/) cover any sequence of calls across any number of reserves and obligations, at any oracle price, such as that a reserve's vault always holds at least its available liquidity and that depositing then redeeming never returns more than was deposited.
