@@ -1,11 +1,8 @@
 use anchor_lang::prelude::*;
 
 use crate::state::{may_settle, Event};
-use anchor_spl::mint;
-use anchor_spl::{
-    associated_token::AssociatedToken,
-    token_interface::{Mint, TokenAccount, TokenInterface},
-};
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
+use anchor_spl::{mint, token};
 
 use crate::{error::BettingError, Config, EventStatus, Outcome};
 
@@ -19,7 +16,7 @@ const BPS_DENOMINATOR: u128 = 10_000;
 // unused. The `seeds` expression below is the real use.
 #[instruction(_winning_outcome_index: u8)]
 pub struct SettleEventAccountConstraints {
-    #[account(mut, address = config.admin @ BettingError::Unauthorized)]
+    #[account(address = config.admin @ BettingError::Unauthorized)]
     pub admin: Signer,
 
     #[account(seeds = [b"config"],
@@ -55,18 +52,18 @@ pub struct SettleEventAccountConstraints {
     #[account(address = config.fee_recipient)]
     pub fee_recipient: UncheckedAccount,
 
+    /// Classic SPL Token SetAuthority can change who controls the ATA
+    /// without changing its address. Accept another verified account for
+    /// the recipient and stake mint, or omit it when no payment is due.
     #[account(
-        init_if_needed,
-        payer = admin,
-        associated_token::mint = token_mint,
-        associated_token::authority = fee_recipient,
-        associated_token::token_program = token_program,
+        mut,
+        token::mint = token_mint,
+        token::authority = fee_recipient,
+        token::token_program = token_program,
     )]
-    pub fee_recipient_token_account: InterfaceAccount<TokenAccount>,
+    pub fee_recipient_token_account: Option<InterfaceAccount<TokenAccount>>,
 
-    pub associated_token_program: Program<AssociatedToken>,
     pub token_program: Interface<TokenInterface>,
-    pub system_program: Program<System>,
 }
 
 pub fn handle_settle_event(
@@ -103,6 +100,11 @@ pub fn handle_settle_event(
     let distributable_losing_pool = losing_pool - fee;
 
     if fee > 0 {
+        let destination = context
+            .accounts
+            .fee_recipient_token_account
+            .as_mut()
+            .ok_or(BettingError::MissingFeeAccount)?;
         // Gather the signing material before the borrow goes away.
         let event_signer = EventSigner::new(&context.accounts.event);
         // `event` signs the transfer below. Release its borrow across the CPI:
@@ -111,7 +113,7 @@ pub fn handle_settle_event(
 
         transfer_tokens_from_vault(
             &mut context.accounts.vault,
-            &mut context.accounts.fee_recipient_token_account,
+            destination,
             fee,
             &context.accounts.token_mint,
             &event_signer,

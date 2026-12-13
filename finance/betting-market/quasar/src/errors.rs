@@ -30,4 +30,6 @@ pub enum BettingError {
     BetsStillOpen,
     /// Outcome accounts are still open, so the event cannot be closed yet.
     OutcomesStillOpen,
+    /// Settlement fees and closing dust need a destination when positive.
+    MissingFeeAccount,
 }

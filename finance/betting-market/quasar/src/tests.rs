@@ -403,6 +403,20 @@ fn close_outcome(admin: Pubkey, outcome_index: u8) -> CloseOutcomeInstruction {
     }
 }
 
+// The generated builder marks the optional slot writable. Omission uses
+// the read-only program ID, so the test runtime must not preload an empty
+// writable account at the program address.
+fn without_destination(instruction: impl Into<Instruction>) -> Instruction {
+    let mut ix = instruction.into();
+    let destination = ix
+        .accounts
+        .iter_mut()
+        .find(|meta| meta.pubkey == crate::ID)
+        .unwrap();
+    destination.is_writable = false;
+    ix
+}
+
 fn close_event(admin: Pubkey) -> CloseEventInstruction {
     CloseEventInstruction {
         admin,
@@ -436,7 +450,14 @@ fn close_outcomes_and_event(test: &mut Test, outcome_count: u8) -> u64 {
     let event_rent = test.lamports(event);
     let vault_rent = test.lamports(vault);
     let admin_before = test.lamports(ADMIN);
-    test.send(close_event(ADMIN))
+    let mut close = close_event(ADMIN);
+    let instruction = if vault_balance == 0 {
+        close.fee_recipient_token_account = crate::ID;
+        without_destination(close)
+    } else {
+        close.into()
+    };
+    test.send(instruction)
         .succeeds()
         .is_closed(event)
         .is_closed(vault)
@@ -579,7 +600,10 @@ fn betting_closes_at_the_close_time(test: &mut Test) {
     test.warp_to_timestamp(BETTING_CLOSES_AT);
     test.send(bet(BETTOR_B, TOKEN_B, 1, 100))
         .fails_with(BettingError::BettingClosed);
-    test.send(settle(0)).succeeds();
+    // No losing stake means there is no fee.
+    let mut settlement = settle(0);
+    settlement.fee_recipient_token_account = crate::ID;
+    test.send(without_destination(settlement)).succeeds();
 }
 
 #[quasar_test]
@@ -661,6 +685,10 @@ fn close_event_pays_dust_to_fee_recipient_and_returns_rent(test: &mut Test) {
     assert_eq!(u64::from(event_state.total_pool), 550);
 
     test.warp_to_timestamp(BETTING_CLOSES_AT);
+    let mut missing = settle(0);
+    missing.fee_recipient_token_account = crate::ID;
+    test.send(without_destination(missing))
+        .fails_with(BettingError::MissingFeeAccount);
     test.send(settle(0)).succeeds();
     // 1% of 250 is 2.5; the fee rounds up.
     assert_eq!(test.tokens(FEE_RECIPIENT_TOKEN), 3);

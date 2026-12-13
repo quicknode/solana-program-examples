@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Settlement and closure can omit the fee token account for a zero payment.
+
 ## [Unreleased] - 2026-10-05
 
 ### Changed

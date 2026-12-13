@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - Betting market
+
+### Fixed
+
+- Both Anchor versions allow event settlement and closure with an existing
+  stake-mint account owned by the configured fee recipient. The instructions
+  no longer create the fee account. All three versions allow a zero payment
+  without a fee token account.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from

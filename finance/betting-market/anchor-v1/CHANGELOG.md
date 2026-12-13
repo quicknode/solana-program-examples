@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `settle_event` and `close_event` accept any existing account the configured
+  fee recipient owns for the stake mint. An unusable associated token account
+  no longer prevents settlement or closure.
+
+### Changed
+
+- Supply the fee token account for a positive payment. Omit it for a zero
+  payment. Both instructions drop the Associated Token and System programs. The `settle_event` admin account is now
+  read-only.
+
 ## 2026-12-09
 
 - `initialize_event` creates the vault with `init_if_needed` instead of `init`. The vault is the event PDA's associated token account, and the event PDA comes only from the event id, so anyone could create the vault for any id first; `init` then stopped the admin from ever opening an event with that id, because only `close_event` closes the vault and it needs the event to exist. `test_initialize_event_when_vault_already_exists` covers it.

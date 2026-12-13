@@ -105,8 +105,11 @@ to the fee recipient once every bet is closed.
   outcome list.
 - `place_bet` - bettor. Stakes tokens on one outcome of an `Open` event, before
   `betting_closes_at`; creates or tops up the Bet and updates the pools.
-- `settle_event` - admin. Once `betting_closes_at` has passed, resolves to a winning outcome, takes
-  the fee, records the payout figures.
+- `settle_event` - admin. Once `betting_closes_at` has passed, resolves to a winning outcome, pays
+  the fee to a token account the fee recipient holds for the stake token, and records the payout
+  figures. Provision the configured recipient's ATA once per stake mint and reuse it.
+  Supply another verified account for the same recipient and mint if needed. Pass
+  `None` for the fee token account when no fee is owed.
 - `claim_winnings` - winning bettor. Withdraws stake plus pro-rata share of the losing pool, then
   closes the Bet account.
 - `close_losing_bet` - losing bettor. After settlement, closes a worthless Bet to reclaim its rent.
@@ -116,8 +119,10 @@ to the fee recipient once every bet is closed.
   `open_bets` is zero (else `BetsStillOpen`), closes one Outcome account and returns its rent to
   the admin.
 - `close_event` - admin. Under the same two conditions, and once every Outcome account is closed
-  (else `OutcomesStillOpen`), pays whatever the vault still holds to the fee recipient's token
-  account, closes the vault, and closes the Event account, returning both rents to the admin.
+  (else `OutcomesStillOpen`), pays whatever the vault still holds to a token account the fee
+  recipient holds for the stake token, closes the vault, and closes the Event account, returning
+  both rents to the admin. A zero vault balance needs no fee token account.
+  Use the read-only program ID for an absent optional account in a raw instruction.
 
 ### Lifecycle
 

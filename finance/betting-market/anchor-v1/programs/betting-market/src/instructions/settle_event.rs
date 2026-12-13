@@ -1,8 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::{
-    associated_token::AssociatedToken,
-    token_interface::{Mint, TokenAccount, TokenInterface},
-};
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::{error::BettingError, may_settle, Config, Event, EventStatus, Outcome};
 
@@ -13,7 +10,6 @@ const BPS_DENOMINATOR: u128 = 10_000;
 #[derive(Accounts)]
 #[instruction(winning_outcome_index: u8)]
 pub struct SettleEventAccountConstraints<'info> {
-    #[account(mut)]
     pub admin: Signer<'info>,
 
     #[account(
@@ -53,18 +49,18 @@ pub struct SettleEventAccountConstraints<'info> {
     /// CHECK: validated against config.fee_recipient by the `has_one` above.
     pub fee_recipient: UncheckedAccount<'info>,
 
+    /// Classic SPL Token SetAuthority can change who controls the ATA
+    /// without changing its address. Accept another verified account for
+    /// the recipient and stake mint, or omit it when no payment is due.
     #[account(
-        init_if_needed,
-        payer = admin,
-        associated_token::mint = token_mint,
-        associated_token::authority = fee_recipient,
-        associated_token::token_program = token_program,
+        mut,
+        token::mint = token_mint,
+        token::authority = fee_recipient,
+        token::token_program = token_program,
     )]
-    pub fee_recipient_token_account: InterfaceAccount<'info, TokenAccount>,
+    pub fee_recipient_token_account: Option<InterfaceAccount<'info, TokenAccount>>,
 
-    pub associated_token_program: Program<'info, AssociatedToken>,
     pub token_program: Interface<'info, TokenInterface>,
-    pub system_program: Program<'info, System>,
 }
 
 pub fn handle_settle_event(
@@ -101,11 +97,16 @@ pub fn handle_settle_event(
     let distributable_losing_pool = losing_pool - fee;
 
     if fee > 0 {
+        let destination = context
+            .accounts
+            .fee_recipient_token_account
+            .as_ref()
+            .ok_or(BettingError::MissingFeeAccount)?;
         let event_id = context.accounts.event.event_id;
         let event_bump = context.accounts.event.bump;
         transfer_tokens_from_vault(
             &context.accounts.vault,
-            &context.accounts.fee_recipient_token_account,
+            destination,
             fee,
             &context.accounts.token_mint,
             &context.accounts.event.to_account_info(),

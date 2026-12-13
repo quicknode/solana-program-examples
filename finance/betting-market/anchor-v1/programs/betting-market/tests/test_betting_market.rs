@@ -2,7 +2,9 @@ use {
     anchor_lang::{
         prelude::Clock,
         solana_program::{
-            instruction::Instruction, pubkey::Pubkey, system_instruction, system_program,
+            instruction::{AccountMeta, Instruction},
+            pubkey::Pubkey,
+            system_instruction, system_program,
         },
         AccountDeserialize, InstructionData, ToAccountMetas,
     },
@@ -285,7 +287,7 @@ fn settle_event_ix(
     admin: Pubkey,
     mint: Pubkey,
     fee_recipient: Pubkey,
-    fee_recipient_ata: Pubkey,
+    fee_recipient_ata: impl Into<Option<Pubkey>>,
     event_id: u64,
     winning_outcome_index: u8,
 ) -> Instruction {
@@ -304,10 +306,8 @@ fn settle_event_ix(
             winning_outcome: outcome_pda(&event, winning_outcome_index),
             vault: derive_ata(&event, &mint),
             fee_recipient,
-            fee_recipient_token_account: fee_recipient_ata,
-            associated_token_program: ata_program_id(),
+            fee_recipient_token_account: fee_recipient_ata.into(),
             token_program: token_program_id(),
-            system_program: system_program::id(),
         }
         .to_account_metas(None),
     )
@@ -410,7 +410,7 @@ fn close_event_ix(
     admin: Pubkey,
     mint: Pubkey,
     fee_recipient: Pubkey,
-    fee_recipient_ata: Pubkey,
+    fee_recipient_ata: impl Into<Option<Pubkey>>,
     event_id: u64,
 ) -> Instruction {
     let event = event_pda(event_id);
@@ -424,10 +424,8 @@ fn close_event_ix(
             event,
             vault: derive_ata(&event, &mint),
             fee_recipient,
-            fee_recipient_token_account: fee_recipient_ata,
-            associated_token_program: ata_program_id(),
+            fee_recipient_token_account: fee_recipient_ata.into(),
             token_program: token_program_id(),
-            system_program: system_program::id(),
         }
         .to_account_metas(None),
     )
@@ -520,7 +518,7 @@ fn close_outcomes_and_event(market: &mut Market, event_id: u64, outcome_count: u
             admin,
             mint,
             fee_recipient,
-            fee_recipient_ata,
+            (vault_balance > 0).then_some(fee_recipient_ata),
             event_id,
         )],
         &[&market.admin],
@@ -857,6 +855,23 @@ fn test_only_admin_can_settle_or_cancel_event() {
         None,
     );
     assert_fails_with(unauthorized_settle, BettingError::Unauthorized);
+
+    // Even the admin must supply a destination when a fee is due.
+    let missing = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![settle_event_ix(
+            admin,
+            mint,
+            fee_recipient,
+            None,
+            event_id,
+            0,
+        )],
+        &[&market.admin],
+        &admin,
+        None,
+    );
+    assert_fails_with(missing, BettingError::MissingFeeAccount);
     assert!(read_event(&market, event_id).status == EventStatus::Open);
     assert_eq!(
         get_token_account_balance(&market.svm, &fee_recipient_ata).unwrap(),
@@ -879,7 +894,6 @@ fn test_cannot_bet_after_settle() {
     let admin = market.admin.pubkey();
     let mint = market.mint;
     let fee_recipient = market.fee_recipient.pubkey();
-    let fee_recipient_ata = market.fee_recipient_ata;
     send_transaction_from_instructions(
         &mut market.svm,
         vec![
@@ -916,7 +930,7 @@ fn test_cannot_bet_after_settle() {
             admin,
             mint,
             fee_recipient,
-            fee_recipient_ata,
+            None,
             event_id,
             0,
         )],
@@ -2156,4 +2170,160 @@ fn test_initialize_event_when_vault_already_exists() {
 
     assert_eq!(read_event(&market, event_id).event_id, event_id);
     assert_eq!(get_token_account_balance(&market.svm, &vault).unwrap(), 0);
+}
+
+// SPL Token `SetAuthority` (tag 6) with `AuthorityType::AccountOwner` (2):
+// `owner` hands `token_account` to `new_owner`. Only `owner` signs and pays.
+fn hand_token_account_to(
+    market: &mut Market,
+    token_account: &Pubkey,
+    owner: &Keypair,
+    new_owner: &Pubkey,
+) {
+    let mut data = vec![6u8, 2u8, 1u8];
+    data.extend_from_slice(new_owner.as_ref());
+    let set_authority = Instruction {
+        program_id: token_program_id(),
+        accounts: vec![
+            AccountMeta::new(*token_account, false),
+            AccountMeta::new_readonly(owner.pubkey(), true),
+        ],
+        data,
+    };
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![set_authority],
+        &[owner],
+        &owner.pubkey(),
+        None,
+    )
+    .unwrap();
+}
+
+// The admin opens a fresh (non-associated) token account for the stake mint
+// owned by `owner`: System CreateAccount, then Token InitializeAccount3 (tag
+// 18). `owner` signs nothing.
+fn open_token_account_for(market: &mut Market, owner: &Pubkey) -> Pubkey {
+    let admin = market.admin.pubkey();
+    let account = Keypair::new();
+    let lamports = market.svm.minimum_balance_for_rent_exemption(165);
+    let mut init_data = vec![18u8];
+    init_data.extend_from_slice(owner.as_ref());
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![
+            system_instruction::create_account(
+                &admin,
+                &account.pubkey(),
+                lamports,
+                165,
+                &token_program_id(),
+            ),
+            Instruction {
+                program_id: token_program_id(),
+                accounts: vec![
+                    AccountMeta::new(account.pubkey(), false),
+                    AccountMeta::new_readonly(market.mint, false),
+                ],
+                data: init_data,
+            },
+        ],
+        &[&market.admin, &account],
+        &admin,
+        None,
+    )
+    .unwrap();
+    account.pubkey()
+}
+
+// The fee recipient can hand its associated token account to another key,
+// after which nobody can create a correct account at that address. That
+// must not hold up settlement or closing: the admin opens a fresh token
+// account for the fee recipient, without its signature, and the fee and the
+// dust go there. The stakes are those of
+// `test_close_event_pays_dust_to_fee_recipient_and_returns_rent`: fee 5 and
+// one minor unit of dust.
+#[test]
+fn test_settle_and_close_reach_a_fresh_account_after_fee_recipient_reassigns_ata() {
+    let mut market = setup();
+    let event_id: u64 = 17;
+    let (alice, alice_ata) = create_bettor(&mut market, 1_000);
+    let (bob, bob_ata) = create_bettor(&mut market, 1_000);
+    let (carol, carol_ata) = create_bettor(&mut market, 1_000);
+
+    init_config(&mut market);
+    let admin = market.admin.pubkey();
+    let mint = market.mint;
+    let fee_recipient = market.fee_recipient.pubkey();
+    let fee_recipient_ata = market.fee_recipient_ata;
+    open_yes_no_market(&mut market, event_id, "Top-grossing film");
+    place_bet(&mut market, &alice, &alice_ata, event_id, 0, 100);
+    place_bet(&mut market, &bob, &bob_ata, event_id, 0, 200);
+    place_bet(&mut market, &carol, &carol_ata, event_id, 1, 250);
+
+    let fee_recipient_wallet = market.fee_recipient.insecure_clone();
+    hand_token_account_to(
+        &mut market,
+        &fee_recipient_ata,
+        &fee_recipient_wallet,
+        &Keypair::new().pubkey(),
+    );
+
+    // The reassigned account no longer names the fee recipient as owner, so
+    // the token::authority check refuses it.
+    warp_to(&mut market.svm, BETTING_CLOSES_AT);
+    let refused = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![settle_event_ix(
+            admin,
+            mint,
+            fee_recipient,
+            fee_recipient_ata,
+            event_id,
+            0,
+        )],
+        &[&market.admin],
+        &admin,
+        None,
+    );
+    assert_fails_with_anchor_error(refused, anchor_lang::error::ErrorCode::ConstraintTokenOwner);
+    assert!(read_event(&market, event_id).status == EventStatus::Open);
+
+    let fresh = open_token_account_for(&mut market, &fee_recipient);
+    market.fee_recipient_ata = fresh;
+    settle(&mut market, event_id, 0);
+    assert_eq!(get_token_account_balance(&market.svm, &fresh).unwrap(), 5);
+
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![close_losing_bet_ix(&carol.pubkey(), event_id, 1)],
+        &[&carol],
+        &carol.pubkey(),
+        None,
+    )
+    .unwrap();
+    for (winner, winner_ata) in [(&alice, &alice_ata), (&bob, &bob_ata)] {
+        send_transaction_from_instructions(
+            &mut market.svm,
+            vec![claim_winnings_ix(
+                mint,
+                &winner.pubkey(),
+                winner_ata,
+                event_id,
+                0,
+            )],
+            &[winner],
+            &winner.pubkey(),
+            None,
+        )
+        .unwrap();
+    }
+
+    let vault_balance_at_close = close_outcomes_and_event(&mut market, event_id, 2);
+    assert_eq!(vault_balance_at_close, 1);
+    assert_eq!(get_token_account_balance(&market.svm, &fresh).unwrap(), 6);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &fee_recipient_ata).unwrap(),
+        0
+    );
 }

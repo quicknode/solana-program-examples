@@ -12,6 +12,10 @@ zero-allocation Solana framework with Anchor-like syntax. Both builds use the
 same program ID (`7LyqAeLR3mK9dfj9LqxWzfKH61VVHzuNpkgW5Y32De74`), so clients and
 PDA derivations work against either unchanged.
 
+## Fee destination
+
+Use the configured recipient's ATA for the stake mint across events. A positive fee or remaining vault balance requires a token account for that recipient and mint. For a zero payment, pass the read-only program ID in the optional `fee_recipient_token_account` slot. If using the generated Quasar instruction, mark that program account read-only before sending.
+
 ## How a market plays out
 
 A market pays out parimutuel-style: there is no fixed odds and no house taking
