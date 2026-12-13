@@ -16,6 +16,7 @@ pub struct AddAssetAccountConstraints<'info> {
         mut,
         has_one = manager,
         has_one = registry @ FundError::InvalidRegistry,
+        has_one = usdc_mint @ FundError::InvalidUsdcMint,
         seeds = [b"fund", fund.index.to_le_bytes().as_ref()],
         bump = fund.bump
     )]
@@ -23,6 +24,14 @@ pub struct AddAssetAccountConstraints<'info> {
 
     pub registry: Box<Account<'info, Registry>>,
 
+    /// The fund's USDC mint, read only for the token program that owns it.
+    /// `deposit` and `rebalance` move USDC, the shares and every asset with one
+    /// token program, so an asset on any other program could never be bought.
+    #[account(owner = token_program.key() @ FundError::TokenProgramMismatch)]
+    pub usdc_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    /// Must be owned by `token_program`, and so by USDC's token program, or
+    /// creating its vault below fails.
     pub asset_mint: Box<InterfaceAccount<'info, Mint>>,
 
     /// Proof the mint is approved, and the source of its official price feed.

@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - Managed fund
+
+### Fixed
+
+- Both Anchor versions reject assets that use a different token program than
+  the fund’s USDC mint. Clients now supply `usdc_mint` to `add_asset`.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from

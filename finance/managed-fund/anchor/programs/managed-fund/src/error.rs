@@ -74,4 +74,6 @@ pub enum FundError {
     ZeroSharesMinted,
     #[msg("A fund's first deposit must exceed the minimum share supply it locks")]
     FirstDepositTooSmall,
+    #[msg("An asset must use the token program that owns the fund's USDC mint")]
+    TokenProgramMismatch,
 }
