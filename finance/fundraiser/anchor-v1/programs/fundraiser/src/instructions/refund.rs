@@ -14,8 +14,13 @@ pub struct RefundAccountConstraints<'info> {
     /// rent to the contributor, whoever sends the transaction. So a maker can
     /// refund every contributor and close a failed fundraiser without waiting
     /// on any of them.
+    ///
+    /// CHECK: bound to the contribution account by its seeds, and only paid
+    /// rent. Not a SystemAccount: a contributor could assign their own wallet
+    /// to another program and make their refund, and so the fundraiser's
+    /// close, fail for good.
     #[account(mut)]
-    pub contributor: SystemAccount<'info>,
+    pub contributor: UncheckedAccount<'info>,
 
     pub mint_to_raise: InterfaceAccount<'info, Mint>,
 
@@ -40,11 +45,17 @@ pub struct RefundAccountConstraints<'info> {
     )]
     pub contribution: Account<'info, Contribution>,
 
+    /// Any token account the contributor holds for the raised mint, not only
+    /// their associated token account. Under the classic Token program the
+    /// owner of an associated token account can hand it to another key with
+    /// SetAuthority, and nobody could then create a correct account at that
+    /// address; a sender can instead open a token account for the contributor
+    /// in the same transaction.
     #[account(
         mut,
-        associated_token::mint = mint_to_raise,
-        associated_token::authority = contributor,
-        associated_token::token_program = token_program,
+        token::mint = mint_to_raise,
+        token::authority = contributor,
+        token::token_program = token_program,
     )]
     pub contributor_ata: InterfaceAccount<'info, TokenAccount>,
 

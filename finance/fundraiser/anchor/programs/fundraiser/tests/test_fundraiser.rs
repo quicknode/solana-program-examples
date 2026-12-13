@@ -1,6 +1,9 @@
 use {
     anchor_lang::{
-        solana_program::{instruction::Instruction, system_instruction},
+        solana_program::{
+            instruction::{AccountMeta, Instruction},
+            system_instruction,
+        },
         system_program, Address, InstructionData, ToAccountMetas,
     },
     anchor_v2_testing::{litesvm::LiteSVM, Keypair, Signer},
@@ -1368,4 +1371,166 @@ fn test_initialize_fundraiser_when_vault_already_exists() {
         get_token_account_balance(&setup.svm, &maker_ata).unwrap(),
         AMOUNT_TO_RAISE
     );
+}
+
+/// A System Program Assign of `wallet` to a key with no program behind it,
+/// signed by the wallet; a separate payer pays.
+fn assign_wallet_away(setup: &mut FundraiserSetup, wallet: &Keypair) {
+    let mut data = 1u32.to_le_bytes().to_vec();
+    data.extend_from_slice(Keypair::new().pubkey().as_ref());
+    let assign = Instruction {
+        program_id: system_program::ID,
+        accounts: vec![AccountMeta::new(wallet.pubkey(), true)],
+        data,
+    };
+    let payer = setup.payer.insecure_clone();
+    send_transaction_from_instructions(
+        &mut setup.svm,
+        vec![assign],
+        &[&payer, wallet],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+    assert_ne!(
+        setup.svm.get_account(&wallet.pubkey()).unwrap().owner,
+        system_program::ID
+    );
+}
+
+/// A fresh (non-associated) token account for the raised mint owned by
+/// `owner`: System CreateAccount, then Token InitializeAccount3. Anyone can
+/// send these; `owner` signs nothing.
+fn fresh_token_account_instructions(
+    setup: &FundraiserSetup,
+    owner: &Address,
+    payer: &Address,
+) -> (Keypair, Vec<Instruction>) {
+    let account = Keypair::new();
+    let lamports = setup.svm.minimum_balance_for_rent_exemption(165);
+    let mut create_data = 0u32.to_le_bytes().to_vec();
+    create_data.extend_from_slice(&lamports.to_le_bytes());
+    create_data.extend_from_slice(&165u64.to_le_bytes());
+    create_data.extend_from_slice(token_program_id().as_ref());
+    let create = Instruction {
+        program_id: system_program::ID,
+        accounts: vec![
+            AccountMeta::new(*payer, true),
+            AccountMeta::new(account.pubkey(), true),
+        ],
+        data: create_data,
+    };
+    let mut init_data = vec![18u8];
+    init_data.extend_from_slice(owner.as_ref());
+    let initialize = Instruction {
+        program_id: token_program_id(),
+        accounts: vec![
+            AccountMeta::new(account.pubkey(), false),
+            AccountMeta::new_readonly(setup.mint, false),
+        ],
+        data: init_data,
+    };
+    (account, vec![create, initialize])
+}
+
+/// A contributor of a failed raise who assigns their wallet to another
+/// program is still refunded, and the fundraiser still closes.
+#[test]
+fn test_refund_succeeds_after_contributor_assigns_wallet() {
+    let mut setup = full_setup();
+    initialize_fundraiser(&mut setup, AMOUNT_TO_RAISE, DURATION_DAYS);
+    let contributor = new_contributor(&mut setup);
+    contribute(&mut setup, &contributor, CONTRIBUTION).unwrap();
+    warp_days_forward(&mut setup.svm, DURATION_DAYS as i64);
+
+    let wallet = contributor.keypair.insecure_clone();
+    assign_wallet_away(&mut setup, &wallet);
+    let payer = setup.payer.insecure_clone();
+    refund(&mut setup, &payer, &contributor).unwrap();
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &contributor.ata).unwrap(),
+        CONTRIBUTOR_STARTING_BALANCE
+    );
+    close_fundraiser(&mut setup).unwrap();
+    assert!(setup.svm.get_account(&setup.fundraiser_pda).is_none());
+}
+
+/// On a claimed raise, a contributor who assigns their wallet to another
+/// program cannot keep their contribution account, and so the fundraiser,
+/// open.
+#[test]
+fn test_claimed_fundraiser_closes_after_contributor_assigns_wallet() {
+    let mut setup = full_setup();
+    initialize_fundraiser(&mut setup, AMOUNT_TO_RAISE, DURATION_DAYS);
+    let contributors = fund_to_target(&mut setup);
+    claim(&mut setup).unwrap();
+
+    let wallet = contributors[0].keypair.insecure_clone();
+    assign_wallet_away(&mut setup, &wallet);
+    let payer = setup.payer.insecure_clone();
+    for contributor in &contributors {
+        close_contribution(&mut setup, &payer, contributor).unwrap();
+    }
+    close_fundraiser(&mut setup).unwrap();
+    assert!(setup.svm.get_account(&setup.fundraiser_pda).is_none());
+}
+
+/// A contributor who hands their associated token account to another key
+/// cannot block their refund: anyone can open a fresh token account for the
+/// contributor and refund into it in the same transaction.
+#[test]
+fn test_refund_reaches_a_fresh_account_after_contributor_reassigns_ata() {
+    let mut setup = full_setup();
+    initialize_fundraiser(&mut setup, AMOUNT_TO_RAISE, DURATION_DAYS);
+    let contributor = new_contributor(&mut setup);
+    contribute(&mut setup, &contributor, CONTRIBUTION).unwrap();
+    warp_days_forward(&mut setup.svm, DURATION_DAYS as i64);
+
+    // SetAuthority(AccountOwner) on the contributor's ATA, to a second key.
+    let mut data = vec![6u8, 2u8, 1u8];
+    data.extend_from_slice(Keypair::new().pubkey().as_ref());
+    let reassign = Instruction {
+        program_id: token_program_id(),
+        accounts: vec![
+            AccountMeta::new(contributor.ata, false),
+            AccountMeta::new_readonly(contributor.keypair.pubkey(), true),
+        ],
+        data,
+    };
+    let payer = setup.payer.insecure_clone();
+    let wallet = contributor.keypair.insecure_clone();
+    send_transaction_from_instructions(
+        &mut setup.svm,
+        vec![reassign],
+        &[&payer, &wallet],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // The reassigned account is no longer the contributor's.
+    assert!(refund(&mut setup, &payer, &contributor).is_err());
+
+    let (fresh, mut instructions) =
+        fresh_token_account_instructions(&setup, &contributor.keypair.pubkey(), &payer.pubkey());
+    instructions.push(build_refund_instruction(
+        &setup,
+        &contributor.keypair.pubkey(),
+        &fresh.pubkey(),
+        &contributor.contribution_pda,
+    ));
+    send_transaction_from_instructions(
+        &mut setup.svm,
+        instructions,
+        &[&payer, &fresh],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &fresh.pubkey()).unwrap(),
+        CONTRIBUTION
+    );
+    close_fundraiser(&mut setup).unwrap();
+    assert!(setup.svm.get_account(&setup.fundraiser_pda).is_none());
 }

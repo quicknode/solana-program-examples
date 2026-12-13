@@ -126,7 +126,9 @@ Returns a contribution after a failed fundraiser. The contributor does not have 
 1. Refunds are allowed only after the fundraiser has ended: `elapsed_days >= duration`, else `FundraiserNotEnded`.
 2. The target was not met: `fundraiser.current_amount < amount_to_raise` (again the state-tracked total, so donated tokens cannot block refunds), else `TargetMet`.
 
-The handler subtracts the contributor's recorded amount from `current_amount` zeroes the Contribution record, and subtracts one from `open_contributions` before the transfer CPI, then sends the tokens from the vault back to `contributor_ata` with `transfer_checked` (PDA signer). The Contribution account is closed via `close = contributor`, refunding its rent to the contributor.
+Default to the contributor's ATA for the raised mint. If missing, create it idempotently before the refund. If the address cannot receive the tokens, pass another account controlled by the contributor for the same mint and token program in the `contributor_ata` slot. Show the confirmed transfer destination in the receipt.
+
+The handler deducts the recorded contribution, updates the outstanding count and pays the contributor. Closing the contribution returns its rent to that same contributor. After a successful raise, `close_contribution` only returns rent and needs no token account.
 
 `refund` takes no maker account. The fundraiser's seeds and the transfer's PDA signer use the `maker` stored on the Fundraiser, as `contribute` does. Taking the maker's wallet as a `SystemAccount` would require it to be owned by the System Program, so a maker could block every refund by giving their wallet another owner with a System Program `Assign`.
 
@@ -187,4 +189,6 @@ After the deadline, `refund` returns each contributor exactly what they put in; 
 
 ### How is this fundraiser tested and verified?
 
-`anchor build` then `cargo test` runs LiteSVM tests that warp the clock across the deadline to exercise contribution windows, claims, refunds, and closing on both paths. The arithmetic has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/), and [Lean](https://lean-lang.org/) proofs in [`lean-proofs/`](lean-proofs/) cover any sequence of calls across any number of fundraisers, such as that a failed raise can always refund each contributor exactly what they put in.
+`anchor build` then `cargo test` runs LiteSVM tests that warp the clock across the deadline to exercise contribution windows, claims, refunds, and closing on both paths. The arithmetic has [Kani](https://github.com/model-checking/kani) model checks in [`../kani-proofs/`](../kani-proofs/), and [Lean](https://lean-lang.org/) proofs in [`lean-proofs/`](lean-proofs/) describe refunds to the contributor's associated token account (ATA).
+
+The Lean model assumes contributors use ATAs. Its `refund_succeeds_iff` theorem covers that path. The Rust instruction also accepts another verified account for the same contributor and mint. The theorem does not cover this additional destination.

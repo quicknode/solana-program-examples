@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `refund` and `close_contribution` verify the contributor through the
+  contribution record, so a change to the wallet’s program owner no longer
+  prevents cleanup. Refunds continue to require an account the contributor
+  owns for the raised mint.
+
 ## [2026-10-04]
 
 ### Fixed
