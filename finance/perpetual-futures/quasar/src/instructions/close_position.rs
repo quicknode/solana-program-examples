@@ -110,7 +110,7 @@ pub fn handle_close_position(
         return Err(err(error::SLIPPAGE_EXCEEDED));
     }
 
-    remove_open_interest(&mut accounts.pool, side, size, size_scaled)?;
+    remove_open_interest(&mut accounts.pool, side, size, size_scaled, entry_funding)?;
 
     let new_total_collateral = accounts
         .pool
@@ -180,7 +180,11 @@ pub fn remove_open_interest(
     side: u8,
     size: u64,
     size_scaled: u128,
+    entry_funding: i128,
 ) -> Result<(), ProgramError> {
+    let entry_funding_weight = (size as i128)
+        .checked_mul(entry_funding)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
     if side == SIDE_LONG {
         let long_size = pool
             .long_size
@@ -194,6 +198,12 @@ pub fn remove_open_interest(
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         pool.long_size_scaled.set(long_scaled);
+        let net_entry_funding = pool
+            .net_entry_funding
+            .get()
+            .checked_sub(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        pool.net_entry_funding.set(net_entry_funding);
     } else {
         let short_size = pool
             .short_size
@@ -207,6 +217,12 @@ pub fn remove_open_interest(
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         pool.short_size_scaled.set(short_scaled);
+        let net_entry_funding = pool
+            .net_entry_funding
+            .get()
+            .checked_add(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        pool.net_entry_funding.set(net_entry_funding);
     }
     Ok(())
 }

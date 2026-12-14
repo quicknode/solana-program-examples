@@ -6,6 +6,8 @@ The design, math, and behaviour match the Anchor implementation at
 oracle-priced, pool-collateralized model, the funding mechanism, and the money
 math. This page only covers what differs in the Quasar version.
 
+**Pool upgrades.** New pools initialize `net_entry_funding` to zero. For an existing pool, update the account layout and reconstruct this signed total from all open positions at one snapshot before resuming operations. Resizing alone cannot reconstruct historical funding.
+
 ## Differences from the Anchor version
 
 - **One position per trader per pool.** The Anchor version seeds the position
@@ -91,7 +93,13 @@ wallets, then exercise:
   the fund paying before the providers
   (`liquidation_of_bankrupt_position_charges_insurance_before_liquidity`)
 - withdrawals capped at `liquidity` while traders are down
-  (`remove_liquidity_capped_at_liquidity`)
+  (`remove_liquidity_capped_at_liquidity`), and while funding is owed, paid
+  in full once the position closes
+  (`withdrawal_capped_at_liquidity_while_funding_is_owed`)
+- liquidity-provider shares priced with the funding open positions have
+  accrued, so a liquidity round trip around a position's close recaptures
+  none of its funding
+  (`liquidity_round_trip_around_a_close_does_not_recapture_funding`)
 
 Program errors are `ProgramError::Custom` codes listed in
 `instructions/shared.rs`, with the same names as the Anchor version's

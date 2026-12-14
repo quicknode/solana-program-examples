@@ -1804,3 +1804,181 @@ fn one_manipulated_read_after_idle_does_not_move_average(test: &mut Test) {
     open_position(test, &env, SIDE_LONG, collateral, 5_000 * ONE_USDC)
         .fails_with(error::PRICE_OUTSIDE_BAND);
 }
+
+/// The trader's own liquidity-provider share account, for the funding round
+/// trip.
+const TRADER_LP: Pubkey = Pubkey::new_from_array([23; 32]);
+/// A week, in seconds.
+const WEEK: i64 = 604_800;
+
+/// A $10,000 long with $5,000 of collateral, open for a week at the maximum
+/// funding rate against 100,000 USDC of liquidity, with the price back at
+/// $100. It owes 1,675.296 USDC of funding, which reaches `liquidity` only
+/// when it closes.
+fn long_owing_a_week_of_funding(test: &mut Test, trader_extra: u64) -> Env {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+    fund(
+        test,
+        TRADER,
+        TRADER_COLLATERAL,
+        5_000 * ONE_USDC + trader_extra,
+    );
+    open_position(test, &env, SIDE_LONG, 5_000 * ONE_USDC, 10_000 * ONE_USDC).succeeds();
+    let week_slots = WEEK as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, week_slots, WEEK);
+    set_feed_at_slot(test, dollars(100), week_slots, 0);
+    env
+}
+
+/// Accrued funding is part of the liquidity providers' value. A lone long owes
+/// a week of funding, which reaches `liquidity` only when the position closes.
+/// The trader adds 900,000 USDC of liquidity just before closing and removes
+/// it just after. Priced without the accrued funding, that deposit bought in
+/// below value and took back about 90% of the trader's own funding payment;
+/// priced with it, the trader's liquidity comes back with no gain and the
+/// honest provider earns the funding.
+#[quasar_test]
+fn liquidity_round_trip_around_a_close_does_not_recapture_funding(test: &mut Test) {
+    let round_trip = 900_000 * ONE_USDC;
+    let env = long_owing_a_week_of_funding(test, round_trip);
+    let honest_shares = test.tokens(PROVIDER_LP);
+    let funding = 10_000 * ONE_USDC * MAX_FUNDING_RATE_PER_SECOND * WEEK as u64 / FUNDING_PRECISION;
+    assert_eq!(funding, 1_675_296_000);
+
+    test.send(AddLiquidityInstruction {
+        provider: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        provider_collateral: TRADER_COLLATERAL,
+        provider_lp: TRADER_LP,
+        amount: round_trip,
+        minimum_shares_out: 0,
+    })
+    .succeeds();
+    // Priced with the accrued funding, the deposit buys fewer shares than its
+    // USDC minor units.
+    let trader_shares = test.tokens(TRADER_LP);
+    assert_eq!(trader_shares, 885_170_769_505);
+    let before_close = test.tokens(TRADER_COLLATERAL);
+    close_position(test, &env).succeeds();
+    let close_payout = test.tokens(TRADER_COLLATERAL) - before_close;
+    test.send(RemoveLiquidityInstruction {
+        provider: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        provider_collateral: TRADER_COLLATERAL,
+        provider_lp: TRADER_LP,
+        shares: trader_shares,
+        minimum_amount_out: 0,
+    })
+    .succeeds();
+    let withdrawn = test.tokens(TRADER_COLLATERAL) - before_close - close_payout;
+
+    let honest_before = test.tokens(PROVIDER_COLLATERAL);
+    remove_liquidity(test, &env, honest_shares).succeeds();
+    let honest_gain =
+        (test.tokens(PROVIDER_COLLATERAL) - honest_before) as i128 - honest_shares as i128;
+    // The round trip returns its deposit less a minor unit of rounding, and
+    // the honest provider earns the funding less 16 minor units: the withheld
+    // minimum's slice, and rounding.
+    assert_eq!(withdrawn, round_trip - 1);
+    assert_eq!(honest_gain, 1_675_295_984);
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// Accrued funding counts toward the providers' value, but like traders'
+/// unrealized losses it is not in `liquidity` until the position settles, so a
+/// withdrawal is still capped at `liquidity` (`remove_liquidity_capped_at_liquidity`).
+/// A sole provider cannot take out its whole value while a long owes a week of
+/// funding; once the long closes and pays it, it can.
+#[quasar_test]
+fn withdrawal_capped_at_liquidity_while_funding_is_owed(test: &mut Test) {
+    let env = long_owing_a_week_of_funding(test, 0);
+    let shares = test.tokens(PROVIDER_LP);
+    // The provider's shares are worth the 100,000 USDC of liquidity plus most
+    // of the 1,675.296 USDC of funding owed, more than `liquidity` holds.
+    assert_eq!(
+        u64::from(test.read::<Pool>(env.pool).liquidity),
+        100_000 * ONE_USDC
+    );
+    remove_liquidity(test, &env, shares).fails_with(error::INSUFFICIENT_LIQUIDITY);
+
+    close_position(test, &env).succeeds();
+    let before = test.tokens(PROVIDER_COLLATERAL);
+    remove_liquidity(test, &env, shares).succeeds();
+    // The close paid the funding into `liquidity`, so the same withdrawal now
+    // pays out, leaving only the withheld minimum's slice.
+    assert_eq!(test.tokens(PROVIDER_COLLATERAL) - before, 101_675_294_983);
+    assert_eq!(u64::from(test.read::<Pool>(env.pool).liquidity), 1_017);
+    assert_vault_matches_ledger(test, &env);
+}
+
+#[quasar_test]
+fn net_entry_funding_reverses_on_close_and_liquidation(test: &mut Test) {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let liquidity = 100_000 * ONE_USDC;
+    fund(
+        test,
+        PROVIDER,
+        PROVIDER_COLLATERAL,
+        liquidity + collateral + liquidity + 83_100,
+    );
+    add_liquidity(test, &env, liquidity).succeeds();
+    open_position_for(
+        test,
+        &env,
+        PROVIDER,
+        PROVIDER_COLLATERAL,
+        SIDE_SHORT,
+        collateral,
+        size / 2,
+    )
+    .succeeds();
+
+    // The first short drives the index below zero. Both later entries use it.
+    update_average_after(test, &env, 60, dollars(100)).succeeds();
+    fund(test, TRADER, TRADER_COLLATERAL, collateral);
+    open_position(test, &env, SIDE_LONG, collateral, size).succeeds();
+    let index = i128::from(test.read::<Pool>(env.pool).cumulative_funding);
+    assert!(index < 0);
+    let weight = i128::from(size) * index;
+    let total = |test: &Test| i128::from(test.read::<Pool>(env.pool).net_entry_funding);
+    assert_eq!(total(test), weight);
+    fund(test, SECOND_TRADER, SECOND_TRADER_COLLATERAL, collateral);
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        collateral,
+        size / 2,
+    )
+    .succeeds();
+    assert_eq!(total(test), weight / 2);
+
+    // Equal open sizes cancel at the current index, but the first short
+    // already owes 5,000 USDC × 277 × 60 / 1e9 = 83,100 minor units.
+    // A deposit equal to the marked value must double the effective supply.
+    let shares = test.tokens(PROVIDER_LP);
+    add_liquidity(test, &env, liquidity + 83_100).succeeds();
+    assert_eq!(test.tokens(PROVIDER_LP) - shares, liquidity);
+
+    close_position_for(test, &env, SECOND_TRADER, SECOND_TRADER_COLLATERAL).succeeds();
+    assert_eq!(total(test), weight);
+    // Liquidation must remove the original weight even after the index moves.
+    update_average_after(test, &env, 10, dollars(91)).succeeds();
+    liquidate(test, &env).succeeds();
+    assert_ne!(
+        i128::from(test.read::<Pool>(env.pool).cumulative_funding),
+        index
+    );
+    assert_eq!(total(test), 0);
+    assert_vault_matches_ledger(test, &env);
+}

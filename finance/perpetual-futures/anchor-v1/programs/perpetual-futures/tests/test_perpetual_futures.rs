@@ -2784,3 +2784,174 @@ fn test_one_manipulated_read_after_idle_does_not_move_average() {
         PerpError::PriceOutsideBand,
     );
 }
+
+/// Accrued funding is part of the liquidity providers' value. A lone long owes
+/// a week of funding at the maximum rate, 1,675.296 USDC, which reaches
+/// `liquidity` only when the position closes. The trader adds 900,000 USDC of
+/// liquidity just before closing and removes it just after. Priced without the
+/// accrued funding, that deposit bought in below value and took back about 90%
+/// of the trader's own funding payment; priced with it, the trader's
+/// liquidity comes back with no gain and the honest provider earns the
+/// funding.
+#[test]
+fn test_liquidity_round_trip_around_a_close_does_not_recapture_funding() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let honest_deposit = 100_000 * ONE_USDC;
+    let (honest, honest_collateral) = market.seed_liquidity(honest_deposit);
+    let honest_lp = derive_ata(&honest.pubkey(), &market.lp_mint);
+    let honest_shares = get_token_account_balance(&market.svm, &honest_lp).unwrap();
+
+    let size = 10_000 * ONE_USDC;
+    let collateral = 5_000 * ONE_USDC;
+    let round_trip = 900_000 * ONE_USDC;
+    let (trader, trader_collateral) = market.funded_trader(collateral + round_trip);
+    market
+        .open_position(&trader, trader_collateral, Side::Long, collateral, size, 0)
+        .unwrap();
+    let week = 604_800;
+    market.pass_seconds(week);
+    market.set_price(dollars(100));
+    let funding = size * MAX_FUNDING_RATE_PER_SECOND * week as u64 / FUNDING_PRECISION;
+    assert_eq!(funding, 1_675_296_000);
+
+    market
+        .add_liquidity(&trader, trader_collateral, round_trip, 0)
+        .unwrap();
+    let trader_lp = derive_ata(&trader.pubkey(), &market.lp_mint);
+    let trader_shares = get_token_account_balance(&market.svm, &trader_lp).unwrap();
+    // Priced with the accrued funding, the deposit buys fewer shares than its
+    // USDC minor units.
+    assert_eq!(trader_shares, 885_170_769_505);
+    let before_close = get_token_account_balance(&market.svm, &trader_collateral).unwrap();
+    market
+        .close_position(&trader, trader_collateral, Side::Long, 0)
+        .unwrap();
+    let close_payout =
+        get_token_account_balance(&market.svm, &trader_collateral).unwrap() - before_close;
+    market
+        .remove_liquidity(&trader, trader_collateral, trader_shares, 0)
+        .unwrap();
+    let withdrawn = get_token_account_balance(&market.svm, &trader_collateral).unwrap()
+        - before_close
+        - close_payout;
+    // The round trip returns its deposit less a minor unit of rounding.
+    assert_eq!(withdrawn, round_trip - 1);
+
+    market
+        .remove_liquidity(&honest, honest_collateral, honest_shares, 0)
+        .unwrap();
+    let honest_gain = get_token_account_balance(&market.svm, &honest_collateral).unwrap() as i128
+        - honest_shares as i128;
+    // The honest provider earns the funding less 16 minor units: the withheld
+    // minimum's slice, and rounding.
+    assert_eq!(honest_gain, 1_675_295_984);
+    market.assert_vault_matches_ledger();
+}
+
+/// Accrued funding counts toward the providers' value, but like traders'
+/// unrealized losses it is not in `liquidity` until the position settles, so a
+/// withdrawal is still capped at `liquidity`
+/// (`test_remove_liquidity_capped_at_liquidity`). A sole provider cannot take
+/// out its whole value while a long owes a week of funding; once the long
+/// closes and pays it, it can.
+#[test]
+fn test_withdrawal_capped_at_liquidity_while_funding_is_owed() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let (provider, provider_collateral) = market.seed_liquidity(100_000 * ONE_USDC);
+    let provider_lp = derive_ata(&provider.pubkey(), &market.lp_mint);
+    let shares = get_token_account_balance(&market.svm, &provider_lp).unwrap();
+    let (trader, trader_collateral) = market.funded_trader(5_000 * ONE_USDC);
+    market
+        .open_position(
+            &trader,
+            trader_collateral,
+            Side::Long,
+            5_000 * ONE_USDC,
+            10_000 * ONE_USDC,
+            0,
+        )
+        .unwrap();
+    market.pass_seconds(604_800);
+    market.set_price(dollars(100));
+    // The provider's shares are worth the 100,000 USDC of liquidity plus most
+    // of the 1,675.296 USDC of funding owed, more than `liquidity` holds.
+    assert_eq!(market.pool_state().liquidity, 100_000 * ONE_USDC);
+    assert_fails_with(
+        market.remove_liquidity(&provider, provider_collateral, shares, 0),
+        PerpError::InsufficientLiquidity,
+    );
+
+    market
+        .close_position(&trader, trader_collateral, Side::Long, 0)
+        .unwrap();
+    let before = get_token_account_balance(&market.svm, &provider_collateral).unwrap();
+    market
+        .remove_liquidity(&provider, provider_collateral, shares, 0)
+        .unwrap();
+    // The close paid the funding into `liquidity`, so the same withdrawal now
+    // pays out, leaving only the withheld minimum's slice.
+    assert_eq!(
+        get_token_account_balance(&market.svm, &provider_collateral).unwrap() - before,
+        101_675_294_983
+    );
+    assert_eq!(market.pool_state().liquidity, 1_017);
+    market.assert_vault_matches_ledger();
+}
+
+#[test]
+fn test_net_entry_funding_reverses_on_close_and_liquidation() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let liquidity = 100_000 * ONE_USDC;
+    market.seed_liquidity(liquidity);
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (first, first_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&first, first_ata, Side::Short, collateral, size / 2, 0)
+        .unwrap();
+
+    // The first short drives the index below zero. Both later entries use it.
+    market.pass_seconds(60);
+    market.set_price(dollars(100));
+    let (long, long_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&long, long_ata, Side::Long, collateral, size, 0)
+        .unwrap();
+    let index = market.pool_state().cumulative_funding;
+    assert!(index < 0);
+    let weight = i128::from(size) * index;
+    assert_eq!(market.pool_state().net_entry_funding, weight);
+    let (short, short_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&short, short_ata, Side::Short, collateral, size / 2, 0)
+        .unwrap();
+    assert_eq!(market.pool_state().net_entry_funding, weight / 2);
+
+    // Equal open sizes cancel at the current index, but the first short
+    // already owes 5,000 USDC × 277 × 60 / 1e9 = 83,100 minor units.
+    // A deposit equal to the marked value must double the effective supply.
+    let deposit = liquidity + 83_100;
+    let (provider, account) = market.funded_trader(deposit);
+    market
+        .add_liquidity(&provider, account, deposit, 0)
+        .unwrap();
+    let shares = derive_ata(&provider.pubkey(), &market.lp_mint);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &shares).unwrap(),
+        liquidity
+    );
+
+    market
+        .close_position(&short, short_ata, Side::Short, 0)
+        .unwrap();
+    assert_eq!(market.pool_state().net_entry_funding, weight);
+    // Liquidation must remove the original weight even after the index moves.
+    market.pass_seconds(10);
+    market.set_price(dollars(91));
+    market
+        .liquidate(&short, &long.pubkey(), long_ata, Side::Long)
+        .unwrap();
+    assert_ne!(market.pool_state().cumulative_funding, index);
+    assert_eq!(market.pool_state().net_entry_funding, 0);
+    market.assert_vault_matches_ledger();
+}

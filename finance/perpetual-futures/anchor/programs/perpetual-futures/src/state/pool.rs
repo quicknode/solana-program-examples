@@ -69,6 +69,9 @@ pub struct Pool {
     pub long_size_scaled: u128,
 
     pub short_size_scaled: u128,
+    /// Sum of size times entry funding index over open longs minus shorts.
+    /// Keep the full precision until LP valuation.
+    pub net_entry_funding: i128,
 
     /// Cumulative funding index, scaled by `FUNDING_PRECISION`. Rises while
     /// longs are the heavier side (longs pay), falls while shorts are heavier.

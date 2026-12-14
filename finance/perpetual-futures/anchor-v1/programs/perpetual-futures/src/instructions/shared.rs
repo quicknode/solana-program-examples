@@ -35,6 +35,9 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
         .checked_sub(funding)
         .ok_or(PerpError::MathOverflow)?;
 
+    let entry_funding_weight = (position.size as i128)
+        .checked_mul(position.entry_funding)
+        .ok_or(PerpError::MathOverflow)?;
     match position.side {
         Side::Long => {
             pool.long_size = pool
@@ -45,6 +48,10 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
                 .long_size_scaled
                 .checked_sub(position.size_scaled)
                 .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_sub(entry_funding_weight)
+                .ok_or(PerpError::MathOverflow)?;
         }
         Side::Short => {
             pool.short_size = pool
@@ -54,6 +61,10 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
             pool.short_size_scaled = pool
                 .short_size_scaled
                 .checked_sub(position.size_scaled)
+                .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_add(entry_funding_weight)
                 .ok_or(PerpError::MathOverflow)?;
         }
     }
@@ -212,10 +223,45 @@ pub fn traders_unrealized_pnl(pool: &Pool, price: u64, rounding: Rounding) -> Re
         .ok_or(PerpError::MathOverflow.into())
 }
 
+/// Net funding the open positions have accrued and not yet settled, in
+/// collateral minor units. Positive means traders owe the pool. A rising index charges longs and credits shorts.
+/// Subtract their signed entry weights to exclude funding before entry.
+/// Round once across the pool, without iterating over individual
+/// positions. `rounding` is the direction of the result.
+pub fn traders_accrued_funding(pool: &Pool, rounding: Rounding) -> Result<i128> {
+    let index = pool.cumulative_funding;
+    let longs = i128::try_from(pool.long_size).map_err(|_| PerpError::MathOverflow)?;
+    let shorts = i128::try_from(pool.short_size).map_err(|_| PerpError::MathOverflow)?;
+    let numerator = longs
+        .checked_sub(shorts)
+        .and_then(|size| size.checked_mul(index))
+        .and_then(|weight| weight.checked_sub(pool.net_entry_funding))
+        .ok_or(PerpError::MathOverflow)?;
+    let floored = numerator
+        .checked_div_euclid(FUNDING_PRECISION)
+        .ok_or(PerpError::MathOverflow)?;
+    let remainder = numerator
+        .checked_rem_euclid(FUNDING_PRECISION)
+        .ok_or(PerpError::MathOverflow)?;
+    if rounding == Rounding::Up && remainder != 0 {
+        return floored.checked_add(1).ok_or(PerpError::MathOverflow.into());
+    }
+    Ok(floored)
+}
+
 /// Liquidity-provider assets-under-management at `price`: pool liquidity minus
-/// what traders are collectively owed. This is what liquidity-provider shares
-/// are priced against, so it marks open positions to the current price and an
-/// exiting provider cannot dodge an in-progress trader profit.
+/// what traders are collectively owed, plus the funding they have accrued and
+/// not yet paid. This is what liquidity-provider shares are priced against, so
+/// it marks open positions to the current price and an exiting provider cannot
+/// dodge an in-progress trader profit.
+///
+/// Funding reaches `liquidity` only when a position settles, so leaving it out
+/// would make the pool's value jump at every close and liquidation, and a
+/// provider who entered just before a settlement and left just after would
+/// take a share of funding accrued before they arrived. As with profit and
+/// loss, funding owed by a position whose equity is below zero cannot all be
+/// collected, so while such a position stays open the mark reads high by the
+/// uncollectable part.
 ///
 /// `rounding` is the direction of the result, and each caller rounds against
 /// the provider: `add_liquidity` values the pool rounding `Up`, so a deposit
@@ -228,8 +274,11 @@ pub fn liquidity_provider_aum(pool: &Pool, price: u64, rounding: Rounding) -> Re
         Rounding::Down => Rounding::Up,
     };
     let traders = traders_unrealized_pnl(pool, price, traders_rounding)?;
+    let funding = traders_accrued_funding(pool, rounding)?;
     (pool.liquidity as i128)
         .checked_sub(traders)
+        .ok_or(PerpError::MathOverflow)?
+        .checked_add(funding)
         .ok_or(PerpError::MathOverflow.into())
 }
 

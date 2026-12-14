@@ -421,6 +421,43 @@ pub fn position_funding(
     }
 }
 
+/// Net funding the open positions have accrued and not yet settled, in
+/// collateral minor units. Positive means traders owe the pool. A rising index charges longs and credits shorts.
+/// Subtract their signed entry weights to exclude funding before entry.
+/// Round once across the pool, without iterating over individual
+/// positions. `rounding` is the direction of the result.
+///
+/// Funding reaches `liquidity` only when a position settles, so the providers'
+/// assets-under-management adds this term; leaving it out would make the
+/// pool's value jump at every close and liquidation, and a provider who
+/// entered just before a settlement and left just after would take a share of
+/// funding accrued before they arrived. As with profit and loss, funding owed
+/// by a position whose equity is below zero cannot all be collected, so while
+/// such a position stays open the mark reads high by the uncollectable part.
+pub fn traders_accrued_funding(
+    pool: &Account<Pool>,
+    rounding: Rounding,
+) -> Result<i128, ProgramError> {
+    let index = pool.cumulative_funding.get();
+    let longs = i128::try_from(pool.long_size.get()).map_err(|_| overflow())?;
+    let shorts = i128::try_from(pool.short_size.get()).map_err(|_| overflow())?;
+    let numerator = longs
+        .checked_sub(shorts)
+        .and_then(|size| size.checked_mul(index))
+        .and_then(|weight| weight.checked_sub(pool.net_entry_funding.get()))
+        .ok_or_else(overflow)?;
+    let floored = numerator
+        .checked_div_euclid(FUNDING_PRECISION)
+        .ok_or_else(overflow)?;
+    let remainder = numerator
+        .checked_rem_euclid(FUNDING_PRECISION)
+        .ok_or_else(overflow)?;
+    if rounding == Rounding::Up && remainder != 0 {
+        return floored.checked_add(1).ok_or_else(overflow);
+    }
+    Ok(floored)
+}
+
 /// `basis_points` of `amount`, rounded up: the open, close and liquidation
 /// fees and the maintenance requirement a position is liquidated at, each of
 /// which rounds in the pool's favour, so a fee is never a minor unit short and

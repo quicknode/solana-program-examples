@@ -38,6 +38,9 @@ pub struct Pool {
     pub short_size: u128,
     pub long_size_scaled: u128,
     pub short_size_scaled: u128,
+    /// Sum of size times entry funding index over open longs minus shorts.
+    /// Keep the full precision until LP valuation.
+    pub net_entry_funding: i128,
     pub cumulative_funding: i128,
     /// The Clock's `unix_timestamp` when funding last accrued. Funding runs on
     /// the wall clock, so what a position costs per hour does not depend on

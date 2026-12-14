@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- LP share prices now include net funding accrued on open positions. Settling
+  a position no longer adds all of its funding to the pool’s valuation at
+  once. Withdrawals remain capped at available liquidity.
+
+### Changed
+
+- `Pool` adds `net_entry_funding`, the signed total of entry funding weights.
+  Update decoders and reconstruct the total from open positions when
+  migrating existing pools.
+
 ## Unreleased, 2026-12-16
 
 A trader could make their own position impossible to liquidate.
