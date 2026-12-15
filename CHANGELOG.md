@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Liquidity provider (LP) share prices now include accrued funding in all
   three versions. The `Pool` layout adds `net_entry_funding`. Withdrawals
   remain limited to available liquidity.
+- Voluntary closes combine price profit or loss with funding before the
+  haircut. The pool reduces only positive net claims and collects net
+  charges in full.
 
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 

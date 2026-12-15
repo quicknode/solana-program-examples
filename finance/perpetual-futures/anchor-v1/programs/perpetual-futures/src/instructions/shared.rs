@@ -283,9 +283,10 @@ pub fn liquidity_provider_aum(pool: &Pool, price: u64, rounding: Rounding) -> Re
 }
 
 /// The haircut ratio `h` at `price`, scaled by `HAIRCUT_PRECISION`: the
-/// fraction of its profit a winning position is paid when it closes.
+/// fraction of its net claim a position is paid when it closes. The claim is
+/// what the pool owes the position on net: `max(0, profit_and_loss - funding)`.
 ///
-/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_profit))`
+/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_claim))`
 ///
 /// The liability is the traders' aggregate unrealized profit from the per-side
 /// accumulators, floored at zero, so the caller computes `h` before the closing
@@ -295,16 +296,17 @@ pub fn liquidity_provider_aum(pool: &Pool, price: u64, rounding: Rounding) -> Re
 /// liability, floored, and rises again as losing positions settle into
 /// `liquidity`.
 ///
-/// Open losing positions offset winners in the aggregate, so one winner's
-/// `closing_profit` can be larger than the liability. Dividing by the larger of
-/// the two means a winner who closes while open losers still offset them is
+/// Open losing positions offset winners in the aggregate, and the liability
+/// counts profit only, so one position's `closing_claim` can be larger than the
+/// liability. Dividing by the larger of the two means a position that closes
+/// while open losers still offset it, or while the pool owes it funding, is
 /// paid at most the pool's backing, and is never refused; when the liability is
 /// the larger, every other winner's fraction is unchanged.
-pub fn haircut_ratio(pool: &Pool, price: u64, closing_profit: i128) -> Result<u128> {
+pub fn haircut_ratio(pool: &Pool, price: u64, closing_claim: i128) -> Result<u128> {
     // Rounded up, so a fraction of a minor unit counts as owed and can only
     // lower `h`: no winner is paid more than the backing allows.
     let liability: u128 = traders_unrealized_pnl(pool, price, Rounding::Up)?
-        .max(closing_profit)
+        .max(closing_claim)
         .max(0)
         .try_into()
         .map_err(|_| PerpError::MathOverflow)?;
@@ -324,12 +326,13 @@ pub fn haircut_ratio(pool: &Pool, price: u64, closing_profit: i128) -> Result<u1
         .ok_or(PerpError::MathOverflow.into())
 }
 
-/// `profit * haircut / HAIRCUT_PRECISION`, rounded down: the part of a
-/// winning position's profit the pool pays. `profit` is positive; a loss is
-/// never haircut.
-pub fn apply_haircut(profit: i128, haircut: u128) -> Result<i128> {
-    let profit: u128 = profit.try_into().map_err(|_| PerpError::MathOverflow)?;
-    profit
+/// `claim * haircut / HAIRCUT_PRECISION`, rounded down: the part of a closing
+/// position's net claim (`max(0, profit_and_loss - funding)`) that the pool
+/// pays. `claim` is zero or positive; a net charge owed to the pool is never
+/// haircut.
+pub fn apply_haircut(claim: i128, haircut: u128) -> Result<i128> {
+    let claim: u128 = claim.try_into().map_err(|_| PerpError::MathOverflow)?;
+    claim
         .checked_mul(haircut)
         .ok_or(PerpError::MathOverflow)?
         .checked_div(HAIRCUT_PRECISION)

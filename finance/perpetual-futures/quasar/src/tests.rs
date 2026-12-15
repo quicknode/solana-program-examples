@@ -947,6 +947,40 @@ fn profit_runs_uncapped_when_backed(test: &mut Test) {
     assert_vault_matches_ledger(test, &env);
 }
 
+#[quasar_test]
+fn haircut_applies_to_profit_net_of_funding_charge(test: &mut Test) {
+    let env = setup_with(
+        test,
+        InitializePoolInstruction {
+            funding_rate_per_second: 200,
+            insurance_fee_bps: 0,
+            ..default_initialize_pool()
+        },
+    );
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 250 * ONE_USDC);
+    add_liquidity(test, &env, 250 * ONE_USDC).succeeds();
+    let collateral = 1_000 * ONE_USDC;
+    let size = 5_000 * ONE_USDC;
+    fund(test, TRADER, TRADER_COLLATERAL, collateral);
+    open_position(test, &env, SIDE_LONG, collateral, size).succeeds();
+    let slot = 1_000 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, 1_000);
+    set_feed_at_slot(test, dollars(110), slot, 0);
+
+    // The long earns 500 USDC and owes 1 USDC in funding. The 250 USDC
+    // backing covers half the aggregate price profit. Pay half of 499.
+    let paid = 249_500_000;
+    let payout = collateral - 2 * (size / 1_000) + paid;
+    close_position(test, &env)
+        .succeeds()
+        .has_tokens(TRADER_COLLATERAL, payout);
+    assert_eq!(
+        u64::from(test.read::<Pool>(env.pool).liquidity),
+        250 * ONE_USDC - paid
+    );
+    assert_vault_matches_ledger(test, &env);
+}
+
 /// Two longs are owed $1,800 of profit between them, and the pool holds only
 /// $900 to pay it with, so each is paid half of their profit: the first to
 /// close is paid half of theirs, and the second, closing against what is left,
@@ -1090,6 +1124,216 @@ fn winner_offset_by_open_loser_is_paid_not_refused(test: &mut Test) {
     assert_eq!(u64::from(pool.liquidity), bob_loss);
     assert_eq!(u64::from(pool.insurance_fund), (alice_fee + bob_fee) / 2);
     assert_eq!(u64::from(pool.total_collateral), 0);
+    assert_vault_matches_ledger(test, &env);
+}
+
+// The book the funding-owed tests trade: Alice's (`TRADER`) 100,000 long on
+// 20,000 of collateral and Bob's (`SECOND_TRADER`) 150,000 short on 50,000.
+// Shorts are the heavier side, so Bob pays funding and the pool owes Alice
+// funding for every second the book is open.
+const ALICE_COLLATERAL: u64 = 20_000 * ONE_USDC;
+const ALICE_SIZE: u64 = 100_000 * ONE_USDC;
+const BOB_COLLATERAL: u64 = 50_000 * ONE_USDC;
+const BOB_SIZE: u64 = 150_000 * ONE_USDC;
+// How long the book is open at the maximum funding rate.
+const FUNDING_OWED_SECONDS: i64 = 60;
+
+/// Open the book against `liquidity`, let `FUNDING_OWED_SECONDS` pass, which
+/// also passes the warm-up, and move the price to $112, inside the band:
+/// Alice is up $12,000 and Bob down $18,000, far above maintenance.
+fn open_book_owing_alice_funding(test: &mut Test, liquidity: u64) -> Env {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, liquidity);
+    add_liquidity(test, &env, liquidity).succeeds();
+    fund(test, TRADER, TRADER_COLLATERAL, ALICE_COLLATERAL);
+    open_position(test, &env, SIDE_LONG, ALICE_COLLATERAL, ALICE_SIZE).succeeds();
+    fund(
+        test,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        BOB_COLLATERAL,
+    );
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        BOB_COLLATERAL,
+        BOB_SIZE,
+    )
+    .succeeds();
+    assert_eq!(
+        i128::from(test.read::<Pool>(env.pool).cumulative_funding),
+        0
+    );
+
+    let slot = FUNDING_OWED_SECONDS as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, FUNDING_OWED_SECONDS);
+    set_feed_at_slot(test, dollars(112), slot, 0);
+    env
+}
+
+/// The funding index once the book has been open `FUNDING_OWED_SECONDS`: it
+/// falls, because shorts are the heavier side.
+fn funding_index_after_book_opens() -> i128 {
+    -(MAX_FUNDING_RATE_PER_SECOND as i128) * FUNDING_OWED_SECONDS as i128
+}
+
+/// Alice is up $12,000 and the pool also owes her $1.662 of funding, against
+/// $10,125 of backing, while Bob's open loss offsets her in the aggregate.
+/// Funding owed to her is junior, like her profit, so the haircut is sized
+/// against her whole claim of $12,001.662 and she is paid that fraction of
+/// it: within the backing, so the close goes through and her collateral comes
+/// back. Bob's later close settles his loss and the funding he owes in full.
+#[quasar_test]
+fn winner_owed_funding_in_stressed_pool_is_paid_not_refused(test: &mut Test) {
+    let env = open_book_owing_alice_funding(test, 10_000 * ONE_USDC);
+    let pool = test.read::<Pool>(env.pool);
+    // $10,000 of liquidity plus half of the $100 and $150 open fees.
+    let backing = u64::from(pool.liquidity) + u64::from(pool.insurance_fund);
+    assert_eq!(backing, 10_125 * ONE_USDC);
+
+    let index = funding_index_after_book_opens();
+    let alice_funding = position_funding(SIDE_LONG, ALICE_SIZE, 0, index).unwrap();
+    assert_eq!(alice_funding, -1_662_000, "the pool owes Alice $1.662");
+    let alice_claim = (12_000 * ONE_USDC) as u128 + alice_funding.unsigned_abs();
+    let haircut = backing as u128 * HAIRCUT_PRECISION as u128 / alice_claim;
+    let alice_paid = (alice_claim * haircut / HAIRCUT_PRECISION as u128) as u64;
+    assert!(alice_paid <= backing);
+    assert_eq!(alice_paid, 10_124_999_990);
+
+    let alice_fee = ALICE_SIZE / 1_000;
+    close_position(test, &env).succeeds().has_tokens(
+        TRADER_COLLATERAL,
+        ALICE_COLLATERAL - alice_fee + alice_paid - alice_fee,
+    );
+    // The payment emptied `liquidity` and took the rest from the insurance
+    // fund, which then took half of Alice's close fee.
+    let pool = test.read::<Pool>(env.pool);
+    assert_eq!(i128::from(pool.cumulative_funding), index);
+    assert_eq!(u64::from(pool.liquidity), 0);
+    assert_eq!(
+        u64::from(pool.insurance_fund),
+        backing - alice_paid + alice_fee / 2
+    );
+    assert_vault_matches_ledger(test, &env);
+
+    // Bob closes at the same price and pays his loss and funding in full.
+    let bob_fee = BOB_SIZE / 1_000;
+    let bob_loss = 18_000 * ONE_USDC;
+    let bob_funding = position_funding(SIDE_SHORT, BOB_SIZE, 0, index).unwrap() as u64;
+    assert_eq!(bob_funding, 2_493_000);
+    close_position_for(test, &env, SECOND_TRADER, SECOND_TRADER_COLLATERAL)
+        .succeeds()
+        .has_tokens(
+            SECOND_TRADER_COLLATERAL,
+            BOB_COLLATERAL - bob_fee - bob_loss - bob_funding - bob_fee,
+        );
+    let pool = test.read::<Pool>(env.pool);
+    assert_eq!(u64::from(pool.liquidity), bob_loss + bob_funding);
+    assert_eq!(u64::from(pool.total_collateral), 0);
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// The same book against a pool that backs it: the haircut is one, and Alice
+/// is paid her profit and the funding owed to her in full, out of
+/// `liquidity`.
+#[quasar_test]
+fn winner_owed_funding_in_backed_pool_is_paid_in_full(test: &mut Test) {
+    let env = open_book_owing_alice_funding(test, 100_000 * ONE_USDC);
+    let index = funding_index_after_book_opens();
+    let alice_funding_received = position_funding(SIDE_LONG, ALICE_SIZE, 0, index)
+        .unwrap()
+        .unsigned_abs() as u64;
+    let alice_profit = 12_000 * ONE_USDC;
+
+    let alice_fee = ALICE_SIZE / 1_000;
+    close_position(test, &env).succeeds().has_tokens(
+        TRADER_COLLATERAL,
+        ALICE_COLLATERAL - alice_fee + alice_profit + alice_funding_received - alice_fee,
+    );
+    assert_eq!(
+        u64::from(test.read::<Pool>(env.pool).liquidity),
+        100_000 * ONE_USDC - alice_profit - alice_funding_received
+    );
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// A position that loses on price while owed funding nets the two before any
+/// haircut. Here Alice's $10,000 long on $1,000 of net collateral loses $1,000
+/// at $90 while owed $599.705 of funding from Eve's $1,000,000 short. Eve's
+/// $100,000 profit stresses the $1,505 backing to h ~ 1.52%. Without netting,
+/// Alice's funding would be haircut to ~$9.12 while her $1,000 loss settled in
+/// full, failing close_position with POSITION_NOT_HEALTHY even though her
+/// unhaircut equity ($599.705) is above maintenance ($500) so liquidate_position
+/// rejects with POSITION_HEALTHY. Netting makes her a net payer of $400.295: she
+/// closes for $589.705 and adds $400.295 to pool.liquidity.
+#[quasar_test]
+fn loser_owed_funding_in_stressed_pool_is_not_deadlocked(test: &mut Test) {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 1_000 * ONE_USDC);
+    add_liquidity(test, &env, 1_000 * ONE_USDC).succeeds();
+
+    let eve_collateral = 200_000 * ONE_USDC;
+    let eve_size = 1_000_000 * ONE_USDC;
+    fund(
+        test,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        eve_collateral,
+    );
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        eve_collateral,
+        eve_size,
+    )
+    .succeeds();
+
+    let alice_collateral = 1_010 * ONE_USDC;
+    let alice_size = 10_000 * ONE_USDC;
+    fund(test, TRADER, TRADER_COLLATERAL, alice_collateral);
+    open_position(test, &env, SIDE_LONG, alice_collateral, alice_size).succeeds();
+
+    let elapsed: i64 = 216_500;
+    let slot = elapsed as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, elapsed);
+    set_feed_at_slot(test, dollars(90), slot, 0);
+
+    let index = -(MAX_FUNDING_RATE_PER_SECOND as i128) * elapsed as i128;
+    let alice_funding = position_funding(SIDE_LONG, alice_size, 0, index).unwrap();
+    assert_eq!(alice_funding, -599_705_000);
+
+    // Alice's unhaircut equity ($599.705) exceeds maintenance ($500), so she
+    // cannot be liquidated.
+    test.add(Wallet::new().at(LIQUIDATOR));
+    test.send(LiquidatePositionInstruction {
+        liquidator: LIQUIDATOR,
+        owner: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        trader_collateral: TRADER_COLLATERAL,
+        liquidator_collateral: LIQUIDATOR_COLLATERAL,
+    })
+    .fails_with(error::POSITION_HEALTHY);
+
+    // Voluntary close must succeed: net loss is $400.295, close fee is $10,
+    // so Alice receives $589.705 and pool.liquidity grows by $400.295.
+    let alice_fee = alice_size / 1_000;
+    let alice_net_loss: u64 = 1_000 * ONE_USDC - alice_funding.unsigned_abs() as u64;
+    assert_eq!(alice_net_loss, 400_295_000);
+    close_position(test, &env).succeeds().has_tokens(
+        TRADER_COLLATERAL,
+        alice_collateral - alice_fee - alice_net_loss - alice_fee,
+    );
+    let pool = test.read::<Pool>(env.pool);
+    assert_eq!(u64::from(pool.liquidity), 1_000 * ONE_USDC + alice_net_loss);
+    assert_eq!(u64::from(pool.insurance_fund), 510 * ONE_USDC);
     assert_vault_matches_ledger(test, &env);
 }
 

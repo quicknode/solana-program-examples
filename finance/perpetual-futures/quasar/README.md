@@ -82,9 +82,16 @@ wallets, then exercise:
 - the haircut: a position opening without full backing, profit paid in full
   while the pool backs it, two winners each paid exactly half when the pool is
   stressed (`haircut_scales_profit_when_pool_stressed`), the insurance fund
-  paying a profit beyond `liquidity`, and a winner offset by an open loser paid
+  paying a profit beyond `liquidity`, a winner offset by an open loser paid
   the pool's whole backing rather than refused
-  (`winner_offset_by_open_loser_is_paid_not_refused`)
+  (`winner_offset_by_open_loser_is_paid_not_refused`), and a winner the pool
+  also owes funding paid the haircut fraction of its profit and funding
+  together rather than refused, or both in full when the pool backs them
+  (`winner_owed_funding_in_stressed_pool_is_paid_not_refused`,
+  `winner_owed_funding_in_backed_pool_is_paid_in_full`), and a losing position
+  owed funding netting profit/loss against funding before any haircut so it
+  closes cleanly rather than deadlocking
+  (`loser_owed_funding_in_stressed_pool_is_not_deadlocked`)
 - the profit warm-up on both sides of its boundary
   (`profit_blocked_before_maturation`, `profit_realized_after_maturation`),
   and a loss closing in the slot it opened
