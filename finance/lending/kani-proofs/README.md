@@ -28,6 +28,7 @@ formulas faithfully and checks their invariants:
 - `proof_deposit_redeem_cannot_extract`: A deposit→redeem round-trip never returns more liquidity than was put in (both legs floor), no rounding drain of the pool.
 - `proof_liquidation_repay_bounded_by_debt`: A liquidation never repays more than the debt (close factor ≤ 100% ⇒ `max_repay ≤ debt`).
 - `proof_seize_value_includes_bonus`: Seized value always includes the bonus (`seize ≥ repay_value`), the liquidator is never under-compensated.
+- `proof_reserve_is_never_both_collateral_and_borrow`: `liquidate_obligation` takes the repay reserve and the collateral reserve as two accounts, so it can only close a position whose debt and collateral are in different reserves. The harness models which reserves an obligation has entries for and checks that `deposit_obligation_collateral`, `borrow_obligation_liquidity`, and the handlers that remove an entry each keep every reserve on at most one side, starting from any obligation where that already holds. An obligation starts empty, so no sequence of handlers reaches one that holds a reserve as both collateral and debt.
 
 ## Bounded model checking
 
@@ -56,6 +57,7 @@ so the harness can use a small one:
 - `proof_deposit_redeem_cannot_extract`: `<= 31`, ~6s
 - `proof_liquidation_repay_bounded_by_debt`: `debt <= 4095`, <1s
 - `proof_seize_value_includes_bonus`: `repay_value <= 4095`, <1s
+- `proof_reserve_is_never_both_collateral_and_borrow`: three reserves, every combination of entries, <1s
 
 These model checks run **weekly in CI** (the `kani.yml` `verify` job), not on
 every push/PR, because they are slow. A fast unit-test job runs per push/PR.

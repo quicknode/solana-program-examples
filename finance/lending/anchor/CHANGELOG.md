@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (2026-12-16)
+
+An obligation could hold the same reserve as collateral and as debt, and
+`liquidate_obligation` could not close it. The handler takes the repay reserve
+writable and the collateral reserve read-only, and Anchor v2 refuses to load
+one account as both, so every liquidation of such a position failed with
+`AccountBorrowFailed` before the handler ran. A borrower could supply USDC,
+post the shares, and borrow USDC back from the same reserve; once interest took
+the debt past the liquidation threshold nobody could liquidate it, and the debt
+kept growing against collateral in the reserve it was owed to.
+`borrow_obligation_liquidity` now fails with `ReserveIsBothCollateralAndBorrow`
+for a reserve the obligation has posted as collateral, and
+`deposit_obligation_collateral` fails with it for a reserve the obligation has
+borrowed from, so every position has its debt and collateral in different
+reserves. Tested by `obligation_cannot_borrow_from_its_collateral_reserve` and
+`obligation_cannot_post_collateral_in_a_reserve_it_borrowed_from`, which both
+fail on the old program because the instruction succeeds. The Kani crate's
+`proof_reserve_is_never_both_collateral_and_borrow` checks that no sequence of
+handlers reaches an obligation with a reserve on both sides.
+
 ## Unreleased (2026-11-10)
 
 `inflating_shares_through_own_borrow_does_not_pay` now runs its attack. The

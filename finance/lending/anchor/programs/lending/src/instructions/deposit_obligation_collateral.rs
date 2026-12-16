@@ -20,6 +20,10 @@ pub fn handle_deposit_obligation_collateral(
 
     let reserve_key = context.accounts.reserve.address();
     let obligation = &mut context.accounts.obligation;
+    require!(
+        !obligation.has_borrow_from(*reserve_key),
+        LendingError::ReserveIsBothCollateralAndBorrow
+    );
     let index = obligation.upsert_collateral(*reserve_key)?;
     obligation.deposits[index].deposited_shares = obligation.deposits[index]
         .deposited_shares

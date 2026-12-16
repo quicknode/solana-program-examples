@@ -18,7 +18,10 @@ fixed-size accounts, so this port follows that idiom:
   collateral reserve and one borrow reserve (fixed fields), instead of the Anchor
   version's `Vec`-based multi-asset obligation. This is the "isolated market"
   shape and removes the need for `Vec<struct>` elements and variable-account
-  refreshes.
+  refreshes. The two reserves are different reserves:
+  `borrow_obligation_liquidity` and `liquidate_obligation` take them as two
+  writable accounts, and a transaction naming one reserve as both fails
+  (`borrow_from_the_collateral_reserve_is_refused`).
 - **Inline interest accrual.** There is no separate `refresh_reserve` /
   `refresh_obligation` step: each value-dependent handler accrues the reserves it
   touches at the top of the instruction. Health is then computed inline from the
