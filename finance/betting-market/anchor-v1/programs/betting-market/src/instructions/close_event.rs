@@ -1,8 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::{
-    associated_token::AssociatedToken,
-    token_interface::{Mint, TokenAccount, TokenInterface},
-};
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::{error::BettingError, Config, Event, EventStatus};
 
@@ -49,18 +46,18 @@ pub struct CloseEventAccountConstraints<'info> {
     /// CHECK: validated against config.fee_recipient by the `has_one` above.
     pub fee_recipient: UncheckedAccount<'info>,
 
+    /// Classic SPL Token SetAuthority can change who controls the ATA
+    /// without changing its address. Accept another verified account for
+    /// the recipient and stake mint, or omit it when no payment is due.
     #[account(
-        init_if_needed,
-        payer = admin,
-        associated_token::mint = token_mint,
-        associated_token::authority = fee_recipient,
-        associated_token::token_program = token_program,
+        mut,
+        token::mint = token_mint,
+        token::authority = fee_recipient,
+        token::token_program = token_program,
     )]
-    pub fee_recipient_token_account: InterfaceAccount<'info, TokenAccount>,
+    pub fee_recipient_token_account: Option<InterfaceAccount<'info, TokenAccount>>,
 
-    pub associated_token_program: Program<'info, AssociatedToken>,
     pub token_program: Interface<'info, TokenInterface>,
-    pub system_program: Program<'info, System>,
 }
 
 pub fn handle_close_event(context: Context<CloseEventAccountConstraints>) -> Result<()> {
@@ -95,9 +92,14 @@ pub fn handle_close_event(context: Context<CloseEventAccountConstraints>) -> Res
     // units nobody has a claim on; they go to the fee recipient with the fee.
     let remainder = context.accounts.vault.amount;
     if remainder > 0 {
+        let destination = context
+            .accounts
+            .fee_recipient_token_account
+            .as_ref()
+            .ok_or(BettingError::MissingFeeAccount)?;
         transfer_tokens_from_vault(
             &context.accounts.vault,
-            &context.accounts.fee_recipient_token_account,
+            destination,
             remainder,
             &context.accounts.token_mint,
             &context.accounts.event.to_account_info(),

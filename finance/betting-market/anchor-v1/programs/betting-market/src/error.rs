@@ -44,4 +44,6 @@ pub enum BettingError {
     BetsStillOpen,
     #[msg("Outcome accounts are still open, so the event cannot be closed yet")]
     OutcomesStillOpen,
+    #[msg("A positive payment requires a fee recipient token account")]
+    MissingFeeAccount,
 }

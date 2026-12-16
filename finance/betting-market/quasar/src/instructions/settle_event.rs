@@ -42,7 +42,7 @@ pub struct SettleEventAccountConstraints {
     // The fee destination. Must be a token account owned by the config's
     // fee_recipient; the transfer verifies the mint.
     #[account(mut)]
-    pub fee_recipient_token_account: Account<Token>,
+    pub fee_recipient_token_account: Option<Account<Token>>,
 
     pub token_program: Program<TokenProgram>,
 }
@@ -66,12 +66,6 @@ pub fn handle_settle_event(
     let winning_pool = u64::from(accounts.winning_outcome.total_amount);
     require!(winning_pool > 0, BettingError::OutcomeHasNoBets);
 
-    require_keys_eq!(
-        accounts.fee_recipient_token_account.owner,
-        accounts.config.fee_recipient,
-        BettingError::Unauthorized
-    );
-
     let total_pool = u64::from(accounts.event.total_pool);
     let losing_pool = total_pool
         .checked_sub(winning_pool)
@@ -94,13 +88,22 @@ pub fn handle_settle_event(
         .ok_or(BettingError::MathOverflow)?;
 
     if fee > 0 {
+        let destination = accounts
+            .fee_recipient_token_account
+            .as_ref()
+            .ok_or(BettingError::MissingFeeAccount)?;
+        require_keys_eq!(
+            destination.owner,
+            accounts.config.fee_recipient,
+            BettingError::Unauthorized
+        );
         let event_id = u64::from(accounts.event.event_id);
         let event_bump = accounts.event.bump;
         transfer_from_vault(
             &accounts.token_program,
             &accounts.vault,
             &accounts.token_mint,
-            &accounts.fee_recipient_token_account,
+            destination,
             &accounts.event,
             fee,
             accounts.token_mint.decimals,

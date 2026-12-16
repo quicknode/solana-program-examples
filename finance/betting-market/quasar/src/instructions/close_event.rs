@@ -41,7 +41,7 @@ pub struct CloseEventAccountConstraints {
     // config's fee_recipient, as in `settle_event`; the transfer verifies the
     // mint.
     #[account(mut)]
-    pub fee_recipient_token_account: Account<Token>,
+    pub fee_recipient_token_account: Option<Account<Token>>,
 
     pub token_program: Program<TokenProgram>,
 }
@@ -70,12 +70,6 @@ pub fn handle_close_event(accounts: &mut CloseEventAccountConstraints) -> Result
         BettingError::OutcomesStillOpen
     );
 
-    require_keys_eq!(
-        accounts.fee_recipient_token_account.owner,
-        accounts.config.fee_recipient,
-        BettingError::Unauthorized
-    );
-
     let event_id = u64::from(accounts.event.event_id);
     let event_bump = accounts.event.bump;
 
@@ -83,11 +77,20 @@ pub fn handle_close_event(accounts: &mut CloseEventAccountConstraints) -> Result
     // units nobody has a claim on; they go to the fee recipient with the fee.
     let remainder = accounts.vault.amount();
     if remainder > 0 {
+        let destination = accounts
+            .fee_recipient_token_account
+            .as_ref()
+            .ok_or(BettingError::MissingFeeAccount)?;
+        require_keys_eq!(
+            destination.owner,
+            accounts.config.fee_recipient,
+            BettingError::Unauthorized
+        );
         transfer_from_vault(
             &accounts.token_program,
             &accounts.vault,
             &accounts.token_mint,
-            &accounts.fee_recipient_token_account,
+            destination,
             &accounts.event,
             remainder,
             accounts.token_mint.decimals,
