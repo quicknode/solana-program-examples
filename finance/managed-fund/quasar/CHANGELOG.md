@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-16
+
+### Fixed
+
+- The share price could be inflated through `deposit`. The program prices
+  shares from recorded holdings, so a transfer straight into a vault cannot
+  move the price, but `deposit` accepted a deposit that minted zero shares and
+  recorded its USDC. An attacker holding a supply of one share could deposit
+  just under that share's worth, mint nothing, and double the share's price for
+  free; once a share was worth more than a victim's deposit, that deposit minted
+  zero shares and belonged to the attacker. `deposit` now refuses a deposit that
+  would mint no shares (`ZeroSharesMinted`), and a fund's first deposit locks
+  `MINIMUM_SHARES` (1,000), counted in `total_shares` and minted to nobody, so
+  the supply cannot be brought down to a few shares; a first deposit below that
+  fails with `FirstDepositTooSmall`. A first depositor now receives
+  `deposit - 1,000` shares, and the tests that asserted a first deposit's share
+  count expect that. Tested by
+  `test_share_price_cannot_be_inflated_through_deposits`, which fails on the
+  old program with `victim got back 0 of 1000000000`, by
+  `test_deposit_rejects_zero_shares` and by
+  `test_first_deposit_locks_minimum_shares`. Same fix as the Anchor versions.
+
 ## Unreleased (2026-11-10)
 
 ### Fixed

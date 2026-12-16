@@ -45,13 +45,27 @@ themselves or pair a real mint with a feed they control.
   USDC vault plus every asset vault valued at its oracle price), mints shares for
   that fraction of the fund, and deploys the deposit across the basket by
   swapping a weight-sized slice into each asset through the router. The first
-  deposit into an empty fund mints shares one-to-one. A deposit so small that a
-  swap returns none of its asset is refused (`DepositTooSmall`).
+  deposit into an empty fund is priced one-to-one and locks `MINIMUM_SHARES`
+  (1,000) of itself: they are counted in `total_shares` and minted to nobody,
+  so the depositor receives `deposit - 1,000` shares and a first deposit of
+  1,000 minor units or fewer is refused (`FirstDepositTooSmall`, or
+  `ZeroSharesMinted` at exactly 1,000). A deposit worth less than one share
+  would be recorded and mint nothing, so it is refused too
+  (`ZeroSharesMinted`), as is one so small that a swap returns none of its
+  asset (`DepositTooSmall`).
 - The valuation and every payout use the holdings the fund has recorded
   (`usdc_holdings`, and `asset_holdings` stored as little-endian u64s because
   zero-copy accounts hold byte arrays only), not the vaults' token balances.
   Tokens transferred straight into a vault are outside the fund, so a donation
-  cannot inflate the share price, the first-depositor attack.
+  cannot inflate the share price, the first-depositor attack. The same attack
+  made through `deposit`, whose USDC is recorded, is closed by the two rules
+  above: with a supply of one share, a deposit worth just under that share
+  would mint nothing and double the share's price for free, until the next
+  depositor's USDC minted zero shares. With 1,000 shares locked the supply
+  cannot be brought that low, and raising the share price costs a thousand
+  times the increase. `test_share_price_cannot_be_inflated_through_deposits`
+  runs the attack, and `test_deposit_rejects_zero_shares` and
+  `test_first_deposit_locks_minimum_shares` check the two rules.
 - `withdraw` burns shares and pays out a proportional slice of the USDC vault and
   every asset vault, in kind.
 - `rebalance(sell_index, buy_index)` sells one asset for USDC and buys another

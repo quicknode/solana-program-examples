@@ -74,16 +74,48 @@ pub fn withdraw_amount(balance: u64, shares_burned: u64, total_shares: u64) -> O
         .ok()
 }
 
-/// Shares minted for a deposit: `floor(usdc_amount * total_shares / nav)`, where
-/// `nav` is valued from recorded holdings (`handle_deposit`; the first deposit,
-/// `total_shares == 0`, mints 1:1).
-pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Option<u64> {
-    if total_shares == 0 {
-        return Some(usdc_amount);
+/// Shares a fund's first deposit counts in the supply and mints to nobody
+/// (`MINIMUM_SHARES` in `state/fund.rs`).
+pub const MINIMUM_SHARES: u64 = 1_000;
+
+/// The shares a deposit creates, as `(minted, issued)`: `minted` go to the
+/// depositor and `issued` are added to `Fund::total_shares`. `None` when
+/// `handle_deposit` refuses the deposit.
+///
+/// A later deposit mints and issues `floor(usdc_amount * total_shares / nav)`,
+/// where `nav` is valued from recorded holdings. The first deposit
+/// (`total_shares == 0`) is priced 1:1: it issues `usdc_amount` shares and
+/// mints all but `locked` of them, so `locked` shares are in the supply and
+/// held by nobody. Either way a deposit that would mint the depositor no
+/// shares is refused (`ZeroSharesMinted`, or `FirstDepositTooSmall` when the
+/// first deposit is below `locked`).
+///
+/// `locked` is a parameter so the bounded harnesses can check every small
+/// value of it; the program's is `MINIMUM_SHARES`.
+pub fn deposit_shares_locking(
+    usdc_amount: u64,
+    total_shares: u64,
+    nav: u64,
+    locked: u64,
+) -> Option<(u64, u64)> {
+    let (minted, issued) = if total_shares == 0 {
+        (usdc_amount.checked_sub(locked)?, usdc_amount)
+    } else {
+        let shares: u64 = mul_div_floor(usdc_amount as u128, total_shares as u128, nav as u128)?
+            .try_into()
+            .ok()?;
+        (shares, shares)
+    };
+    if minted == 0 {
+        return None;
     }
-    mul_div_floor(usdc_amount as u128, total_shares as u128, nav as u128)?
-        .try_into()
-        .ok()
+    Some((minted, issued))
+}
+
+/// `deposit_shares_locking` with the program's `MINIMUM_SHARES`: exactly what
+/// `handle_deposit` computes.
+pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Option<(u64, u64)> {
+    deposit_shares_locking(usdc_amount, total_shares, nav, MINIMUM_SHARES)
 }
 
 /// `numerator * 10^power / denominator`, floored, for a power of either sign
@@ -189,6 +221,44 @@ pub fn rebalance_trade_value(
     Some(excess.min(shortfall))
 }
 
+/// What an attacker and a victim each walk away with after the inflation
+/// attack made through `deposit`, in a USDC-only fund.
+pub struct InflationOutcome {
+    pub attacker_out: u64,
+    pub victim_out: u64,
+}
+
+/// The attacker opens the fund with `opening`, adds `gift` to the recorded NAV
+/// for no shares, the victim deposits `victim_deposit`, then the victim and the
+/// attacker each redeem every share they hold. `locked` shares of the opening
+/// deposit belong to nobody. A victim whose deposit is refused keeps it.
+pub fn inflation_attack(
+    opening: u64,
+    gift: u64,
+    victim_deposit: u64,
+    locked: u64,
+) -> Option<InflationOutcome> {
+    let (attacker_shares, mut supply) = deposit_shares_locking(opening, 0, 0, locked)?;
+    let mut nav = opening.checked_add(gift)?;
+
+    let victim_out = match deposit_shares_locking(victim_deposit, supply, nav, locked) {
+        Some((victim_shares, issued)) => {
+            nav = nav.checked_add(victim_deposit)?;
+            supply = supply.checked_add(issued)?;
+            let out = withdraw_amount(nav, victim_shares, supply)?;
+            nav -= out;
+            supply -= victim_shares;
+            out
+        }
+        None => victim_deposit,
+    };
+    let attacker_out = withdraw_amount(nav, attacker_shares, supply)?;
+    Some(InflationOutcome {
+        attacker_out,
+        victim_out,
+    })
+}
+
 // ===========================================================================
 // 1. Withdrawal solvency
 // ===========================================================================
@@ -242,7 +312,11 @@ fn proof_deposit_withdraw_cannot_extract() {
     kani::assume(total_shares >= 1 && total_shares <= 31);
     kani::assume(nav >= 1 && nav <= 31);
 
-    let minted = deposit_shares(amount, total_shares, nav).expect("computes");
+    // A deposit worth less than one share is refused: nothing to round-trip.
+    let Some((minted, issued)) = deposit_shares(amount, total_shares, nav) else {
+        return;
+    };
+    assert!(minted >= 1 && minted == issued);
 
     // State after the deposit.
     let new_total = (total_shares as u128) + (minted as u128);
@@ -300,10 +374,11 @@ fn proof_recorded_holdings_never_exceed_balance() {
 // ===========================================================================
 
 /// The inflation attack against recorded holdings, in a USDC-only vault: an
-/// attacker's first deposit mints one share per minor unit, a donation of any
-/// size lands in the vault, and then the victim deposits. The donation is not in
-/// the recorded NAV, so the victim's shares are exactly their deposit, the same
-/// as with no donation, and withdrawing them returns every minor unit.
+/// attacker's first deposit opens the fund at one share per minor unit, a
+/// donation of any size lands in the vault, and then the victim deposits. The
+/// donation is not in the recorded NAV, so the victim's shares are exactly
+/// their deposit, the same as with no donation, and withdrawing them returns
+/// every minor unit.
 #[cfg(kani)]
 #[kani::proof]
 #[kani::solver(cadical)]
@@ -311,21 +386,108 @@ fn proof_donation_cannot_dilute_next_deposit() {
     let attacker_deposit: u64 = kani::any();
     let donation: u64 = kani::any();
     let victim_deposit: u64 = kani::any();
+    let locked: u64 = kani::any();
 
-    kani::assume(attacker_deposit >= 1 && attacker_deposit <= 31);
-    kani::assume(victim_deposit <= 31);
+    kani::assume(locked <= 7);
+    kani::assume(attacker_deposit > locked && attacker_deposit <= 31);
+    kani::assume(victim_deposit >= 1 && victim_deposit <= 31);
 
-    let attacker_shares = deposit_shares(attacker_deposit, 0, 0).expect("computes");
+    let (_attacker_shares, supply) =
+        deposit_shares_locking(attacker_deposit, 0, 0, locked).expect("accepted");
     let recorded = attacker_deposit;
     let _balance = recorded as u128 + donation as u128; // counted nowhere below
 
-    let victim_shares =
-        deposit_shares(victim_deposit, attacker_shares, recorded).expect("computes");
+    let (victim_shares, issued) =
+        deposit_shares_locking(victim_deposit, supply, recorded, locked).expect("accepted");
     assert_eq!(victim_shares, victim_deposit);
 
-    let total = attacker_shares + victim_shares;
+    let total = supply + issued;
     let back = withdraw_amount(recorded + victim_deposit, victim_shares, total).expect("computes");
     assert_eq!(back, victim_deposit);
+}
+
+// ===========================================================================
+// 4b. Inflating the share price through deposits costs more than it takes
+// ===========================================================================
+
+/// An accepted deposit always mints its depositor at least one share, and never
+/// overpays by a whole share: `amount < (minted + 1) * nav / total_shares`. So
+/// the most a deposit can give away to the other holders by rounding is under
+/// one share's price, and a deposit worth less than a share (which would give
+/// away all of itself) is refused.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(cadical)]
+fn proof_deposit_overpays_by_less_than_one_share() {
+    let amount: u64 = kani::any();
+    let total_shares: u64 = kani::any();
+    let nav: u64 = kani::any();
+
+    kani::assume(amount <= 31);
+    kani::assume(total_shares >= 1 && total_shares <= 31);
+    kani::assume(nav >= 1 && nav <= 31);
+
+    match deposit_shares(amount, total_shares, nav) {
+        Some((minted, issued)) => {
+            assert!(minted >= 1 && minted == issued);
+            // minted <= amount * total / nav < minted + 1
+            assert!((minted as u128) * (nav as u128) <= (amount as u128) * (total_shares as u128));
+            assert!(
+                (amount as u128) * (total_shares as u128) < (minted as u128 + 1) * (nav as u128)
+            );
+        }
+        // Refused exactly when the deposit is worth less than one share.
+        None => assert!((amount as u128) * (total_shares as u128) < nav as u128),
+    }
+}
+
+/// The inflation attack made through `deposit` itself. The attacker opens the
+/// fund, then raises the recorded NAV by `gift` without receiving shares for
+/// it. That is the most any run of deposits can do: each deposit's rounding
+/// overpayment is a gift of under one share's price, and before the fix a
+/// deposit worth less than one share was a gift of all of itself, free to an
+/// attacker holding the whole supply. A victim then deposits, and both redeem
+/// everything they hold.
+///
+/// With at least one share locked out of the attacker's hands:
+///
+/// - the attacker never ends with more than they put in;
+/// - the victim loses less than two shares at the price the attacker set,
+///   `(opening + gift) / opening`: one share's worth to each of the two
+///   floors, the mint and the redemption; and
+/// - the attacker's loss and the victim's together are at least `locked`
+///   shares at that price. So to take `x` from a victim the attacker must set
+///   a price above `x / 2` and lose more than `(locked - 2) * x / 2`: with
+///   the program's 1,000 locked shares, about five hundred times what the
+///   victim loses.
+///
+/// `inflation_attack_pays_without_locked_shares` below is the same sequence
+/// with nothing locked, where the attacker takes the victim's whole deposit.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(cadical)]
+fn proof_inflating_share_price_costs_more_than_it_takes() {
+    let opening: u64 = kani::any();
+    let gift: u64 = kani::any();
+    let victim_deposit: u64 = kani::any();
+    let locked: u64 = kani::any();
+
+    kani::assume(locked >= 1 && locked <= 3);
+    kani::assume(opening > locked && opening <= 7);
+    kani::assume(gift <= 31);
+    kani::assume(victim_deposit <= 31);
+
+    let outcome = inflation_attack(opening, gift, victim_deposit, locked).expect("computes");
+    let attacker_in = opening + gift;
+    assert!(outcome.attacker_out <= attacker_in);
+    assert!(outcome.victim_out <= victim_deposit);
+
+    // Compared as cross-products against the share price `attacker_in / opening`.
+    let attacker_loss = (attacker_in - outcome.attacker_out) as u128;
+    let victim_loss = (victim_deposit - outcome.victim_out) as u128;
+    let (opening, attacker_in, locked) = (opening as u128, attacker_in as u128, locked as u128);
+    assert!(victim_loss * opening < 2 * attacker_in);
+    assert!((attacker_loss + victim_loss) * opening >= locked * attacker_in);
 }
 
 // ===========================================================================
@@ -469,11 +631,11 @@ fn proof_deposit_nav_rounds_against_the_depositor() {
     assert!(rounded_up <= floored + 1);
 
     if floored > 0 {
-        let shares_at_floor =
-            deposit_shares(usdc_amount, total_shares, floored as u64).expect("computes");
-        let shares_rounded_up =
-            deposit_shares(usdc_amount, total_shares, rounded_up as u64).expect("computes");
-        assert!(shares_rounded_up <= shares_at_floor);
+        // A refused deposit mints nothing.
+        let minted = |nav: u128| {
+            deposit_shares(usdc_amount, total_shares, nav as u64).map_or(0, |(minted, _)| minted)
+        };
+        assert!(minted(rounded_up) <= minted(floored));
     }
 }
 
@@ -545,18 +707,67 @@ mod tests {
     }
 
     #[test]
-    fn deposit_first_is_one_to_one() {
-        assert_eq!(deposit_shares(500, 0, 0).unwrap(), 500);
+    fn deposit_first_is_one_to_one_and_locks_the_minimum() {
+        // 1 USDC opens a supply of 1,000,000 shares; the depositor holds all
+        // but the locked 1,000.
+        assert_eq!(deposit_shares(1_000_000, 0, 0), Some((999_000, 1_000_000)));
+        // A first deposit that would leave its depositor no shares is refused.
+        assert_eq!(deposit_shares(MINIMUM_SHARES, 0, 0), None);
+        assert_eq!(deposit_shares(MINIMUM_SHARES - 1, 0, 0), None);
+        assert_eq!(deposit_shares(MINIMUM_SHARES + 1, 0, 0), Some((1, 1_001)));
+    }
+
+    #[test]
+    fn deposit_worth_less_than_a_share_is_refused() {
+        // 1,000 shares against a NAV of 2,000: a share is worth 2.
+        assert_eq!(deposit_shares(1, 1_000, 2_000), None);
+        assert_eq!(deposit_shares(2, 1_000, 2_000), Some((1, 1)));
+    }
+
+    #[test]
+    fn inflation_attack_pays_without_locked_shares() {
+        // The program before the fix: nothing locked. The attacker holds the
+        // whole supply of one share, makes it worth 1,000 USDC and one minor
+        // unit with deposits that mint nothing, and the victim's 1,000 USDC is
+        // worth less than a share. Before the fix that deposit was accepted and
+        // minted zero shares, which this model shows as a victim who redeems
+        // nothing.
+        let (attacker_shares, supply) = deposit_shares_locking(1, 0, 0, 0).unwrap();
+        assert_eq!((attacker_shares, supply), (1, 1));
+        let nav = 1 + 1_000_000_000u64; // the gift cost the attacker nothing: they own every share
+        let victim_shares = mul_div_floor(1_000_000_000, supply as u128, nav as u128).unwrap();
+        assert_eq!(victim_shares, 0);
+        let attacker_out = withdraw_amount(nav + 1_000_000_000, attacker_shares, supply).unwrap();
+        assert_eq!(attacker_out, 2_000_000_001); // their own 1,000.000001 USDC and the victim's 1,000
+    }
+
+    #[test]
+    fn inflation_attack_costs_the_attacker_with_locked_shares() {
+        // The same attack on the fixed program: the smallest opening deposit
+        // leaves the attacker one share of 1,001, so a gift of 1,000 USDC is
+        // almost all given to the locked shares.
+        let outcome = inflation_attack(
+            MINIMUM_SHARES + 1,
+            1_000_000_000,
+            1_000_000_000,
+            MINIMUM_SHARES,
+        )
+        .unwrap();
+        // The victim's rounding loss is under two shares' price (about 1 USDC each).
+        assert!(1_000_000_000 - outcome.victim_out < 2_000_000);
+        // The attacker gets back about a thousandth of what they put in.
+        assert!(outcome.attacker_out < 2_000_000);
     }
 
     #[test]
     fn donation_does_not_dilute_next_deposit() {
-        // The attack from the book: one minor unit deposited, 1,000 USDC donated
+        // The attack from the book: the smallest opening deposit, 1,000 USDC donated
         // (and not recorded), then a 1,000 USDC deposit.
-        let attacker = deposit_shares(1, 0, 0).unwrap();
-        let victim = deposit_shares(1_000_000_000, attacker, 1).unwrap();
+        let (attacker, supply) = deposit_shares(1_001, 0, 0).unwrap();
+        assert_eq!(attacker, 1);
+        let (victim, issued) = deposit_shares(1_000_000_000, supply, 1_001).unwrap();
         assert_eq!(victim, 1_000_000_000);
-        let back = withdraw_amount(1 + 1_000_000_000, victim, attacker + victim).unwrap();
+        let back = withdraw_amount(1_001 + 1_000_000_000, victim, supply + issued).unwrap();
         assert_eq!(back, 1_000_000_000);
     }
 
@@ -582,11 +793,11 @@ mod tests {
         // shares; against the floored 999,999 it would mint 1,000,001.
         assert_eq!(
             deposit_shares(1_000_000, 1_000_000, 1_000_000),
-            Some(1_000_000)
+            Some((1_000_000, 1_000_000))
         );
         assert_eq!(
             deposit_shares(1_000_000, 1_000_000, 999_999),
-            Some(1_000_001)
+            Some((1_000_001, 1_000_001))
         );
     }
 
@@ -667,7 +878,7 @@ mod tests {
 
     #[test]
     fn round_trip_not_profitable() {
-        let minted = deposit_shares(100, 200, 150).unwrap();
+        let (minted, _) = deposit_shares(100, 200, 150).unwrap();
         let back =
             mul_div_floor((150 + 100) as u128, minted as u128, (200 + minted) as u128).unwrap();
         assert!(back <= 100);

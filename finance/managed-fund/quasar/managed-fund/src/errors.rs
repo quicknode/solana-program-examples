@@ -44,4 +44,8 @@ pub enum FundError {
     OracleConfidenceTooWide,
     /// The Pyth price update is not fully verified by a quorum of Pyth's signers.
     PriceNotFullyVerified,
+    /// Deposit is worth less than one share, so it would mint none.
+    ZeroSharesMinted,
+    /// A fund's first deposit must exceed the minimum share supply it locks.
+    FirstDepositTooSmall,
 }

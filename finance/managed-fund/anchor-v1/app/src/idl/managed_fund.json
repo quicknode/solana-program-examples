@@ -1057,6 +1057,16 @@
       "code": 6033,
       "name": "PriceNotFullyVerified",
       "msg": "Pyth price update is not fully verified by a quorum of Pyth's signers"
+    },
+    {
+      "code": 6034,
+      "name": "ZeroSharesMinted",
+      "msg": "Deposit is worth less than one share, so it would mint none"
+    },
+    {
+      "code": 6035,
+      "name": "FirstDepositTooSmall",
+      "msg": "A fund's first deposit must exceed the minimum share supply it locks"
     }
   ],
   "types": [

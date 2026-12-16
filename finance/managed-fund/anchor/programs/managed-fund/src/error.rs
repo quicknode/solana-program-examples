@@ -70,4 +70,8 @@ pub enum FundError {
     OracleConfidenceTooWide,
     #[msg("Pyth price update is not fully verified by a quorum of Pyth's signers")]
     PriceNotFullyVerified,
+    #[msg("Deposit is worth less than one share, so it would mint none")]
+    ZeroSharesMinted,
+    #[msg("A fund's first deposit must exceed the minimum share supply it locks")]
+    FirstDepositTooSmall,
 }

@@ -4,6 +4,23 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Managed fund deposits cannot inflate the share price
+
+- **`finance/managed-fund` accepted a deposit that minted zero shares**, in the Anchor v2,
+  Anchor v1 and Quasar copies. The fund prices shares from recorded holdings, which keeps a transfer
+  straight into a vault out of the share price, but a deposit worth less than one share went
+  through `deposit`, was recorded, and minted nothing. An attacker holding a supply of one share
+  could double that share's price with each such deposit at no cost, since they owned every share,
+  until the next depositor's USDC was itself worth less than a share and minted zero: a 1,000 USDC
+  deposit with no `minimum_shares` floor went to the attacker whole. `deposit` now refuses a
+  deposit that mints no shares (`ZeroSharesMinted`), and a fund's first deposit locks
+  `MINIMUM_SHARES` (1,000), counted in the supply and minted to nobody, so the supply cannot be
+  brought down to a few shares (`FirstDepositTooSmall` for a first deposit below that). A first
+  depositor now receives `deposit - 1,000` shares. `test_share_price_cannot_be_inflated_through_deposits`
+  runs the attack in each copy, and the Kani crate gains
+  `proof_deposit_overpays_by_less_than_one_share` and
+  `proof_inflating_share_price_costs_more_than_it_takes`.
+
 ## [2026-12-10] - Fundraiser claims check the mint
 
 - **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took
