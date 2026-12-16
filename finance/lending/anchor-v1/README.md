@@ -182,6 +182,18 @@ prices the collateral being seized. A repayment whose seizure would exceed the
 posted collateral fails with `LiquidationTooLarge` rather than silently seizing
 less, which would make the liquidator overpay.
 
+`liquidate_obligation` takes the repay reserve and the collateral reserve as
+two accounts, so it can close a position only when its debt and its collateral
+are in different reserves. The program keeps every obligation that way:
+`borrow_obligation_liquidity` fails with `ReserveIsBothCollateralAndBorrow` for
+a reserve the obligation has posted as collateral, and
+`deposit_obligation_collateral` fails with the same error for a reserve the
+obligation has borrowed from
+(`obligation_cannot_borrow_from_its_collateral_reserve`,
+`obligation_cannot_post_collateral_in_a_reserve_it_borrowed_from`). A borrower
+who wants both sides in one token has no use for the loan: the tokens they
+would borrow are the ones they supplied.
+
 ### Fixed-point math
 
 All arithmetic is integer-only `u128`: no floats, no fixed-point crates. Ratios

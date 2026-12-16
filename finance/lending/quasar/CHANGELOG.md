@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (2026-12-16)
+
+`borrow_from_the_collateral_reserve_is_refused` checks that an obligation
+cannot borrow from the reserve it posted as collateral: the borrow names one
+account as both `collateral_reserve` and `borrow_reserve`, the transaction
+fails, and no tokens move. The program is unchanged. The Anchor versions
+allowed that position, and the Anchor v2 version could not liquidate it; they
+now refuse it with `ReserveIsBothCollateralAndBorrow`.
+
 ## Unreleased (2026-11-10)
 
 `inflating_shares_through_own_borrow_does_not_pay` now runs its attack. The

@@ -50,4 +50,6 @@ pub enum LendingError {
     RiskLimitLowered,
     #[msg("Liquidation threshold is too high for the collateral to pay the liquidation bonus")]
     LiquidationBonusUnpayable,
+    #[msg("Obligation cannot borrow from a reserve it also posts as collateral")]
+    ReserveIsBothCollateralAndBorrow,
 }

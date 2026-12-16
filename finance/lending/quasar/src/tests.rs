@@ -604,6 +604,48 @@ fn borrow_up_to_ltv_succeeds_and_beyond_fails(test: &mut Test) {
     borrow(test, &w, UNIT).fails_with(LendingError::BorrowTooLarge);
 }
 
+/// An obligation's debt and collateral are in different reserves.
+/// `borrow_obligation_liquidity` and `liquidate_obligation` each take the
+/// collateral reserve and the borrow reserve as two writable accounts, and one
+/// account cannot be loaded as both, so a borrow that names the collateral
+/// reserve on both sides fails before the handler runs and moves nothing.
+#[quasar_test]
+fn borrow_from_the_collateral_reserve_is_refused(test: &mut Test) {
+    let w = base_world(test);
+    bootstrap_position(test, &w);
+    let vault_before = test.tokens(w.collateral_vault);
+    let borrower_before = test.tokens(BORROWER_COLLATERAL);
+
+    let outcome = test.send(BorrowObligationLiquidityInstruction {
+        owner: BORROWER,
+        lending_market: w.market,
+        collateral_reserve: w.collateral_reserve,
+        collateral_price: w.collateral_price,
+        borrow_reserve: w.collateral_reserve,
+        borrow_price: w.collateral_price,
+        liquidity_mint: COLLATERAL_MINT,
+        liquidity_vault: w.collateral_vault,
+        owner_liquidity: BORROWER_COLLATERAL,
+        // Inside the 75% loan-to-value limit on 1,000 units of collateral.
+        amount: 500 * UNIT,
+    });
+    assert!(outcome.is_err());
+
+    assert_eq!(test.tokens(w.collateral_vault), vault_before);
+    assert_eq!(test.tokens(BORROWER_COLLATERAL), borrower_before);
+    let obligation = test.read::<Obligation>(w.obligation);
+    assert_eq!(u128::from(obligation.borrowed_principal), 0);
+    assert_eq!(
+        obligation.borrow_reserve,
+        quasar_lang::prelude::Address::default()
+    );
+
+    // The same amount from the other reserve goes through.
+    borrow(test, &w, 500 * UNIT)
+        .succeeds()
+        .has_tokens(BORROWER_BORROW, 500 * UNIT);
+}
+
 /// A price the oracle is unsure of is no price to lend against. The borrow
 /// handler reads the collateral feed first, so the band is refused there,
 /// before the borrowed token is priced; once the publisher posts a narrow

@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Lending obligations keep collateral and debt in different reserves
+
+- **A position could be opened that nobody could liquidate.** The Anchor lending program let an
+  obligation borrow from the reserve it had posted as collateral. `liquidate_obligation` takes the
+  repay reserve and the collateral reserve as two accounts, and Anchor v2 refuses one account in
+  both places, so every liquidation of that position failed with `AccountBorrowFailed`.
+  `borrow_obligation_liquidity` and `deposit_obligation_collateral` now fail with
+  `ReserveIsBothCollateralAndBorrow` when they would put one reserve on both sides of an obligation,
+  in the Anchor and Anchor v1 versions; the Quasar version already refused.
+  `obligation_cannot_borrow_from_its_collateral_reserve` runs the attack, and the lending Kani crate
+  gains `proof_reserve_is_never_both_collateral_and_borrow`.
+
 ## [2026-12-16] - Managed fund deposits cannot inflate the share price
 
 - **`finance/managed-fund` accepted a deposit that minted zero shares**, in the Anchor v2,
