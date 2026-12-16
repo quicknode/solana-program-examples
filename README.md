@@ -46,7 +46,7 @@ Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions
 
 ### Are these examples production-ready?
 
-They are teaching examples: every one builds and passes CI, but none are audited or deployed to mainnet, so treat them as reference implementations to learn from, not code to deploy as-is. We do endeavor to make the programs as secure as possible. Every program in the [Financial software](#financial-software-defi) category has:
+No. The programs are not audited by multiple companies so they cannot be considered production ready. We do endeavor to make the programs as secure as possible. Every program in the [Financial software](#financial-software-defi) category has:
 
 - **Attack tests**: tests that try the attacks the program defends against, such as front-running a pool's creation or cancelling another trader's offer, and assert the program refuses them.
 - **[Kani](https://github.com/model-checking/kani) model checks of its arithmetic**: harnesses that check its arithmetic invariants exhaustively over the inputs each harness declares. Kani marks a harness with `#[kani::proof]`, which is why each program's directory is `kani-proofs/` and the harnesses are named `proof_*`; each one is a model check. See each program's `kani-proofs/` directory for the harnesses and what they check.
