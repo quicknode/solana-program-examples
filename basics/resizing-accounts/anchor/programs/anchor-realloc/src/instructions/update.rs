@@ -12,12 +12,11 @@ use crate::Message;
 pub struct UpdateAccountConstraints {
     /// The wallet stored on the message account. It pays for growth and
     /// receives the rent freed when the message shrinks.
-    #[account(mut)]
+    #[account(mut, address = message_account.authority)]
     pub authority: Signer,
 
     #[account(
         mut,
-        has_one = authority,
         realloc = Message::required_space(input.len()),
         realloc_payer = authority,
         realloc_zero = true,

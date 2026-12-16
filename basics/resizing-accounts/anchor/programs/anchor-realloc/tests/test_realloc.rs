@@ -239,12 +239,12 @@ fn test_update_by_another_wallet_is_refused() {
         None,
     );
 
-    // Anchor v2 reports a failed `has_one` as ConstraintHasOne (2001).
+    // Anchor v2 reports a failed `address` constraint as ConstraintAddress (2012).
     let error = format!(
         "{:?}",
         result.expect_err("Mallory is not the message's authority")
     );
-    assert!(error.contains("Custom(2001)"), "unexpected error: {error}");
+    assert!(error.contains("Custom(2012)"), "unexpected error: {error}");
 
     // Alice's message and its rent are untouched, and Mallory gained nothing.
     assert_eq!(
