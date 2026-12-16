@@ -242,12 +242,21 @@ fn test_update_by_another_wallet_is_refused() {
         None,
     );
 
-    let error = format!("{:?}", result.expect_err("Mallory is not the message's authority"));
+    let error = format!(
+        "{:?}",
+        result.expect_err("Mallory is not the message's authority")
+    );
     let expected = u32::from(anchor_lang::error::ErrorCode::ConstraintHasOne);
-    assert!(error.contains(&format!("Custom({expected})")), "unexpected error: {error}");
+    assert!(
+        error.contains(&format!("Custom({expected})")),
+        "unexpected error: {error}"
+    );
 
     // Alice's message and its rent are untouched, and Mallory gained nothing.
-    assert_eq!(fetch_message(&svm, &message_keypair.pubkey()), alice_message);
+    assert_eq!(
+        fetch_message(&svm, &message_keypair.pubkey()),
+        alice_message
+    );
     assert_eq!(
         svm.get_account(&message_keypair.pubkey()).unwrap().lamports,
         message_lamports_before
