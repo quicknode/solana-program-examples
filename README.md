@@ -55,7 +55,7 @@ They are teaching examples: every one builds and passes CI, but none are audited
 
 ## Financial software ("DeFi")
 
-The programs are examples of common financial primitives on Solana. Each has attack tests and Kani model checks, and some have Lean 4 proofs; see [Are these examples production-ready?](#are-these-examples-production-ready) for what each of these covers.
+The programs are examples of common financial primitives on Solana.
 
 ### Escrow
 
