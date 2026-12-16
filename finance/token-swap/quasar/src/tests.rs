@@ -1285,3 +1285,107 @@ fn claim_admin_fees_rejects_non_admin(test: &mut Test) {
 
     claim_fees(test, BAD_ACTOR, BAD_TOKEN_A, BAD_TOKEN_B).fails_with(AmmError::Unauthorized);
 }
+
+// A 100 : 100 pool. The depositor quotes 10 A against it at 1 : 1, so 10 B and
+// at least 10 LP tokens. Before the deposit lands, a trader sells 200 B into
+// the pool.
+const POOL_RESERVE: u64 = 100_000_000;
+const QUOTED_AMOUNT: u64 = 10_000_000;
+const QUOTED_LP: u64 = 10_000_000;
+const FRONT_RUN_SALE_OF_B: u64 = 200_000_000;
+
+/// The trader's sale of `FRONT_RUN_SALE_OF_B` B into the pool.
+fn sell_b_into_the_pool(test: &mut Test) {
+    fund(
+        test,
+        TRADER,
+        TRADER_TOKEN_A,
+        TRADER_TOKEN_B,
+        0,
+        FRONT_RUN_SALE_OF_B,
+    );
+    swap(
+        test,
+        TRADER,
+        TRADER_TOKEN_A,
+        TRADER_TOKEN_B,
+        false,
+        FRONT_RUN_SALE_OF_B,
+        1,
+    )
+    .succeeds();
+}
+
+/// A deposit whose two amounts were quoted at the pool's ratio is protected
+/// by `minimum_lp_tokens_out`: once the pool moves, the clamp uses a smaller
+/// pair and the LP amount falls below the floor.
+#[quasar_test]
+fn quoted_deposit_reverts_when_the_pool_moves(test: &mut Test) {
+    setup_pool(test, POOL_RESERVE, POOL_RESERVE);
+    fund(
+        test,
+        DEPOSITOR,
+        DEPOSITOR_TOKEN_A,
+        DEPOSITOR_TOKEN_B,
+        QUOTED_AMOUNT,
+        QUOTED_AMOUNT,
+    );
+    sell_b_into_the_pool(test);
+    deposit(
+        test,
+        DEPOSITOR,
+        DEPOSITOR_TOKEN_A,
+        DEPOSITOR_TOKEN_B,
+        DEPOSITOR_LP,
+        QUOTED_AMOUNT,
+        QUOTED_AMOUNT,
+        QUOTED_LP,
+    )
+    .fails_with(AmmError::DepositBelowMinimum);
+}
+
+/// A side passed well above its quote is not protected by
+/// `minimum_lp_tokens_out`. The sale of B lowered the A reserve, so the A side
+/// mints more LP tokens than quoted and clears the floor, while the clamp pulls
+/// the B side up to the moved ratio. This test documents the behavior the
+/// README describes; a ratio check on deposits would change it.
+#[quasar_test]
+fn loose_deposit_amount_is_spent_at_a_moved_price(test: &mut Test) {
+    setup_pool(test, POOL_RESERVE, POOL_RESERVE);
+    let loose_b = 10 * QUOTED_AMOUNT;
+    fund(
+        test,
+        DEPOSITOR,
+        DEPOSITOR_TOKEN_A,
+        DEPOSITOR_TOKEN_B,
+        QUOTED_AMOUNT,
+        loose_b,
+    );
+    sell_b_into_the_pool(test);
+    deposit(
+        test,
+        DEPOSITOR,
+        DEPOSITOR_TOKEN_A,
+        DEPOSITOR_TOKEN_B,
+        DEPOSITOR_LP,
+        QUOTED_AMOUNT,
+        loose_b,
+        QUOTED_LP,
+    )
+    .succeeds();
+
+    let lp = test.tokens(DEPOSITOR_LP);
+    let b_spent = loose_b - test.tokens(DEPOSITOR_TOKEN_B);
+    // With this suite's 0.3% fee the deposit mints 29_939_999 LP and pulls
+    // 89_790_052 B.
+    assert!(lp >= QUOTED_LP, "the floor of {QUOTED_LP} LP clears: {lp}");
+    assert!(
+        b_spent > 8 * QUOTED_AMOUNT,
+        "B is spent at the moved price, {b_spent} instead of {QUOTED_AMOUNT}"
+    );
+    assert_eq!(
+        test.tokens(DEPOSITOR_TOKEN_A),
+        0,
+        "A is the side used in full"
+    );
+}

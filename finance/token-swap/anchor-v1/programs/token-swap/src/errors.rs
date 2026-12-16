@@ -44,10 +44,9 @@ pub enum AmmError {
     WithdrawalBelowMinimum,
 
     // Returned by `deposit_liquidity` when the computed LP-token amount
-    // falls below the depositor's specified minimum. This is the
-    // *lower-bound* slippage guard on what the depositor receives. The
-    // ratio clamp is the *upper-bound* guard (don't over-spend either
-    // token); both are needed for full deposit slippage protection.
+    // falls below the depositor's specified minimum. It bounds the price
+    // only when both deposit amounts are quoted at the pool's ratio; see the
+    // comments in `deposit_liquidity`.
     #[msg("LP tokens minted below minimum (slippage exceeded)")]
     DepositBelowMinimum,
 

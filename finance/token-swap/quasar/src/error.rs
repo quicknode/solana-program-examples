@@ -29,8 +29,9 @@ pub enum AmmError {
     /// minimum (`minimum_token_a_out` / `minimum_token_b_out`).
     WithdrawalBelowMinimum,
     /// The LP-token amount minted by a deposit fell below the depositor's
-    /// `minimum_lp_tokens_out`. This is the lower-bound slippage guard; the
-    /// ratio clamp is the upper-bound guard.
+    /// `minimum_lp_tokens_out`. It bounds the price only when both deposit
+    /// amounts are quoted at the pool's ratio; see the comments in
+    /// `deposit_liquidity`.
     DepositBelowMinimum,
     /// The constant-product invariant decreased across a swap.
     InvariantViolated,

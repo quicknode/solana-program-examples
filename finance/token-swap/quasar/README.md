@@ -15,10 +15,18 @@ All three money-moving flows take a caller-supplied floor and revert with a
 named `AmmError` if the floor is not met:
 
 - `deposit_liquidity(amount_a, amount_b, minimum_lp_tokens_out)` treats
-  `amount_a` / `amount_b` as upper bounds: one side is used in full and the
-  other is scaled down to the current pool ratio (never up). If the LP tokens
-  minted would fall below `minimum_lp_tokens_out`, the deposit reverts with
-  `DepositBelowMinimum`.
+  `amount_a` / `amount_b` as upper bounds on what is spent: one side is used
+  in full and the other is scaled to the pool ratio when the deposit lands,
+  never above the amount passed. If the LP tokens minted would fall below
+  `minimum_lp_tokens_out`, the deposit reverts with `DepositBelowMinimum`.
+  That bounds the price only when both amounts are quoted at the pool's
+  current ratio (`quoted_deposit_reverts_when_the_pool_moves`). A side passed
+  well above its quote is spent at whatever ratio the pool holds when the
+  deposit lands, and the minimum still clears, because a trade that sells that
+  token first makes the other side mint more LP tokens
+  (`loose_deposit_amount_is_spent_at_a_moved_price`). Quote both amounts at
+  the current ratio; the amount a side is set above its quote is the price
+  move accepted on that side.
 - `withdraw_liquidity(amount, minimum_token_a_out, minimum_token_b_out)`
   reverts with `WithdrawalBelowMinimum` if either side of the proportional
   payout falls below its floor.
