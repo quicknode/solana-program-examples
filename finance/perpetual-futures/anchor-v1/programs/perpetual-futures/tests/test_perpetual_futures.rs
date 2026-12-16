@@ -1477,12 +1477,12 @@ fn test_liquidation_of_underwater_long() {
 /// The refund of a liquidated position's remaining equity goes to a token
 /// account of the trader's. If that had to be the trader's associated token
 /// account, the trader could block every liquidation by handing the account's
-/// ownership to another key (`SetAuthority`, which the Classic Token Program
-/// allows): the address is taken, its owner is no longer the trader, and no
-/// other account can stand in for it. The position would then ride out any
-/// loss with no stop-out, a free option paid for by the liquidity providers,
-/// and the trader could hand the account back and close whenever the price
-/// came back their way.
+/// ownership to another wallet (`SetAuthority`, which the Classic Token
+/// Program allows): the address is taken, the account there belongs to
+/// someone else, and no other account passes the check. The position could
+/// then lose more than its collateral without being closed, a loss the
+/// liquidity providers pay, and the trader could take the account back and
+/// call `close_position` if the price recovered.
 ///
 /// The program accepts any collateral token account the trader owns, so the
 /// liquidator creates one at a new address and the liquidation goes through.
@@ -1499,7 +1499,7 @@ fn test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account() {
         .open_position(&trader, trader_collateral, Side::Long, collateral, size, 0)
         .unwrap();
 
-    // The trader hands their associated token account to a key they control.
+    // The trader hands their associated token account to a second wallet they control.
     let accomplice = create_wallet(&mut market.svm, 1_000_000_000).unwrap();
     let hand_over = spl_token::instruction::set_authority(
         &spl_token::ID,

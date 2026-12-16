@@ -166,17 +166,17 @@ pub struct LiquidatePositionAccountConstraints<'info> {
     /// Receives whatever equity is left after the liquidator's fee: any token
     /// account for the collateral mint that the position's owner owns.
     ///
-    /// Deliberately not required to be the owner's associated token account.
-    /// A trader controls that account, and can take it out of service: the
-    /// Classic Token Program lets them hand its ownership to another key with
-    /// `SetAuthority`, after which no account can satisfy an associated token
-    /// account constraint for them (the address is taken, and its owner is no
-    /// longer the trader), and a token issuer can freeze it. Either would make
-    /// every liquidation of the position fail on account validation, leaving
-    /// a losing position that nobody can close. A liquidator can always create
-    /// a token account owned by the trader at a new address, so the refund
-    /// still reaches only the trader and liquidation does not depend on an
-    /// account the trader controls.
+    /// It need not be the owner's associated token account. A trader controls
+    /// that account and can make it unusable: the Classic Token Program lets
+    /// them hand its ownership to another wallet with `SetAuthority`, after
+    /// which no account satisfies an associated token account constraint for
+    /// them (the address is taken, and the account there belongs to someone
+    /// else), and a token issuer can freeze it. If the refund had to go there,
+    /// every liquidation of the position would fail on account validation and
+    /// nobody could close a losing position. A liquidator can create a token
+    /// account owned by the trader at a new address, so the refund reaches
+    /// only the trader and liquidation does not depend on an account the
+    /// trader controls.
     #[account(
         mut,
         token::mint = collateral_mint,
