@@ -15,6 +15,20 @@ See also: the [repository catalog](../../../../../README.md).
 - Transfer hook
 - Fee collection on transfer
 
+## Which transfers the hook charges
+
+Every holder of a token that uses this hook approves the hook's `delegate` account to spend their
+wrapped SOL, and the hook uses that approval to collect the fee. The hook charges only when both
+of these hold:
+
+- The source token account's `transferring` flag is set, which the Token Extensions program does
+  for the length of its call into a transfer hook.
+- The mint being transferred names this program as its transfer hook.
+
+The second check matters because the flag does not say which hook is being called. Without it,
+another mint's hook program could call this one during its own transfer and charge a wallet that
+never sent this token.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/transfer-hook/transfer-cost/anchor/`):

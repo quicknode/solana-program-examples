@@ -4,6 +4,20 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Transfer cost hook charges only for its own mints
+
+- **Another token's hook program could charge any holder's wrapped SOL.** The Anchor and Anchor v1
+  transfer cost hooks collect their fee through an approval each holder gives the hook's
+  `delegate` account, and refused calls made outside a transfer by reading the source account's
+  `transferring` flag. That flag is also set while a different mint's hook program is being called.
+  An attacker could create a token with their own hook program, send it to an account they opened
+  in the victim's name, and have that program call this hook with the victim's accounts and an
+  amount of the attacker's choosing, moving the victim's approved wrapped SOL into the hook's fee
+  account. The hook now also requires the mint to name this program as its transfer hook, and
+  `test_hook_refuses_a_mint_that_uses_another_hook_program` runs the attack.
+- **The transfer counter is writable.** `counter_account` was not marked `mut`, so the Anchor hook
+  failed on every transfer and the Anchor v1 hook never saved the count.
+
 ## [2026-12-16] - Quasar transfer switch checks the admin config account
 
 - **Any wallet could act as the transfer switch admin.** The Quasar transfer switch's `switch`
