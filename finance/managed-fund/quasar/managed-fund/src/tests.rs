@@ -1868,7 +1868,7 @@ fn recorded_nav(test: &Test) -> u64 {
 /// Each deposit mints `floor(amount * 1 / nav) = 0` shares and adds its USDC to
 /// the holdings, so the one share roughly doubles in value every time and
 /// costs her nothing: she owns the whole supply. Once the share is worth more
-/// than Victor's deposit, his 1,000 USDC mints zero shares and belongs to her.
+/// than Bob's deposit, his 1,000 USDC mints zero shares and belongs to her.
 ///
 /// The program refuses a deposit that mints no shares, and keeps
 /// `MINIMUM_SHARES` of the first deposit out of circulation, so the supply can
@@ -1927,7 +1927,7 @@ fn test_share_price_cannot_be_inflated_through_deposits(test: &mut Test) {
         withdraw_down_to_one_share(test);
     }
 
-    // Victor deposits 1,000 USDC with no floor of his own, then redeems
+    // Bob deposits 1,000 USDC with no floor of his own, then redeems
     // whatever shares he was given.
     let victim = fund_user(test, victim_deposit);
     if try_deposit(test, &victim, victim_deposit) {
