@@ -46,13 +46,16 @@ Yes. A v1 transaction can be 4,096 bytes rather than 1,232, so more instructions
 
 ### Are these examples production-ready?
 
-They are teaching examples: every one builds and passes CI. Every finance program has tests that try the attacks it defends against, such as front-running a pool's creation or cancelling another trader's offer, and assert the program refuses them, and [Kani](https://github.com/model-checking/kani) model checks of its arithmetic. None are audited or deployed to mainnet, so treat them as reference implementations to learn from, not code to deploy as-is.
+They are teaching examples: every one builds and passes CI, but none are audited or deployed to mainnet, so treat them as reference implementations to learn from, not code to deploy as-is. We do endeavor to make the programs as secure as possible. Every program in the [Financial software](#financial-software-defi) category has:
+
+- **Attack tests**: tests that try the attacks the program defends against, such as front-running a pool's creation or cancelling another trader's offer, and assert the program refuses them.
+- **[Kani](https://github.com/model-checking/kani) model checks of its arithmetic**: harnesses that check its arithmetic invariants exhaustively over the inputs each harness declares. Kani marks a harness with `#[kani::proof]`, which is why each program's directory is `kani-proofs/` and the harnesses are named `proof_*`; each one is a model check. See each program's `kani-proofs/` directory for the harnesses and what they check.
+- **[Lean 4](https://lean-lang.org/) proofs** (escrow, fundraiser and token swap only), in [`finance/escrow/lean-proofs/`](finance/escrow/lean-proofs/), [`finance/fundraiser/lean-proofs/`](finance/fundraiser/lean-proofs/) and [`finance/token-swap/lean-proofs/`](finance/token-swap/lean-proofs/). These are models of their handlers, with theorems that hold for every `u64` amount and every sequence of handler calls rather than a bounded range, such as that no sequence of escrow calls creates or destroys a token, that a failed raise can always refund each contributor exactly what they put in, and that every pool a sequence of token swap calls can reach stays valid.
+- **A vulnerability scan with [Claude Mythos](https://red.anthropic.com/2026/mythos-preview)** (in progress): we are running Claude Mythos over each program to find vulnerabilities, fixing each one it finds, and adding tests that prove the exploit no longer works.
 
 ## Financial software ("DeFi")
 
-The programs are examples of common financial primitives on Solana. As well as tests these all have [Kani](https://github.com/model-checking/kani) model checks. Every finance program ships with Kani harnesses that check its arithmetic invariants exhaustively over the inputs each harness declares. Kani marks a harness with `#[kani::proof]`, which is why each program's directory is `kani-proofs/` and the harnesses are named `proof_*`; each one is a model check. See each program's `kani-proofs/` directory for the harnesses and what they check.
-
-The escrow, the fundraiser and the token swap also have [Lean 4](https://lean-lang.org/) proofs, in [`finance/escrow/lean-proofs/`](finance/escrow/lean-proofs/), [`finance/fundraiser/lean-proofs/`](finance/fundraiser/lean-proofs/) and [`finance/token-swap/lean-proofs/`](finance/token-swap/lean-proofs/): models of their handlers, with theorems that hold for every `u64` amount and every sequence of handler calls rather than a bounded range, such as that no sequence of escrow calls creates or destroys a token, that a failed raise can always refund each contributor exactly what they put in, and that every pool a sequence of token swap calls can reach stays valid.
+The programs are examples of common financial primitives on Solana. Each has attack tests and Kani model checks, and some have Lean 4 proofs; see [Are these examples production-ready?](#are-these-examples-production-ready) for what each of these covers.
 
 ### Escrow
 
