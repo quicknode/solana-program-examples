@@ -4,10 +4,11 @@ use anchor_spl::{
     token::Token,
     token_2022::spl_token_2022::{
         extension::{
-            transfer_hook::TransferHookAccount, BaseStateWithExtensionsMut,
+            transfer_hook::{TransferHook, TransferHookAccount},
+            BaseStateWithExtensions, BaseStateWithExtensionsMut, PodStateWithExtensions,
             PodStateWithExtensionsMut,
         },
-        pod::PodAccount,
+        pod::{PodAccount, PodMint},
     },
     token_interface::Mint,
 };
@@ -34,6 +35,8 @@ pub enum TransferError {
     AmountTooBig,
     #[msg("The token is not currently transferring")]
     IsNotCurrentlyTransferring,
+    #[msg("The mint's transfer hook is not this program")]
+    MintDoesNotUseThisHook,
 }
 
 #[program]
@@ -67,6 +70,27 @@ pub fn check_is_transferring(context: &Context<TransferHookAccountConstraints>) 
 
     if !bool::from(account_extension.transferring) {
         return err!(TransferError::IsNotCurrentlyTransferring);
+    }
+
+    Ok(())
+}
+
+/// The `transferring` flag on a token account says the Token Extensions
+/// program is calling a transfer hook, but not which one. The mint names its
+/// hook program, so requiring that to be this program means the flag was set
+/// for a call into this hook, with accounts the Token Extensions program chose.
+/// Without it, the hook program of any other mint could call this one while
+/// its own transfer is running and charge a wallet that never sent this token.
+pub fn check_mint_uses_this_hook(context: &Context<TransferHookAccountConstraints>) -> Result<()> {
+    let mint_info = context.accounts.mint.to_account_info();
+    let mint_data = mint_info.try_borrow_data()?;
+    let mint = PodStateWithExtensions::<PodMint>::unpack(&mint_data)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let hook = mint
+        .get_extension::<TransferHook>()
+        .map_err(|_| error!(TransferError::MintDoesNotUseThisHook))?;
+    if hook.program_id.0.to_bytes() != crate::ID.to_bytes() {
+        return err!(TransferError::MintDoesNotUseThisHook);
     }
 
     Ok(())

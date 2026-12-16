@@ -5,7 +5,7 @@ use anchor_spl::{
     token_interface::{transfer_checked, Mint, TokenAccount, TransferChecked},
 };
 
-use crate::{check_is_transferring, CounterAccount};
+use crate::{check_is_transferring, check_mint_uses_this_hook, CounterAccount};
 
 // Order of accounts matters for this struct.
 // The first 4 accounts are the accounts required for token transfer (source, mint, destination, owner)
@@ -44,13 +44,15 @@ pub struct TransferHookAccountConstraints {
         token::authority = owner,
     )]
     pub sender_wsol_token_account: InterfaceAccount<TokenAccount>,
-    #[account(seeds = [b"counter"], bump = counter_account.bump)]
+    #[account(mut, seeds = [b"counter"], bump = counter_account.bump)]
     pub counter_account: BorshAccount<CounterAccount>,
 }
 
 pub fn handler(context: &mut Context<TransferHookAccountConstraints>, amount: u64) -> Result<()> {
     // Fail this instruction if it is not called from within a transfer hook
     check_is_transferring(context)?;
+    // Fail if the token being transferred uses some other program as its hook
+    check_mint_uses_this_hook(context)?;
 
     if amount > 50 {
         msg!("The amount is too big {0}", amount);
