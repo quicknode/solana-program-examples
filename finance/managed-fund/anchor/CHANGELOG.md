@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `add_asset` checks that the asset and the fund’s USDC mint use the same
+  token program. An incompatible selection returns `TokenProgramMismatch`
+  (6036) before the asset can block deposits or rebalances.
+
+### Changed
+
+- Include `usdc_mint` in the `add_asset` accounts. The app’s instruction
+  builder and interface definition include the change.
+
 ## 2026-12-16
 
 ### Fixed

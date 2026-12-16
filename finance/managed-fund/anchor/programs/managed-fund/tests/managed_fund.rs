@@ -24,6 +24,14 @@ fn token_program_id() -> Address {
         .unwrap()
 }
 
+/// Token Extensions (Token-2022), which LiteSVM loads alongside the classic
+/// Token program.
+fn token_2022_program_id() -> Address {
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        .parse()
+        .unwrap()
+}
+
 fn ata_program_id() -> Address {
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         .parse()
@@ -37,8 +45,13 @@ fn pyth_receiver_program_id() -> Address {
 }
 
 fn derive_ata(wallet: &Address, mint: &Address) -> Address {
+    derive_ata_on(wallet, mint, &token_program_id())
+}
+
+/// The associated token account address for a mint on `token_program`.
+fn derive_ata_on(wallet: &Address, mint: &Address, token_program: &Address) -> Address {
     let (ata, _bump) = Address::find_program_address(
-        &[wallet.as_ref(), token_program_id().as_ref(), mint.as_ref()],
+        &[wallet.as_ref(), token_program.as_ref(), mint.as_ref()],
         &ata_program_id(),
     );
     ata
@@ -465,6 +478,27 @@ fn add_asset(
     vault: Address,
     weight_bps: u16,
 ) -> Result<(), solana_kite::SolanaKiteError> {
+    add_asset_on(
+        ctx,
+        index,
+        mint,
+        approved_asset,
+        vault,
+        weight_bps,
+        token_program_id(),
+    )
+}
+
+/// `add_asset`, passing `token_program` as the token program.
+fn add_asset_on(
+    ctx: &mut TestContext,
+    index: u8,
+    mint: Address,
+    approved_asset: Address,
+    vault: Address,
+    weight_bps: u16,
+    token_program: Address,
+) -> Result<(), solana_kite::SolanaKiteError> {
     let asset_config = ctx.asset_config(index);
     let ix = Instruction::new_with_bytes(
         ctx.fund_program_id,
@@ -473,12 +507,13 @@ fn add_asset(
             manager: ctx.manager.pubkey(),
             fund: ctx.fund_pda,
             registry: ctx.registry_pda,
+            usdc_mint: ctx.usdc_mint,
             asset_mint: mint,
             approved_asset,
             asset_config,
             vault_asset: vault,
             associated_token_program: ata_program_id(),
-            token_program: token_program_id(),
+            token_program,
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -1067,6 +1102,124 @@ fn test_add_asset_enforces_max_assets() {
         FundError::TooManyAssets,
         "adding beyond MAX_ASSETS must revert",
     );
+}
+
+/// Create a mint with no extensions on `token_program` and approve it in the
+/// registry. Both token programs initialize the same 82-byte base mint with
+/// InitializeMint2 (instruction 20), so one builder serves either.
+fn create_and_approve_mint_on(ctx: &mut TestContext, token_program: Address) -> (Address, Address) {
+    let payer = ctx.payer.insecure_clone();
+    let mint = Keypair::new();
+    let space: u64 = 82;
+    let lamports = ctx.svm.minimum_balance_for_rent_exemption(space as usize);
+    // System Program CreateAccount: instruction 0, lamports, space, owner.
+    let mut create_data = 0u32.to_le_bytes().to_vec();
+    create_data.extend_from_slice(&lamports.to_le_bytes());
+    create_data.extend_from_slice(&space.to_le_bytes());
+    create_data.extend_from_slice(token_program.as_ref());
+    let create = Instruction {
+        program_id: system_program::ID,
+        accounts: vec![
+            AccountMeta::new(payer.pubkey(), true),
+            AccountMeta::new(mint.pubkey(), true),
+        ],
+        data: create_data,
+    };
+    // InitializeMint2: decimals, the payer as mint authority, no freeze authority.
+    let mut init_data = vec![20u8, ASSET_DECIMALS];
+    init_data.extend_from_slice(payer.pubkey().as_ref());
+    init_data.push(0);
+    let init = Instruction {
+        program_id: token_program,
+        accounts: vec![AccountMeta::new(mint.pubkey(), false)],
+        data: init_data,
+    };
+    send_transaction_from_instructions(
+        &mut ctx.svm,
+        vec![create, init],
+        &[&payer, &mint],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.svm.get_account(&mint.pubkey()).unwrap().owner,
+        token_program
+    );
+
+    let (entry, _) = Address::find_program_address(
+        &[
+            b"approved_asset",
+            ctx.registry_pda.as_ref(),
+            mint.pubkey().as_ref(),
+        ],
+        &ctx.fund_program_id,
+    );
+    let ix = Instruction::new_with_bytes(
+        ctx.fund_program_id,
+        &managed_fund::instruction::ApproveAsset {
+            price_feed: Keypair::new().pubkey(),
+        }
+        .data(),
+        managed_fund::accounts::ApproveAssetAccountConstraints {
+            authority: payer.pubkey(),
+            registry: ctx.registry_pda,
+            asset_mint: mint.pubkey(),
+            approved_asset: entry,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(&mut ctx.svm, vec![ix], &[&payer], &payer.pubkey(), None)
+        .unwrap();
+    (mint.pubkey(), entry)
+}
+
+/// `deposit` and `rebalance` move USDC, the shares and every asset with one
+/// token program and pass it to the router for every swap, so an asset on a
+/// different token program from USDC could never be bought: once it carried a
+/// weight, every deposit would fail inside the router. `add_asset` refuses
+/// such an asset whichever token program the manager passes, and still takes
+/// one on USDC's.
+#[test]
+fn test_add_asset_rejects_mint_on_another_token_program() {
+    let mut ctx = setup_full();
+    let router = ctx.router_program_id;
+    init_fund(&mut ctx, FEE_BPS, SLIPPAGE_BPS, router);
+    let usdc_program = ctx.svm.get_account(&ctx.usdc_mint).unwrap().owner;
+    assert_eq!(usdc_program, token_program_id());
+
+    // A Token Extensions asset, passed with its own token program: the vault
+    // can be created, but USDC is not on that program.
+    let token_2022 = token_2022_program_id();
+    let (mint, entry) = create_and_approve_mint_on(&mut ctx, token_2022);
+    let vault = derive_ata_on(&ctx.fund_pda, &mint, &token_2022);
+    let result = add_asset_on(&mut ctx, 0, mint, entry, vault, 4000, token_2022);
+    assert_program_error(
+        result,
+        FundError::TokenProgramMismatch,
+        "an asset on Token Extensions next to classic-Token USDC must be refused",
+    );
+
+    // The same asset passed with USDC's token program: its vault cannot be
+    // created under a program that does not own the mint.
+    let classic_vault = derive_ata(&ctx.fund_pda, &mint);
+    let result = add_asset(&mut ctx, 0, mint, entry, classic_vault, 4000);
+    assert_failed_with(
+        result,
+        "IncorrectProgramId",
+        "an asset vault under a program that does not own the mint must be refused",
+    );
+    assert_eq!(read_fund(&ctx).asset_count, 0);
+    assert!(ctx.svm.get_account(&vault).is_none());
+
+    // A mint built the same way on USDC's token program is accepted.
+    let (mint, entry) = create_and_approve_mint_on(&mut ctx, token_program_id());
+    let vault = derive_ata(&ctx.fund_pda, &mint);
+    add_asset(&mut ctx, 0, mint, entry, vault, 4000).unwrap();
+    let fund = read_fund(&ctx);
+    assert_eq!(fund.asset_count, 1);
+    assert_eq!(fund.total_weight_bps, 4000);
 }
 
 #[test]

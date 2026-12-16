@@ -40,7 +40,20 @@
           "relations": ["fund"]
         },
         {
-          "name": "asset_mint"
+          "name": "usdc_mint",
+          "docs": [
+            "The fund's USDC mint, read only for the token program that owns it.",
+            "`deposit` and `rebalance` move USDC, the shares and every asset with one",
+            "token program, so an asset on any other program could never be bought."
+          ],
+          "relations": ["fund"]
+        },
+        {
+          "name": "asset_mint",
+          "docs": [
+            "Must be owned by `token_program`, and so by USDC's token program, or",
+            "creating its vault below fails."
+          ]
         },
         {
           "name": "approved_asset",
@@ -1067,6 +1080,11 @@
       "code": 6035,
       "name": "FirstDepositTooSmall",
       "msg": "A fund's first deposit must exceed the minimum share supply it locks"
+    },
+    {
+      "code": 6036,
+      "name": "TokenProgramMismatch",
+      "msg": "An asset must use the token program that owns the fund's USDC mint"
     }
   ],
   "types": [

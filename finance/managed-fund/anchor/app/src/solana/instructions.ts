@@ -186,6 +186,7 @@ export function buildAddAssetIx(
       manager,
       fund: view.fund,
       registry,
+      usdcMint: s.usdcMint,
       assetMint,
       approvedAsset: approvedAssetPda(registry, assetMint),
       assetConfig: assetConfigPda(view.fund, s.assetCount),

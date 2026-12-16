@@ -22,6 +22,17 @@ pub struct AddAssetAccountConstraints {
     #[account(address = fund.registry @ FundError::InvalidRegistry)]
     pub registry: BorshAccount<Registry>,
 
+    /// The fund's USDC mint, read only for the token program that owns it.
+    /// `deposit` and `rebalance` move USDC, the shares and every asset with one
+    /// token program, so an asset on any other program could never be bought.
+    #[account(
+        address = fund.usdc_mint @ FundError::InvalidUsdcMint,
+        owner = *token_program.address() @ FundError::TokenProgramMismatch
+    )]
+    pub usdc_mint: InterfaceAccount<Mint>,
+
+    /// Must be owned by `token_program`, and so by USDC's token program, or
+    /// creating its vault below fails.
     pub asset_mint: InterfaceAccount<Mint>,
 
     /// Proof the mint is approved, and the source of its official price feed.
