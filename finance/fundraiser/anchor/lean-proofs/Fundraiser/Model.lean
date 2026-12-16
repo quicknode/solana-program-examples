@@ -1,7 +1,7 @@
 /-!
 # A model of the fundraiser program
 
-A hand-written Lean model of the Anchor v2 program in `../anchor/programs/fundraiser/src/`. Each
+A hand-written Lean model of the Anchor v2 program in `../programs/fundraiser/src/`. Each
 handler follows the Rust statement by statement: first the checks the account constraints make,
 in the order of the fields in the `*AccountConstraints` struct, then the handler body.
 

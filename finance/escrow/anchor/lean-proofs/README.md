@@ -2,7 +2,7 @@
 
 [Lean 4](https://lean-lang.org/) proofs about the escrow program, for **every** amount and **every** sequence of `make_offer`, `take_offer` and `cancel_offer` calls, across any number of offers.
 
-Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../kani-proofs/) crate checks each handler's arithmetic by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
+Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../../kani-proofs/) crate checks each handler's arithmetic by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
 
 ## What is proved
 
@@ -22,13 +22,13 @@ A **run** starts with no open offers and is any sequence of steps, by anyone and
 
 ## Compared with the Kani harnesses
 
-The [`kani-proofs`](../kani-proofs/) crate checks each handler's token arithmetic on its own: a transfer conserves its two accounts, a take pays the maker the price and honours the taker's bounds, a cancel returns the vault, the offer-id seed encoding round-trips. It also checks lamport conservation when the offer account closes, which the Lean model does not cover.
+The [`kani-proofs`](../../kani-proofs/) crate checks each handler's token arithmetic on its own: a transfer conserves its two accounts, a take pays the maker the price and honours the taker's bounds, a cancel returns the vault, the offer-id seed encoding round-trips. It also checks lamport conservation when the offer account closes, which the Lean model does not cover.
 
 The Lean proofs are about whole runs instead of one call: that the totals hold across any sequence of calls on many offers at once, that every open offer stays backed, which calls can close an offer, and that `take_offer` and `cancel_offer` succeed exactly when the theorems above say.
 
 ## What the model covers, and what it does not
 
-The proofs are about a Lean model of the Anchor v2 program in [`../anchor/`](../anchor/), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../anchor/` needs the same change in [Model.lean](Escrow/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
+The proofs are about a Lean model of the Anchor v2 program in the parent directory, [`../`](../), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../programs/` needs the same change in [Model.lean](Escrow/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
 
 The model makes these choices:
 

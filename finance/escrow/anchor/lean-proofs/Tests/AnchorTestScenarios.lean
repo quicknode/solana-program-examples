@@ -3,7 +3,7 @@ import Escrow
 /-!
 # The model reproduces the Rust tests' outcomes
 
-Each `#guard` replays a scenario from `anchor/programs/escrow/tests/test_escrow.rs` on the Lean
+Each `#guard` replays a scenario from `../programs/escrow/tests/test_escrow.rs` on the Lean
 model and checks the balances or the error that test asserts. `lake build` fails if any check
 fails.
 -/
