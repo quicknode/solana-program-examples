@@ -1,4 +1,5 @@
 use anchor_lang::prelude::*;
+use anchor_spl::mint;
 use anchor_spl::token;
 use anchor_spl::token_interface::{
     close_account, transfer_checked, CloseAccount, Mint, TokenAccount, TokenInterface,
@@ -32,6 +33,13 @@ use crate::state::{Obligation, PriceFeed, Reserve};
 /// can make it fail, and the owner can still liquidate their own position. The
 /// rent returns to the owner, who paid it, when `close_obligation` closes the
 /// obligation with every lamport it holds.
+///
+/// The two reserves can sit on different token programs (classic Token and
+/// Token Extensions), so the repaid debt and the seized collateral each move
+/// through their own mint's program: `repay_token_program` and
+/// `collateral_token_program`. One token program for both would make a
+/// position whose debt and collateral are on different programs impossible to
+/// liquidate.
 ///
 /// Self-liquidation (the owner liquidating their own position) is not blocked:
 /// it is only possible while unhealthy and is economically pointless, matching
@@ -168,7 +176,7 @@ pub fn handle_liquidate_obligation(
     // Interactions: liquidator repays, then receives the seized share tokens.
     transfer_checked(
         CpiContext::<_, 4>::new(
-            context.accounts.token_program.address(),
+            context.accounts.repay_token_program.address(),
             TransferChecked {
                 from: context.accounts.liquidator_repay_source.to_cpi_handle_mut(),
                 mint: context.accounts.repay_liquidity_mint.to_cpi_handle(),
@@ -194,7 +202,7 @@ pub fn handle_liquidate_obligation(
     context.accounts.obligation.release_borrow()?;
     transfer_checked(
         CpiContext::<_, 4>::new_with_signer(
-            context.accounts.token_program.address(),
+            context.accounts.collateral_token_program.address(),
             TransferChecked {
                 from: context
                     .accounts
@@ -219,7 +227,7 @@ pub fn handle_liquidate_obligation(
         let mut destination_view = *context.accounts.obligation.account();
         let authority_view = *context.accounts.obligation.account();
         close_account(CpiContext::<_, 3>::new_with_signer(
-            context.accounts.token_program.address(),
+            context.accounts.collateral_token_program.address(),
             CloseAccount {
                 account: context
                     .accounts
@@ -260,10 +268,16 @@ pub struct LiquidateObligation {
     #[account(address = collateral_reserve.price_feed)]
     pub collateral_price_feed: BorshAccount<PriceFeed>,
 
-    #[account(address = repay_reserve.liquidity_mint)]
+    #[account(
+        address = repay_reserve.liquidity_mint,
+        mint::token_program = repay_token_program,
+    )]
     pub repay_liquidity_mint: InterfaceAccount<Mint>,
 
-    #[account(address = collateral_reserve.share_mint)]
+    #[account(
+        address = collateral_reserve.share_mint,
+        mint::token_program = collateral_token_program,
+    )]
     pub collateral_share_mint: InterfaceAccount<Mint>,
 
     #[account(mut, address = repay_reserve.liquidity_vault)]
@@ -275,6 +289,7 @@ pub struct LiquidateObligation {
         bump,
         token::mint = collateral_share_mint,
         token::authority = obligation,
+        token::token_program = collateral_token_program,
     )]
     pub obligation_collateral_vault: InterfaceAccount<TokenAccount>,
 
@@ -284,5 +299,10 @@ pub struct LiquidateObligation {
     #[account(mut)]
     pub liquidator_collateral_dest: InterfaceAccount<TokenAccount>,
 
-    pub token_program: Interface<TokenInterface>,
+    /// The repay reserve's token program, which owns its liquidity mint.
+    pub repay_token_program: Interface<TokenInterface>,
+
+    /// The collateral reserve's token program, which owns its share mint and
+    /// the obligation's share vault.
+    pub collateral_token_program: Interface<TokenInterface>,
 }
