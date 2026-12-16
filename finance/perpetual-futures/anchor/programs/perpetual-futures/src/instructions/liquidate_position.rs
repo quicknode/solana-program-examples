@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::{
     associated_token::AssociatedToken,
+    token,
     token_interface::{transfer_checked, Mint, TokenAccount, TokenInterface, TransferChecked},
 };
 
@@ -171,11 +172,25 @@ pub struct LiquidatePositionAccountConstraints {
     )]
     pub custody_vault: InterfaceAccount<TokenAccount>,
 
+    /// Receives whatever equity is left after the liquidator's fee: any token
+    /// account for the collateral mint that the position's owner owns.
+    ///
+    /// It need not be the owner's associated token account. A trader controls
+    /// that account and can make it unusable: the Classic Token Program lets
+    /// them hand its ownership to another wallet with `SetAuthority`, after
+    /// which no account satisfies an associated token account constraint for
+    /// them (the address is taken, and the account there belongs to someone
+    /// else), and a token issuer can freeze it. If the refund had to go there,
+    /// every liquidation of the position would fail on account validation and
+    /// nobody could close a losing position. A liquidator can create a token
+    /// account owned by the trader at a new address, so the refund reaches
+    /// only the trader and liquidation does not depend on an account the
+    /// trader controls.
     #[account(
         mut,
-        associated_token::mint = collateral_mint,
-        associated_token::authority = owner,
-        associated_token::token_program = token_program,
+        token::mint = collateral_mint,
+        token::authority = owner,
+        token::token_program = token_program,
     )]
     pub trader_collateral: InterfaceAccount<TokenAccount>,
 
