@@ -23,6 +23,7 @@ pub struct InitializeAccountConstraints {
 }
 
 pub fn handler(context: &mut Context<InitializeAccountConstraints>, input: String) -> Result<()> {
+    context.accounts.message_account.authority = *context.accounts.payer.address();
     context.accounts.message_account.message = input;
     Ok(())
 }
