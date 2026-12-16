@@ -10,13 +10,15 @@ use crate::Message;
 #[derive(Accounts)]
 #[instruction(input: String)]
 pub struct UpdateAccountConstraints {
-    #[account(mut)]
-    pub payer: Signer,
+    /// The wallet stored on the message account. It pays for growth and
+    /// receives the rent freed when the message shrinks.
+    #[account(mut, address = message_account.authority)]
+    pub authority: Signer,
 
     #[account(
         mut,
         realloc = Message::required_space(input.len()),
-        realloc_payer = payer,
+        realloc_payer = authority,
         realloc_zero = true,
     )]
     pub message_account: BorshAccount<Message>,

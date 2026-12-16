@@ -18,6 +18,7 @@ pub struct InitializeAccountConstraints<'info> {
 }
 
 pub fn handler(context: Context<InitializeAccountConstraints>, input: String) -> Result<()> {
+    context.accounts.message_account.authority = context.accounts.payer.key();
     context.accounts.message_account.message = input;
     Ok(())
 }

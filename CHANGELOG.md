@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Resizing accounts example checks who updates a message
+
+- **Anyone could overwrite another wallet's message and take its rent.** In all three versions of
+  the resizing accounts example, `update` accepted any signer for any message account. Replacing a
+  long message with an empty one shrank the account and paid the freed rent to the caller. The
+  message account now stores the wallet that created it as `authority`, `update` requires that
+  wallet's signature, and each version has a test that runs the attack.
+
 ## [2026-12-16] - Transfer cost hook charges only for its own mints
 
 - **Another token's hook program could charge any holder's wrapped SOL.** The Anchor and Anchor v1

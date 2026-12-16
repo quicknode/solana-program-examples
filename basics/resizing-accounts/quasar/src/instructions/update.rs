@@ -8,9 +8,11 @@ use {
 /// is longer than the current account data. No explicit realloc needed.
 #[derive(Accounts)]
 pub struct UpdateAccountConstraints {
+    /// The wallet stored on the message account. It pays for growth and
+    /// receives the rent freed when the message shrinks.
     #[account(mut)]
-    pub payer: Signer,
-    #[account(mut)]
+    pub authority: Signer,
+    #[account(mut, has_one(authority))]
     pub message_account: Account<MessageAccount>,
     pub system_program: Program<SystemProgram>,
 }
@@ -22,8 +24,11 @@ pub fn handle_update(
 ) -> Result<(), ProgramError> {
     let rent = Rent::get()?;
     accounts.message_account.set_inner(
-        MessageAccountInner { message },
-        accounts.payer.to_account_view(),
+        MessageAccountInner {
+            authority: *accounts.authority.address(),
+            message,
+        },
+        accounts.authority.to_account_view(),
         rent.lamports_per_byte(),
         rent.exemption_threshold_raw(),
     )

@@ -21,7 +21,10 @@ pub fn handle_initialize(
 ) -> Result<(), ProgramError> {
     let rent = Rent::get()?;
     accounts.message_account.set_inner(
-        MessageAccountInner { message },
+        MessageAccountInner {
+            authority: *accounts.payer.address(),
+            message,
+        },
         accounts.payer.to_account_view(),
         rent.lamports_per_byte(),
         rent.exemption_threshold_raw(),
