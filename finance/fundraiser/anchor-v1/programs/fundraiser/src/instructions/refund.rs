@@ -14,17 +14,25 @@ pub struct RefundAccountConstraints<'info> {
     /// rent to the contributor, whoever sends the transaction. So a maker can
     /// refund every contributor and close a failed fundraiser without waiting
     /// on any of them.
+    ///
+    /// CHECK: bound to the contribution account by its seeds, and only paid
+    /// rent. Not a SystemAccount: a contributor could assign their own wallet
+    /// to another program and make their refund, and so the fundraiser's
+    /// close, fail for good.
     #[account(mut)]
-    pub contributor: SystemAccount<'info>,
-
-    pub maker: SystemAccount<'info>,
+    pub contributor: UncheckedAccount<'info>,
 
     pub mint_to_raise: InterfaceAccount<'info, Mint>,
 
+    /// Derived from the maker stored on the fundraiser, as in `contribute`,
+    /// so `refund` takes no maker account. Taking the maker's wallet as a
+    /// `SystemAccount` would require it to be owned by the System Program, and
+    /// the maker can give it another owner with a System Program `Assign`,
+    /// which would block every refund.
     #[account(
         mut,
         has_one = mint_to_raise,
-        seeds = [b"fundraiser", maker.key().as_ref()],
+        seeds = [b"fundraiser", fundraiser.maker.as_ref()],
         bump = fundraiser.bump,
     )]
     pub fundraiser: Account<'info, Fundraiser>,
@@ -37,11 +45,17 @@ pub struct RefundAccountConstraints<'info> {
     )]
     pub contribution: Account<'info, Contribution>,
 
+    /// Any token account the contributor holds for the raised mint, not only
+    /// their associated token account. Under the classic Token program the
+    /// owner of an associated token account can hand it to another key with
+    /// SetAuthority, and nobody could then create a correct account at that
+    /// address; a sender can instead open a token account for the contributor
+    /// in the same transaction.
     #[account(
         mut,
-        associated_token::mint = mint_to_raise,
-        associated_token::authority = contributor,
-        associated_token::token_program = token_program,
+        token::mint = mint_to_raise,
+        token::authority = contributor,
+        token::token_program = token_program,
     )]
     pub contributor_ata: InterfaceAccount<'info, TokenAccount>,
 
@@ -103,7 +117,7 @@ pub fn handle_refund(accounts: &mut RefundAccountConstraints) -> Result<()> {
     };
     let signer_seeds: [&[&[u8]]; 1] = [&[
         b"fundraiser".as_ref(),
-        accounts.maker.to_account_info().key.as_ref(),
+        accounts.fundraiser.maker.as_ref(),
         &[accounts.fundraiser.bump],
     ]];
     let cpi_context =

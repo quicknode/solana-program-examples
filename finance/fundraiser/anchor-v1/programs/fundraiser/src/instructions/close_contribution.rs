@@ -10,8 +10,13 @@ pub struct CloseContributionAccountConstraints<'info> {
     /// Not a signer: the rent goes to the contributor, whoever sends the
     /// transaction. So a maker can close every contribution account and then
     /// the fundraiser without waiting on any contributor.
+    ///
+    /// CHECK: bound to the contribution account by its seeds, and only paid
+    /// rent. Not a SystemAccount: a contributor could assign their own wallet
+    /// to another program and keep their contribution account, and so the
+    /// fundraiser, open for good.
     #[account(mut)]
-    pub contributor: SystemAccount<'info>,
+    pub contributor: UncheckedAccount<'info>,
 
     #[account(
         mut,

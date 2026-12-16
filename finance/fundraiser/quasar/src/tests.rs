@@ -831,3 +831,63 @@ fn close_fundraiser_sweeps_direct_donations_to_maker(test: &mut Test) {
         .is_closed(VAULT)
         .is_closed(fundraiser);
 }
+
+/// A program a contributor hands their wallet to. Any program but the System
+/// program will do; this one is never called.
+const ANOTHER_PROGRAM: Pubkey = Pubkey::new_from_array([20; 32]);
+
+/// The contributor's own System `Assign`: their wallet keeps its lamports but
+/// is now owned by `ANOTHER_PROGRAM`. Only the contributor's signature is
+/// needed, so any contributor can do this to themselves at any time.
+fn assign_wallet_away(test: &mut Test, contributor: ContributorKeys) {
+    // System instruction index 1 (Assign), then the new owner.
+    let mut data = 1_u32.to_le_bytes().to_vec();
+    data.extend_from_slice(ANOTHER_PROGRAM.as_ref());
+    test.send(Instruction {
+        program_id: system_program::ID,
+        accounts: vec![AccountMeta::new(contributor.wallet, true)],
+        data,
+    })
+    .succeeds();
+    assert_eq!(
+        test.account(contributor.wallet)
+            .map(|account| account.owner),
+        Some(ANOTHER_PROGRAM)
+    );
+}
+
+#[quasar_test]
+fn refund_succeeds_after_contributor_assigns_wallet(test: &mut Test) {
+    let fundraiser = initialized_world(test);
+    contribute(test, PARTIAL_CONTRIBUTION).succeeds();
+    assign_wallet_away(test, FIRST_CONTRIBUTOR);
+    test.warp_to_timestamp(DEADLINE);
+
+    // The refund still reaches the contributor's token account, and the
+    // failed fundraiser can still close.
+    let contribution = contribution(test, fundraiser, FIRST_CONTRIBUTOR);
+    refund(test)
+        .succeeds()
+        .has_tokens(CONTRIBUTOR_TA, CONTRIBUTOR_STARTING_BALANCE)
+        .is_closed(contribution);
+    close_fundraiser(test)
+        .succeeds()
+        .is_closed(VAULT)
+        .is_closed(fundraiser);
+}
+
+#[quasar_test]
+fn claimed_fundraiser_closes_after_contributor_assigns_wallet(test: &mut Test) {
+    let fundraiser = initialized_world(test);
+    fund_to_target(test);
+    check_contributions(test).succeeds();
+    assign_wallet_away(test, FIRST_CONTRIBUTOR);
+
+    for contributor in TARGET_CONTRIBUTORS {
+        close_contribution_for(test, contributor, fundraiser).succeeds();
+    }
+    close_fundraiser(test)
+        .succeeds()
+        .is_closed(VAULT)
+        .is_closed(fundraiser);
+}

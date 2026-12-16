@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `refund` derives the fundraiser address and signer seeds from
+  `fundraiser.maker`. Contributors no longer depend on the maker’s wallet
+  remaining a System Program account.
+- `refund` and `close_contribution` verify the contributor through the
+  contribution record. A wallet ownership change no longer leaves an
+  outstanding contribution blocking closure. Refunds can use any account the
+  contributor owns for the raised mint.
+
+### Changed
+
+- Remove `maker` from the accounts passed to `refund`.
+
 ## 2026-12-10
 
 ### Fixed

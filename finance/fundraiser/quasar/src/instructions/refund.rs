@@ -14,8 +14,13 @@ pub struct RefundAccountConstraints {
     /// rent to the contributor, whoever sends the transaction. So a maker can
     /// refund every contributor and close a failed fundraiser without waiting
     /// on any of them.
+    ///
+    /// Not a SystemAccount: a contributor could assign their own wallet to
+    /// another program and make their refund, and so the fundraiser's close,
+    /// fail for good. The contribution account's address binds this key, and
+    /// it is only paid rent.
     #[account(mut)]
-    pub contributor: SystemAccount,
+    pub contributor: UncheckedAccount,
 
     pub maker: UncheckedAccount,
 

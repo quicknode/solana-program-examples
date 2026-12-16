@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - Fundraiser
+
+### Fixed
+
+- Anchor refunds use the maker key stored in the fundraiser. A change to the
+  maker’s wallet no longer blocks refunds after a failed raise. Remove `maker`
+  from the `refund` account list.
+- Refunds and contribution cleanup now verify the contributor through the
+  contribution record in all three versions. Anchor also accepts a valid
+  replacement refund account.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from
