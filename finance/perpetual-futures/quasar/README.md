@@ -62,6 +62,10 @@ wallets, then exercise:
   after an idle window leaving the average where it was
   (`one_manipulated_read_after_idle_does_not_move_average`)
 - liquidation, and fee collection
+- the liquidation refund reaching only the trader: `liquidate_position` requires
+  `trader_collateral` to be a collateral-mint token account owned by the
+  position's owner, so a liquidator who names an account of their own is
+  refused (`liquidation_refund_must_go_to_the_position_owner`)
 - every fee and the maintenance requirement rounding up
   (`fees_and_maintenance_requirement_round_up`), and `basis_points_of` at
   its boundaries

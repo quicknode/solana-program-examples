@@ -39,7 +39,16 @@ pub struct LiquidatePosition {
     pub collateral_mint: Account<Mint>,
     #[account(mut)]
     pub custody_vault: Account<Token>,
-    #[account(mut)]
+    /// Receives whatever equity is left after the liquidator's fee. The
+    /// liquidator names this account, so it must be checked to be the
+    /// trader's: left unconstrained, a liquidator could name a token account
+    /// of their own and take the refund as well as the fee. It need not be the
+    /// owner's associated token account, an address the trader could make
+    /// unusable (by reassigning the account there) to block liquidation.
+    #[account(
+        mut,
+        token(mint = collateral_mint, authority = owner, token_program = token_program),
+    )]
     pub trader_collateral: Account<Token>,
     #[account(
         mut,

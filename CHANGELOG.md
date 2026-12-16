@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Quasar perpetual futures liquidation refunds only the trader
+
+- **A liquidator could take the trader's refund.** The Quasar perpetual futures'
+  `liquidate_position` accepted any token account as `trader_collateral`, the account a liquidated
+  position's remaining equity is paid into, so a liquidator could name an account of their own and
+  collect that equity on top of the liquidation fee. It now requires a collateral-mint token account
+  owned by the position's owner, and `liquidation_refund_must_go_to_the_position_owner` runs the
+  attack. The Anchor versions already bound the account to the owner.
+
 ## [2026-12-10] - Fundraiser claims check the mint
 
 - **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took
