@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Perpetual futures liquidation cannot be blocked by the trader
+
+- **A trader could make their own position impossible to liquidate.** In the Anchor and Anchor v1
+  perpetual futures, `liquidate_position` required the refund account, `trader_collateral`, to be
+  the position owner's associated token account. The trader controls that account: after one
+  `SetAuthority` handing it to another wallet, no account could pass the check, every liquidation
+  failed, and the liquidity providers carried the position's loss. `trader_collateral` is now any
+  token account of the collateral mint owned by the position's owner, and
+  `test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account` runs the attack.
+
 ## [2026-12-10] - Fundraiser claims check the mint
 
 - **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took

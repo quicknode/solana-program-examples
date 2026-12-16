@@ -4,6 +4,7 @@ use {
         solana_program::{instruction::Instruction, pubkey::Pubkey, system_program},
         AccountDeserialize, InstructionData, ToAccountMetas,
     },
+    anchor_spl::token::spl_token,
     litesvm::LiteSVM,
     perpetual_futures::{
         errors::PerpError,
@@ -584,6 +585,40 @@ impl Market {
             None,
         )
         .map_err(|error| format!("{error:?}"))
+    }
+
+    /// Create a collateral token account owned by `owner` at a new address,
+    /// one that is not `owner`'s associated token account, paid for by
+    /// `payer`. Anyone can do this for any owner.
+    fn create_token_account_owned_by(&mut self, payer: &Keypair, owner: &Pubkey) -> Pubkey {
+        let token_account = Keypair::new();
+        // Allocate the account as the Classic Token Program's, rent-exempt and
+        // zeroed, then let the token program initialize it.
+        let mut account = self
+            .svm
+            .get_account(&derive_ata(&self.admin.pubkey(), &self.collateral_mint))
+            .or_else(|| self.svm.get_account(&self.custody_vault))
+            .expect("an existing token account to copy the rent and owner from");
+        account.data = vec![0; account.data.len()];
+        self.svm
+            .set_account(token_account.pubkey(), account)
+            .unwrap();
+        let initialize = spl_token::instruction::initialize_account3(
+            &spl_token::ID,
+            &token_account.pubkey(),
+            &self.collateral_mint,
+            owner,
+        )
+        .unwrap();
+        send_transaction_from_instructions(
+            &mut self.svm,
+            vec![initialize],
+            &[payer],
+            &payer.pubkey(),
+            None,
+        )
+        .unwrap();
+        token_account.pubkey()
     }
 
     fn collect_fees(&mut self, authority: &Keypair) -> Result<(), String> {
@@ -1435,6 +1470,150 @@ fn test_liquidation_of_underwater_long() {
         .get_account(&market.position_pda(&trader.pubkey(), Side::Long))
         .is_none());
     assert_eq!(market.pool_state().long_size, 0);
+}
+
+/// A trader must not be able to make their own position unliquidatable.
+///
+/// The refund of a liquidated position's remaining equity goes to a token
+/// account of the trader's. If that had to be the trader's associated token
+/// account, the trader could block every liquidation by handing the account's
+/// ownership to another key (`SetAuthority`, which the Classic Token Program
+/// allows): the address is taken, its owner is no longer the trader, and no
+/// other account can stand in for it. The position would then ride out any
+/// loss with no stop-out, a free option paid for by the liquidity providers,
+/// and the trader could hand the account back and close whenever the price
+/// came back their way.
+///
+/// The program accepts any collateral token account the trader owns, so the
+/// liquidator creates one at a new address and the liquidation goes through.
+#[test]
+fn test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account() {
+    let mut market = Market::default_market();
+    market.seed_liquidity(100_000 * ONE_USDC);
+
+    // A ~9x long, as in `test_liquidation_of_underwater_long`.
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (trader, trader_collateral) = market.funded_trader(collateral);
+    market
+        .open_position(&trader, trader_collateral, Side::Long, collateral, size, 0)
+        .unwrap();
+
+    // The trader hands their associated token account to a key they control.
+    let accomplice = create_wallet(&mut market.svm, 1_000_000_000).unwrap();
+    let hand_over = spl_token::instruction::set_authority(
+        &spl_token::ID,
+        &trader_collateral,
+        Some(&accomplice.pubkey()),
+        spl_token::instruction::AuthorityType::AccountOwner,
+        &trader.pubkey(),
+        &[],
+    )
+    .unwrap();
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![hand_over],
+        &[&trader],
+        &trader.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // Price falls 9%: the long's equity is 190 USDC, below the 500 USDC
+    // maintenance margin.
+    market.set_price(dollars(91));
+
+    let liquidator = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let liquidator_collateral = create_associated_token_account(
+        &mut market.svm,
+        &liquidator.pubkey(),
+        &market.collateral_mint,
+        &market.payer,
+        None,
+    )
+    .unwrap();
+
+    // The account at the trader's associated token address is no longer the
+    // trader's, so it cannot take the refund.
+    assert!(market
+        .liquidate(&liquidator, &trader.pubkey(), trader_collateral, Side::Long)
+        .is_err());
+
+    // The liquidator opens a collateral token account owned by the trader at a
+    // new address and names that instead.
+    let refund_account = market.create_token_account_owned_by(&liquidator, &trader.pubkey());
+    market
+        .liquidate(&liquidator, &trader.pubkey(), refund_account, Side::Long)
+        .expect("a trader cannot block their own liquidation");
+
+    // 1,100 posted, less the 10 open fee and the 900 loss, leaves 190 of
+    // equity: 100 to the liquidator (1% of notional) and 90 back to the trader.
+    assert_eq!(
+        get_token_account_balance(&market.svm, &liquidator_collateral).unwrap(),
+        100 * ONE_USDC
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &refund_account).unwrap(),
+        90 * ONE_USDC
+    );
+    assert!(market
+        .svm
+        .get_account(&market.position_pda(&trader.pubkey(), Side::Long))
+        .is_none());
+    assert_eq!(market.pool_state().long_size, 0);
+}
+
+/// The refund still reaches only the trader: a liquidator cannot name a token
+/// account of their own to collect the position's remaining equity.
+#[test]
+fn test_liquidation_refund_must_go_to_the_position_owner() {
+    let mut market = Market::default_market();
+    market.seed_liquidity(100_000 * ONE_USDC);
+
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (trader, trader_collateral) = market.funded_trader(collateral);
+    market
+        .open_position(&trader, trader_collateral, Side::Long, collateral, size, 0)
+        .unwrap();
+    market.set_price(dollars(91));
+
+    let liquidator = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    create_associated_token_account(
+        &mut market.svm,
+        &liquidator.pubkey(),
+        &market.collateral_mint,
+        &market.payer,
+        None,
+    )
+    .unwrap();
+    // A second token account of the liquidator's, so the refund account is
+    // not also the fee account (Anchor refuses a duplicated writable account
+    // before it checks anything else).
+    let liquidator_second_account =
+        market.create_token_account_owned_by(&liquidator, &liquidator.pubkey());
+
+    assert_fails_with_anchor_error(
+        market.liquidate(
+            &liquidator,
+            &trader.pubkey(),
+            liquidator_second_account,
+            Side::Long,
+        ),
+        AnchorErrorCode::ConstraintTokenOwner,
+    );
+    assert!(market
+        .svm
+        .get_account(&market.position_pda(&trader.pubkey(), Side::Long))
+        .is_some());
+
+    market
+        .liquidate(&liquidator, &trader.pubkey(), trader_collateral, Side::Long)
+        .unwrap();
+    assert_eq!(
+        get_token_account_balance(&market.svm, &trader_collateral).unwrap(),
+        90 * ONE_USDC
+    );
 }
 
 #[test]
