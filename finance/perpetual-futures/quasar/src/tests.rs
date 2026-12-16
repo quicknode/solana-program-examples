@@ -714,6 +714,7 @@ fn liquidation_refund_must_go_to_the_position_owner(test: &mut Test) {
         "the liquidator took the trader's refund: {} of {refund} landed in their own account",
         test.tokens(LIQUIDATOR_SECOND_COLLATERAL),
     );
+    stolen.fails(ProgramError::InvalidAccountData);
     assert_eq!(test.tokens(LIQUIDATOR_SECOND_COLLATERAL), 0);
     assert!(test.account(position).is_some());
 
@@ -722,17 +723,16 @@ fn liquidation_refund_must_go_to_the_position_owner(test: &mut Test) {
     let trader_other_mint_account = Pubkey::new_from_array([23; 32]);
     test.add(Mint::new(ADMIN).at(other_mint).decimals(6));
     test.add(TokenAccount::new(other_mint, TRADER).at(trader_other_mint_account));
-    assert!(test
-        .send(LiquidatePositionInstruction {
-            liquidator: LIQUIDATOR,
-            owner: TRADER,
-            oracle_feed: FEED,
-            collateral_mint: COLLATERAL_MINT,
-            custody_vault: env.custody_vault,
-            trader_collateral: trader_other_mint_account,
-            liquidator_collateral: LIQUIDATOR_COLLATERAL,
-        })
-        .is_err());
+    test.send(LiquidatePositionInstruction {
+        liquidator: LIQUIDATOR,
+        owner: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        trader_collateral: trader_other_mint_account,
+        liquidator_collateral: LIQUIDATOR_COLLATERAL,
+    })
+    .fails(ProgramError::InvalidAccountData);
 
     // Named honestly, the liquidation pays the fee to the liquidator and the
     // rest to the trader.

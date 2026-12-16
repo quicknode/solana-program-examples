@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A liquidator could take the trader's refund.** The Quasar perpetual futures'
   `liquidate_position` accepted any token account as `trader_collateral`, the account a liquidated
   position's remaining equity is paid into, so a liquidator could name an account of their own and
-  collect that equity on top of the liquidation fee. It now requires a collateral-mint token account
+  collect that equity on top of the liquidation fee. It now requires a token account for the collateral token,
   owned by the position's owner, and `liquidation_refund_must_go_to_the_position_owner` runs the
   attack. The Anchor versions already bound the account to the owner.
 
