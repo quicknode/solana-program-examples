@@ -50,3 +50,41 @@ fn initialize_then_hook_increments_the_transfer_counter(test: &mut Test) {
     let account = test.account(counter).expect("counter missing");
     assert_eq!(account.data[8], 1, "counter should be 1");
 }
+
+/// Mallory calls the hook directly and passes the mint's ExtraAccountMetaList
+/// where the counter belongs. The hook adds one to the bytes it treats as the
+/// count, which in that account is the length of the list, and the Token
+/// Extensions program can then no longer read the list: every transfer of the
+/// mint fails from then on. The hook must refuse any account but the counter.
+#[quasar_test]
+fn hook_refuses_a_counter_account_that_is_not_the_counter(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let (meta_list, counter) = pdas();
+
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list,
+        mint: MINT,
+        counter_account: counter,
+    })
+    .succeeds();
+    let meta_list_before = test.account(meta_list).unwrap().data.clone();
+
+    test.send(TransferHookInstruction {
+        source_token: SOURCE_TOKEN,
+        mint: MINT,
+        destination_token: DESTINATION_TOKEN,
+        owner: OWNER,
+        // The hook does not read this account, so any address will do.
+        extra_account_meta_list: Pubkey::new_from_array([9; 32]),
+        counter_account: meta_list,
+        amount: 25,
+    })
+    .fails(ProgramError::InvalidSeeds);
+
+    assert_eq!(
+        test.account(meta_list).unwrap().data,
+        meta_list_before,
+        "the mint's ExtraAccountMetaList was overwritten"
+    );
+}

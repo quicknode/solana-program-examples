@@ -182,6 +182,18 @@ pub struct TransferHookAccountConstraints {
 #[inline(always)]
 fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result<(), ProgramError> {
     // Read the current counter from the account data
+    // The counter is this program's `counter` account. The hook writes to it,
+    // so any other account of this program passed here, such as a mint's
+    // ExtraAccountMetaList, would have its bytes overwritten.
+    let (counter_pda, _) = quasar_lang::pda::try_find_program_address(&[b"counter"], &crate::ID)?;
+    let counter_view = accounts.counter_account.to_account_view();
+    if counter_view.address() != &counter_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if !counter_view.owned_by(&crate::ID) {
+        return Err(ProgramError::IllegalOwner);
+    }
+
     let view = unsafe {
         &mut *(&mut accounts.counter_account as *mut UncheckedAccount as *mut AccountView)
     };

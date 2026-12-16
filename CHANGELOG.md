@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Quasar transfer hooks check the counter account
+
+- **Anyone could break transfers of a mint that uses a Quasar counting hook.** The Quasar
+  `counter`, `account-data-as-seed` and `transfer-cost` transfer hooks added one to whatever
+  account the caller passed as `counter_account`. Called directly with a mint's
+  ExtraAccountMetaList in that position, the hook raised the list's length field past the end of
+  the account, after which the Token Extensions program could not read the list and every transfer
+  of that mint failed. Each hook now requires the counter account at its derived address, owned by
+  the program, and `hook_refuses_a_counter_account_that_is_not_the_counter` runs the attack in
+  each.
+
 ## [2026-12-16] - Resizing accounts example checks who updates a message
 
 - **Anyone could overwrite another wallet's message and take its rent.** In all three versions of
