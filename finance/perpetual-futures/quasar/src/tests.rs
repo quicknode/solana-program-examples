@@ -51,6 +51,7 @@ const SECOND_TRADER: Pubkey = Pubkey::new_from_array([18; 32]);
 const SECOND_TRADER_COLLATERAL: Pubkey = Pubkey::new_from_array([19; 32]);
 // A program that is not the one the pool recorded as its feed's owner.
 const OTHER_PROGRAM: Pubkey = Pubkey::new_from_array([20; 32]);
+const LIQUIDATOR_SECOND_COLLATERAL: Pubkey = Pubkey::new_from_array([21; 32]);
 
 // Matches `PRICE_AVERAGE_WINDOW_SECONDS`: one fold after this many seconds
 // replaces the pool's average price with the oracle price.
@@ -669,6 +670,76 @@ fn liquidate_underwater_long_pays_the_liquidator_and_closes(test: &mut Test) {
         test.tokens(LIQUIDATOR_COLLATERAL) > 0,
         "liquidator should earn the liquidation fee"
     );
+}
+
+/// What is left of a liquidated position after the liquidator's fee belongs to
+/// the trader. The liquidator names the account it is paid into, so the
+/// program has to check that account is the trader's: a liquidator who names
+/// a token account of their own would otherwise collect the refund as well as
+/// the fee.
+#[quasar_test]
+fn liquidation_refund_must_go_to_the_position_owner(test: &mut Test) {
+    let env = setup(test);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    fund(test, TRADER, TRADER_COLLATERAL, collateral);
+    open_position(test, &env, 0, collateral, size).succeeds();
+
+    // Price falls 9%: the long loses $900 of its $1,090 net collateral, which
+    // leaves $190 of equity, below the $455 maintenance requirement. The
+    // liquidator's fee is 1% of the $10,000 size, and the other $90 is the
+    // trader's.
+    set_feed(test, dollars(91), 0);
+    let fee = 100 * ONE_USDC;
+    let refund = 90 * ONE_USDC;
+    let position = test.derive_pda(Position::seeds(&env.pool, &TRADER));
+
+    // The liquidator names a second token account of their own as the
+    // trader's refund account.
+    fund(test, LIQUIDATOR, LIQUIDATOR_SECOND_COLLATERAL, 0);
+    let stolen = test.send(LiquidatePositionInstruction {
+        liquidator: LIQUIDATOR,
+        owner: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        trader_collateral: LIQUIDATOR_SECOND_COLLATERAL,
+        liquidator_collateral: LIQUIDATOR_COLLATERAL,
+    });
+    assert!(
+        stolen.is_err(),
+        "the liquidator took the trader's refund: {} of {refund} landed in their own account",
+        test.tokens(LIQUIDATOR_SECOND_COLLATERAL),
+    );
+    stolen.fails(ProgramError::InvalidAccountData);
+    assert_eq!(test.tokens(LIQUIDATOR_SECOND_COLLATERAL), 0);
+    assert!(test.account(position).is_some());
+
+    // The trader's own account for another mint is refused as well.
+    let other_mint = Pubkey::new_from_array([22; 32]);
+    let trader_other_mint_account = Pubkey::new_from_array([23; 32]);
+    test.add(Mint::new(ADMIN).at(other_mint).decimals(6));
+    test.add(TokenAccount::new(other_mint, TRADER).at(trader_other_mint_account));
+    test.send(LiquidatePositionInstruction {
+        liquidator: LIQUIDATOR,
+        owner: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        trader_collateral: trader_other_mint_account,
+        liquidator_collateral: LIQUIDATOR_COLLATERAL,
+    })
+    .fails(ProgramError::InvalidAccountData);
+
+    // Named honestly, the liquidation pays the fee to the liquidator and the
+    // rest to the trader.
+    liquidate(test, &env).succeeds().is_closed(position);
+    assert_eq!(test.tokens(LIQUIDATOR_COLLATERAL), fee);
+    assert_eq!(test.tokens(TRADER_COLLATERAL), refund);
+    assert_vault_matches_ledger(test, &env);
 }
 
 #[quasar_test]

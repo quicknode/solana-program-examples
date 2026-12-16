@@ -16,6 +16,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `obligation_cannot_borrow_from_its_collateral_reserve` runs the attack, and the lending Kani crate
   gains `proof_reserve_is_never_both_collateral_and_borrow`.
 
+## [2026-12-16] - Managed fund deposits cannot inflate the share price
+
+- **`finance/managed-fund` accepted a deposit that minted zero shares**, in the Anchor v2,
+  Anchor v1 and Quasar copies. The fund prices shares from recorded holdings, which keeps a transfer
+  straight into a vault out of the share price, but a deposit worth less than one share went
+  through `deposit`, was recorded, and minted nothing. An attacker holding a supply of one share
+  could double that share's price with each such deposit at no cost, since they owned every share,
+  until the next depositor's USDC was itself worth less than a share and minted zero: a 1,000 USDC
+  deposit with no `minimum_shares` floor went to the attacker whole. `deposit` now refuses a
+  deposit that mints no shares (`ZeroSharesMinted`), and a fund's first deposit locks
+  `MINIMUM_SHARES` (1,000), counted in the supply and minted to nobody, so the supply cannot be
+  brought down to a few shares (`FirstDepositTooSmall` for a first deposit below that). A first
+  depositor now receives `deposit - 1,000` shares. `test_share_price_cannot_be_inflated_through_deposits`
+  runs the attack in each copy, and the Kani crate gains
+  `proof_deposit_overpays_by_less_than_one_share` and
+  `proof_inflating_share_price_costs_more_than_it_takes`.
+
+## [2026-12-16] - Perpetual futures liquidation cannot be blocked by the trader
+
+- **A trader could make their own position impossible to liquidate.** In the Anchor and Anchor v1
+  perpetual futures, `liquidate_position` required the refund account, `trader_collateral`, to be
+  the position owner's associated token account. The trader controls that account: after one
+  `SetAuthority` handing it to another wallet, no account could pass the check, every liquidation
+  failed, and the liquidity providers carried the position's loss. `trader_collateral` is now any
+  token account of the collateral mint owned by the position's owner, and
+  `test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account` runs the attack.
+
+## [2026-12-16] - Quasar perpetual futures liquidation refunds only the trader
+
+- **A liquidator could take the trader's refund.** The Quasar perpetual futures'
+  `liquidate_position` accepted any token account as `trader_collateral`, the account a liquidated
+  position's remaining equity is paid into, so a liquidator could name an account of their own and
+  collect that equity on top of the liquidation fee. It now requires a token account for the collateral token,
+  owned by the position's owner, and `liquidation_refund_must_go_to_the_position_owner` runs the
+  attack. The Anchor versions already bound the account to the owner.
+
 ## [2026-12-10] - Fundraiser claims check the mint
 
 - **`check_contributions` accepted any mint.** In the Anchor and Anchor v1 fundraisers it took

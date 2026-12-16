@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-16
+
+### Fixed
+
+- **The share price could be inflated through `deposit`.** The program prices shares from recorded holdings, so a transfer straight into a vault cannot move the price, but `deposit` accepted a deposit that minted zero shares and recorded its USDC. An attacker holding a supply of one share could deposit just under that share's worth, minting `floor(amount × 1 / NAV) = 0` shares, and double the share's price for free, since they owned every share; after about thirty such deposits one share was worth more than 1,000 USDC, and a victim's 1,000 USDC deposit with no `minimum_shares` floor minted zero shares and belonged to the attacker. `deposit` now refuses a deposit that would mint no shares (`ZeroSharesMinted`), and a fund's first deposit locks `MINIMUM_SHARES` (1,000): they are counted in `total_shares` and minted to nobody, so the supply can never be brought down to a few shares and raising the share price costs a thousand times the increase. A first deposit of fewer than 1,000 minor units fails with `FirstDepositTooSmall`. The share count is also converted to `u64` with a checked conversion instead of `as`. Tested by `test_share_price_cannot_be_inflated_through_deposits`, which runs the attack and fails on the old program with `victim got back 0 of 1000000000`, by `test_deposit_rejects_zero_shares` and by `test_first_deposit_locks_minimum_shares`. The Kani crate models the locked shares and the refusal, and adds `proof_deposit_overpays_by_less_than_one_share` and `proof_inflating_share_price_costs_more_than_it_takes`.
+
+### Changed
+
+- **A first depositor receives `deposit − 1,000` shares**, and `total_shares` never returns to zero once a fund has taken a deposit. The tests that asserted a first deposit's share count, or a sole holder's full withdrawal, now expect the locked shares' slice to stay in the fund: Alice's 900 USDC mints 899,999,000 shares of a 900,000,000 supply. `test_donation_does_not_inflate_share_price` opens the fund with 1,001 minor units, the smallest deposit that mints a share, and `test_deposit_rejects_leg_that_buys_nothing` makes its one-minor-unit deposit into a fund that already has one.
+
 ## 2026-12-09
 
 - `initialize_fund` and `add_asset` create their vaults with `init_if_needed` instead of `init`. Every vault is the fund PDA's associated token account for a mint, and the fund PDA comes only from its index, so anyone could create a vault first; `init` then stopped that fund from ever being opened, or stopped the manager from ever adding that asset, because the program never closes a vault. `test_fund_opens_when_vaults_already_exist` creates all three vaults first, then opens the fund, adds both assets and takes a deposit.

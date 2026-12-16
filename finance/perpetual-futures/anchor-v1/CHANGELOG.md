@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased, 2026-12-16
+
+A trader could make their own position impossible to liquidate.
+`liquidate_position` required `trader_collateral`, the account the position's
+remaining equity is refunded to, to be the owner's associated token account.
+That address is fixed and the trader controls the account at it: one
+`SetAuthority` instruction hands it to another wallet, after which the
+associated-token-account check fails for every caller and no other account can
+pass it. The position could then never be liquidated, so the trader kept the
+upside of a recovery while the liquidity providers carried a loss that grew
+past the collateral. `trader_collateral` is now any token account of the
+collateral mint owned by the position's owner, so a liquidator can create one
+at a new address and the refund still reaches only the trader. Tested by
+`test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account`, which
+fails on the old program, and
+`test_liquidation_refund_must_go_to_the_position_owner`.
+
 ## Unreleased, 2026-10-05
 
 Liquidity-provider shares are priced against the provider.

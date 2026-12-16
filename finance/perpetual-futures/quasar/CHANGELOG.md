@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased, 2026-12-16
+
+A liquidator could take the trader's refund. `liquidate_position` pays the
+liquidator's fee to `liquidator_collateral` and whatever equity is left to
+`trader_collateral`, and it accepted any token account as `trader_collateral`:
+nothing tied it to the position's owner or to the collateral mint. A liquidator
+could name a second token account of their own and collect the trader's
+remaining equity on top of the fee. `trader_collateral` now carries
+`token(mint = collateral_mint, authority = owner)`, as the Anchor versions
+require the refund account to be the owner's. Tested by
+`liquidation_refund_must_go_to_the_position_owner`, which fails on the old
+program with `the liquidator took the trader's refund: 90000000 of 90000000
+landed in their own account`.
+
 ## Unreleased, 2026-10-05
 
 Liquidity-provider shares are priced against the provider.
