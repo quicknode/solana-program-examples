@@ -11,7 +11,7 @@ use crate::error::FundError;
 use crate::oracle::{
     asset_value_in_usdc_rounded_up, load_price, read_token_amount, usdc_to_asset_amount,
 };
-use crate::state::{AssetConfig, Fund};
+use crate::state::{AssetConfig, Fund, MINIMUM_SHARES};
 
 #[derive(Accounts)]
 pub struct DepositAccountConstraints {
@@ -158,21 +158,33 @@ pub fn handle_deposit(
             .ok_or(FundError::MathOverflow)?;
     }
 
-    // shares = usdc_amount * total_shares / nav (floor); first deposit is 1:1.
-    let shares_to_mint: u64 = if total_shares == 0 {
-        usdc_amount
+    // shares = usdc_amount * total_shares / nav (floor). The first deposit is
+    // priced 1:1, and MINIMUM_SHARES of it are counted in the supply but minted
+    // to nobody, so the supply can never be brought back down to a few shares.
+    let (shares_to_mint, shares_issued): (u64, u64) = if total_shares == 0 {
+        let shares_to_mint = usdc_amount
+            .checked_sub(MINIMUM_SHARES)
+            .ok_or(FundError::FirstDepositTooSmall)?;
+        (shares_to_mint, usdc_amount)
     } else {
-        (usdc_amount as u128)
+        let shares: u64 = (usdc_amount as u128)
             .checked_mul(total_shares as u128)
             .ok_or(FundError::MathOverflow)?
             .checked_div(nav)
-            .ok_or(FundError::MathOverflow)? as u64
+            .ok_or(FundError::MathOverflow)?
+            .try_into()
+            .map_err(|_| FundError::MathOverflow)?;
+        (shares, shares)
     };
 
+    // A deposit worth less than one share would be recorded in the holdings and
+    // mint nothing: the depositor's loss, and a way for whoever holds the supply
+    // to raise the share price for free. Refuse it.
+    require!(shares_to_mint > 0, FundError::ZeroSharesMinted);
     require!(shares_to_mint >= minimum_shares, FundError::SlippageTooHigh);
 
     context.accounts.fund.total_shares = total_shares
-        .checked_add(shares_to_mint)
+        .checked_add(shares_issued)
         .ok_or(FundError::MathOverflow)?;
     usdc_holdings = usdc_holdings
         .checked_add(usdc_amount)

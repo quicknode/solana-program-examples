@@ -11,6 +11,23 @@ use anchor_lang::prelude::*;
 /// currency, held separately, and does not count against this.
 pub const MAX_ASSETS: u8 = 16;
 
+/// Shares withheld from a fund's first deposit and never minted to anyone. The
+/// first depositor receives `deposit - MINIMUM_SHARES` shares while
+/// `Fund::total_shares` counts the whole deposit, the convention Uniswap V2
+/// uses, so the withheld shares belong to nobody and their slice of the fund
+/// never leaves.
+///
+/// Recorded holdings already keep a transfer straight into a vault out of the
+/// share price. This closes the same attack made through `deposit` itself:
+/// with a supply of one share, a deposit worth just under that share mints
+/// nothing and is recorded, so the share's price doubles at no cost to the
+/// holder of the whole supply, until the next depositor's USDC mints zero
+/// shares. With these shares outstanding the supply never falls below
+/// `MINIMUM_SHARES`, and whoever raises the share price pays that many times
+/// the increase to shares they cannot redeem.
+#[constant]
+pub const MINIMUM_SHARES: u64 = 1_000;
+
 /// One fund (basket). Its address is a PDA seeded by a caller-chosen index,
 /// e.g. seeds `"fund" + 0`, so funds are addressed by a simple counter
 /// rather than by the manager's key. The index is stored here so every handler

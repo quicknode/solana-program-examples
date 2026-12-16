@@ -158,6 +158,8 @@ const FEE_BPS: u16 = 100; // 1%
 const SLIPPAGE_BPS: u16 = 100; // 1%
 const REBALANCE_THRESHOLD_BPS: u16 = 200; // two percentage points
 const FUND_INDEX: u64 = 0; // fund PDA seed: "fund" + 0
+/// Shares a fund's first deposit counts in the supply and mints to nobody.
+const LOCKED_SHARES: u64 = managed_fund::MINIMUM_SHARES;
 
 struct TestContext {
     svm: LiteSVM,
@@ -1154,14 +1156,16 @@ fn test_deposit_first() {
 
     let amount = 1_000_000u64; // 1 USDC
     let user = fund_user(&mut ctx, amount);
-    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
 
-    // First deposit is 1:1, then deployed at 40/60: 0.4 USDC -> TSLAx, 0.6 -> NVDAx,
+    // First deposit is priced 1:1: the supply is the whole deposit, of which
+    // LOCKED_SHARES are minted to nobody. It is deployed at 40/60: 0.4 USDC -> TSLAx, 0.6 -> NVDAx,
     // leaving no idle USDC. The basket vaults count eight-decimal minor units.
     assert_eq!(
         get_token_account_balance(&ctx.svm, &user_share).unwrap(),
-        amount
+        amount - LOCKED_SHARES
     );
+    assert_eq!(read_fund(&ctx).total_shares, amount);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &ctx.vault_usdc).unwrap(),
         0
@@ -1192,7 +1196,7 @@ fn test_deposit_values_assets_rounding_up() {
 
     let amount = 1_000_000u64; // 1 USDC
     let first = fund_user(&mut ctx, amount);
-    do_deposit(&mut ctx, &first, amount, amount);
+    do_deposit(&mut ctx, &first, amount, amount - LOCKED_SHARES);
     let fund = read_fund(&ctx);
     assert_eq!(fund.usdc_holdings, 0);
     assert_eq!(fund.asset_holdings[0], 160_000);
@@ -1339,13 +1343,14 @@ fn test_deposit_fair_pricing() {
     let mut ctx = setup_full();
     standard_fund(&mut ctx);
 
-    // Alice deposits 900 USDC (first deposit 1:1 -> 900,000,000 shares), auto-deployed
+    // Alice deposits 900 USDC (first deposit 1:1 -> a supply of 900,000,000
+    // shares, all hers but the locked minimum), auto-deployed
     // 40/60: 1.44 TSLAx + 3.0 NVDAx. NAV = 900 USDC.
     let alice = fund_user(&mut ctx, 900_000_000);
     let alice_share = do_deposit(&mut ctx, &alice, 900_000_000, 1);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_share).unwrap(),
-        900_000_000
+        900_000_000 - LOCKED_SHARES
     );
 
     // NVDAx rises 180 -> 200. NAV rises to 0 + 1.44*250 + 3.0*200 = 960 USDC.
@@ -1363,7 +1368,7 @@ fn test_deposit_fair_pricing() {
     // Alice's shares are untouched; supply is the two deposits combined.
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_share).unwrap(),
-        900_000_000
+        900_000_000 - LOCKED_SHARES
     );
     let fund = read_fund(&ctx);
     assert_eq!(fund.total_shares, 1_350_000_000);
@@ -1561,16 +1566,17 @@ fn test_withdraw() {
     send_transaction_from_instructions(&mut ctx.svm, vec![ix], &[&user], &user.pubkey(), None)
         .unwrap();
 
-    // Sole holder withdraws everything in kind: all 0.016 TSLAx + 0.03333333
-    // NVDAx, no USDC.
+    // The sole holder withdraws every share they hold, in kind and with no
+    // USDC: 9,999,000 of the 10,000,000 supply, so all but the locked shares'
+    // 0.01% of the 0.016 TSLAx and 0.03333333 NVDAx, floored.
     assert_eq!(get_token_account_balance(&ctx.svm, &user_usdc).unwrap(), 0);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &derive_ata(&user.pubkey(), &ctx.tsla_mint)).unwrap(),
-        1_600_000
+        1_599_840
     );
     assert_eq!(
         get_token_account_balance(&ctx.svm, &derive_ata(&user.pubkey(), &ctx.nvda_mint)).unwrap(),
-        3_333_333
+        3_332_999
     );
 }
 
@@ -1808,12 +1814,13 @@ fn test_full_lifecycle() {
     let mut ctx = setup_full();
     standard_fund(&mut ctx);
 
-    // Alice deposits 900 USDC -> 900,000,000 shares, deployed to 1.44 TSLAx + 3.0 NVDAx.
+    // Alice deposits 900 USDC -> a supply of 900,000,000 shares, all hers but
+    // the locked minimum, deployed to 1.44 TSLAx + 3.0 NVDAx.
     let alice = fund_user(&mut ctx, 900_000_000);
     let alice_share = do_deposit(&mut ctx, &alice, 900_000_000, 1);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_share).unwrap(),
-        900_000_000
+        900_000_000 - LOCKED_SHARES
     );
     assert_eq!(
         get_token_account_balance(&ctx.svm, &ctx.vault_tsla).unwrap(),
@@ -1867,22 +1874,23 @@ fn test_full_lifecycle() {
     );
     assert_eq!(read_fund(&ctx).total_shares, 1_363_500_000);
 
-    // Alice withdraws all 900,000,000 shares in kind: her 900/1363.5 slice of
-    // each vault, floored: 1.52079207 TSLAx and 2.85148514 NVDAx.
-    do_withdraw(&mut ctx, &alice, 900_000_000, 0);
+    // Alice withdraws all 899,999,000 of her shares in kind: her
+    // 899.999/1363.5 slice of each vault, floored: 1.52079038 TSLAx and
+    // 2.85148198 NVDAx.
+    do_withdraw(&mut ctx, &alice, 900_000_000 - LOCKED_SHARES, 0);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &derive_ata(&alice.pubkey(), &ctx.tsla_mint)).unwrap(),
-        152_079_207
+        152_079_038
     );
     assert_eq!(
         get_token_account_balance(&ctx.svm, &derive_ata(&alice.pubkey(), &ctx.nvda_mint)).unwrap(),
-        285_148_514
+        285_148_198
     );
     assert_eq!(
         get_token_account_balance(&ctx.svm, &derive_ata(&alice.pubkey(), &ctx.usdc_mint)).unwrap(),
         0
     );
-    assert_eq!(read_fund(&ctx).total_shares, 463_500_000);
+    assert_eq!(read_fund(&ctx).total_shares, 463_500_000 + LOCKED_SHARES);
     assert_holdings_match_vaults(&ctx);
 }
 
@@ -1901,15 +1909,18 @@ fn test_donation_does_not_inflate_share_price() {
     let donation = 1_000_000_000u64; // 1,000 USDC
     let victim_deposit = 1_000_000_000u64; // 1,000 USDC
 
-    // The attacker deposits one minor unit. Both 40/60 deploy legs round down to
-    // zero USDC and are skipped, so the minor unit stays in the USDC vault,
-    // recorded, and the empty-fund deposit mints one share per minor unit.
-    let attacker = fund_user(&mut ctx, 1 + donation);
-    let attacker_share = do_deposit(&mut ctx, &attacker, 1, 0);
+    // The attacker opens the fund with the smallest deposit that mints them a
+    // share: one minor unit more than the shares the first deposit locks. The
+    // 40/60 legs deploy 400 and 600 of the 1,001 minor units and the last one
+    // stays in the USDC vault, recorded.
+    let attacker_deposit = LOCKED_SHARES + 1;
+    let attacker = fund_user(&mut ctx, attacker_deposit + donation);
+    let attacker_share = do_deposit(&mut ctx, &attacker, attacker_deposit, 0);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &attacker_share).unwrap(),
         1
     );
+    assert_eq!(read_fund(&ctx).total_shares, attacker_deposit);
     assert_eq!(read_fund(&ctx).usdc_holdings, 1);
 
     // The donation lands in the vault without going through the deposit handler.
@@ -1925,9 +1936,9 @@ fn test_donation_does_not_inflate_share_price() {
     );
 
     // The victim deposits 1,000 USDC with no floor. Priced off the recorded NAV
-    // of one minor unit against one share: 1,000,000,000 * 1 / 1 shares, the same
-    // as with no donation at all. Read off the vault balance it would have been
-    // 1,000,000,000 * 1 / 1,000,000,001 = 0.
+    // of 1,001 minor units against 1,001 shares: 1,000,000,000 shares, the same
+    // as with no donation at all. Read off the vault balances it would have been
+    // 1,000,000,000 * 1,001 / 1,000,001,001 = 1,000.
     let victim = fund_user(&mut ctx, victim_deposit);
     let victim_share = do_deposit(&mut ctx, &victim, victim_deposit, 0);
     let victim_shares = get_token_account_balance(&ctx.svm, &victim_share).unwrap();
@@ -1942,29 +1953,34 @@ fn test_donation_does_not_inflate_share_price() {
         "victim got back {victim_value} of {victim_deposit}"
     );
 
-    // The attacker redeems their one share for the recorded holdings left: their
-    // own minor unit plus the victim's rounding dust, under a tenth of a cent.
-    // The donation is never paid out.
+    // The attacker redeems their one share for its slice of the recorded
+    // holdings left, under a tenth of a cent. The donation is never paid out,
+    // and the locked shares stay in the supply.
     do_withdraw(&mut ctx, &attacker, 1, 0);
     let attacker_value = value_in_usdc(&ctx, &attacker.pubkey());
     assert!(
         attacker_value < 1_000,
         "attacker got back {attacker_value} minor units"
     );
-    assert_eq!(read_fund(&ctx).total_shares, 0);
-    assert_eq!(read_fund(&ctx).usdc_holdings, 0);
+    assert_eq!(read_fund(&ctx).total_shares, LOCKED_SHARES);
     assert!(get_token_account_balance(&ctx.svm, &ctx.vault_usdc).unwrap() >= donation);
 }
 
 /// A deposit leg that spends USDC and buys none of its asset would mint shares
-/// against no recorded value, and every later deposit would then divide by a
-/// zero NAV. With TSLAx at 100% and $250, a one-minor-unit deposit swaps its
-/// minor unit for zero TSLAx, so the deposit must be refused.
+/// against no recorded value. With TSLAx at 100% and $250, a one-minor-unit
+/// deposit is worth one share and swaps its minor unit for zero TSLAx, so the
+/// deposit must be refused.
 #[test]
 fn test_deposit_rejects_leg_that_buys_nothing() {
     let mut ctx = setup_full();
     tsla_only_fund(&mut ctx);
     set_weight(&mut ctx, 0, 10_000).unwrap();
+
+    // A deposit large enough to buy some TSLAx goes through: 1 USDC buys 0.004.
+    let user = fund_user(&mut ctx, 1_000_000);
+    do_deposit_tsla_only(&mut ctx, &user, 1_000_000, 1);
+    assert_eq!(read_fund(&ctx).asset_holdings[0], 400_000);
+    let before = read_fund(&ctx);
 
     let attacker = fund_user(&mut ctx, 1);
     let ix = deposit_instruction(&ctx, &attacker, 1, 0, deposit_remaining_tsla(&ctx));
@@ -1983,12 +1999,56 @@ fn test_deposit_rejects_leg_that_buys_nothing() {
         err.contains(&program_error(FundError::DepositTooSmall)),
         "{err}"
     );
+    assert_eq!(read_fund(&ctx).total_shares, before.total_shares);
+    assert_eq!(read_fund(&ctx).asset_holdings[0], before.asset_holdings[0]);
+}
+
+/// A fund's first deposit is priced 1:1 and locks `MINIMUM_SHARES` of itself:
+/// they are counted in the supply and minted to nobody. A first deposit no
+/// larger than that would leave its depositor with no shares, so it is refused.
+#[test]
+fn test_first_deposit_locks_minimum_shares() {
+    let mut ctx = setup_full();
+    standard_fund(&mut ctx);
+
+    for too_small in [1, LOCKED_SHARES - 1] {
+        let user = fund_user(&mut ctx, too_small);
+        let ix = deposit_instruction(&ctx, &user, too_small, 0, deposit_remaining(&ctx));
+        assert_program_error(
+            send_transaction_from_instructions(
+                &mut ctx.svm,
+                vec![ix],
+                &[&user],
+                &user.pubkey(),
+                None,
+            ),
+            FundError::FirstDepositTooSmall,
+            "a first deposit below the locked minimum must fail",
+        );
+    }
+    let user = fund_user(&mut ctx, LOCKED_SHARES);
+    let ix = deposit_instruction(&ctx, &user, LOCKED_SHARES, 0, deposit_remaining(&ctx));
+    assert_program_error(
+        send_transaction_from_instructions(&mut ctx.svm, vec![ix], &[&user], &user.pubkey(), None),
+        FundError::ZeroSharesMinted,
+        "a first deposit that is all locked shares must fail",
+    );
     assert_eq!(read_fund(&ctx).total_shares, 0);
 
-    // A deposit large enough to buy some TSLAx goes through: 1 USDC buys 0.004.
-    let user = fund_user(&mut ctx, 1_000_000);
-    do_deposit_tsla_only(&mut ctx, &user, 1_000_000, 1);
-    assert_eq!(read_fund(&ctx).asset_holdings[0], 400_000);
+    // 1 USDC: the supply is the whole deposit and the depositor holds all of it
+    // but the locked shares, which no withdrawal can take out.
+    let amount = 1_000_000u64;
+    let user = fund_user(&mut ctx, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
+    let shares = get_token_account_balance(&ctx.svm, &user_share).unwrap();
+    assert_eq!(shares, amount - LOCKED_SHARES);
+    assert_eq!(read_fund(&ctx).total_shares, amount);
+
+    do_withdraw(&mut ctx, &user, shares, 0);
+    let fund = read_fund(&ctx);
+    assert_eq!(fund.total_shares, LOCKED_SHARES);
+    assert!(fund.asset_holdings[0] > 0 && fund.asset_holdings[1] > 0);
+    assert_holdings_match_vaults(&ctx);
 }
 
 /// Transfer `amount` of `mint` from the donor's token account straight into a
@@ -2417,7 +2477,7 @@ fn run_story_with_tsla_decimals(tsla_decimals: u8) {
     let alice_share = do_deposit(&mut ctx, &alice, 900_000_000, 1);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_share).unwrap(),
-        900_000_000
+        900_000_000 - LOCKED_SHARES
     );
     assert_eq!(read_fund(&ctx).asset_holdings[0], 144 * tsla_unit / 100);
     assert_eq!(read_fund(&ctx).asset_holdings[1], 300_000_000);
@@ -2528,11 +2588,12 @@ fn test_partially_verified_price_rejected() {
 
     set_price_feed(&mut ctx.svm, ctx.price_feed_nvda, NVDA_PRICE);
     ctx.svm.expire_blockhash();
-    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &user_share).unwrap(),
-        amount
+        amount - LOCKED_SHARES
     );
+    assert_eq!(read_fund(&ctx).total_shares, amount);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &ctx.vault_usdc).unwrap(),
         0
@@ -2667,10 +2728,10 @@ fn test_truncated_price_feed_rejected() {
 
     set_price_feed(&mut ctx.svm, ctx.price_feed_nvda, NVDA_PRICE);
     ctx.svm.expire_blockhash();
-    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &user_share).unwrap(),
-        amount
+        amount - LOCKED_SHARES
     );
 }
 
@@ -2756,10 +2817,10 @@ fn test_stale_price_rejected() {
 
     advance_seconds(&mut ctx, 60);
     ctx.svm.expire_blockhash();
-    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &user_share).unwrap(),
-        amount
+        amount - LOCKED_SHARES
     );
 }
 
@@ -2804,7 +2865,7 @@ fn test_withdraw_rejects_recipient_owned_by_someone_else() {
     let watched = [alice_share, alice_tsla, alice_nvda, bob_tsla];
     let before = balances(&ctx, &watched);
     let remaining = withdraw_remaining_to(&ctx, bob_tsla, alice_nvda);
-    let ix = withdraw_instruction(&ctx, &alice, 900_000_000, 0, remaining);
+    let ix = withdraw_instruction(&ctx, &alice, 900_000_000 - LOCKED_SHARES, 0, remaining);
     assert_program_error(
         send_transaction_from_instructions(
             &mut ctx.svm,
@@ -2823,16 +2884,18 @@ fn test_withdraw_rejects_recipient_owned_by_someone_else() {
     );
 
     let remaining = withdraw_remaining(&ctx, &alice.pubkey());
-    let ix = withdraw_instruction(&ctx, &alice, 900_000_000, 0, remaining);
+    let ix = withdraw_instruction(&ctx, &alice, 900_000_000 - LOCKED_SHARES, 0, remaining);
     send_transaction_from_instructions(&mut ctx.svm, vec![ix], &[&alice], &alice.pubkey(), None)
         .unwrap();
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_tsla).unwrap(),
-        144_000_000
+        143_999_840,
+        "all but the locked shares' slice of 1.44 TSLAx"
     );
     assert_eq!(
         get_token_account_balance(&ctx.svm, &alice_nvda).unwrap(),
-        300_000_000
+        299_999_666,
+        "all but the locked shares' slice of 3 NVDAx"
     );
     assert_eq!(get_token_account_balance(&ctx.svm, &bob_tsla).unwrap(), 0);
 }
@@ -2859,7 +2922,7 @@ fn test_withdraw_rejects_recipient_for_another_mint() {
     let watched = [alice_share, alice_nvda];
     let before = balances(&ctx, &watched);
     let remaining = withdraw_remaining_to(&ctx, alice_nvda, alice_nvda);
-    let ix = withdraw_instruction(&ctx, &alice, 900_000_000, 0, remaining);
+    let ix = withdraw_instruction(&ctx, &alice, 900_000_000 - LOCKED_SHARES, 0, remaining);
     assert_program_error(
         send_transaction_from_instructions(
             &mut ctx.svm,
@@ -2897,10 +2960,194 @@ fn test_fund_opens_when_vaults_already_exist() {
 
     let amount = 1_000_000u64; // 1 USDC
     let user = fund_user(&mut ctx, amount);
-    let user_share = do_deposit(&mut ctx, &user, amount, amount);
+    let user_share = do_deposit(&mut ctx, &user, amount, amount - LOCKED_SHARES);
     assert_eq!(
         get_token_account_balance(&ctx.svm, &user_share).unwrap(),
-        amount
+        amount - LOCKED_SHARES
     );
     assert_holdings_match_vaults(&ctx);
+}
+
+/// The fund's net asset value in USDC minor units, from its recorded holdings
+/// at the test's starting prices, each asset rounded up as `deposit` does.
+fn recorded_nav(ctx: &TestContext) -> u64 {
+    let fund = read_fund(ctx);
+    let scale = 10u128.pow((ASSET_DECIMALS as i32 - PYTH_EXPONENT - USDC_DECIMALS as i32) as u32);
+    let in_usdc = |amount: u64, price: i64| (amount as u128 * price as u128).div_ceil(scale);
+    (fund.usdc_holdings as u128
+        + in_usdc(fund.asset_holdings[0], TSLA_PRICE)
+        + in_usdc(fund.asset_holdings[1], NVDA_PRICE)) as u64
+}
+
+/// The share-price inflation attack that goes through `deposit` itself, so the
+/// recorded holdings count every minor unit of it.
+///
+/// Recorded holdings stop a transfer straight into a vault from moving the
+/// share price, but a deposit that mints no shares is a donation the program
+/// records. Mallory gets the supply down to a single share she owns, then
+/// deposits one minor unit less than that share is worth, again and again.
+/// Each deposit mints `floor(amount * 1 / nav) = 0` shares and adds its USDC to
+/// the holdings, so the one share roughly doubles in value every time and
+/// costs her nothing: she owns the whole supply. Once the share is worth more
+/// than Bob's deposit, his 1,000 USDC mints zero shares and belongs to her.
+///
+/// The program refuses a deposit that mints no shares, and keeps
+/// `MINIMUM_SHARES` of the first deposit out of circulation, so the supply can
+/// never be brought down to a handful of shares whose price one deposit moves.
+#[test]
+fn test_share_price_cannot_be_inflated_through_deposits() {
+    let mut ctx = setup_full();
+    standard_fund(&mut ctx);
+
+    let victim_deposit = 1_000_000_000u64; // 1,000 USDC
+    let attacker_funds = 10_000_000_000u64; // 10,000 USDC
+    let attacker = fund_user(&mut ctx, attacker_funds);
+    let attacker_share = derive_ata(&attacker.pubkey(), &ctx.share_mint_pda);
+    for mint in [ctx.tsla_mint, ctx.nvda_mint] {
+        create_associated_token_account(&mut ctx.svm, &attacker.pubkey(), &mint, &ctx.payer, None)
+            .unwrap();
+    }
+
+    let try_deposit = |ctx: &mut TestContext, amount: u64| {
+        ctx.svm.expire_blockhash();
+        let ix = deposit_instruction(ctx, &attacker, amount, 0, deposit_remaining(ctx));
+        send_transaction_from_instructions(
+            &mut ctx.svm,
+            vec![ix],
+            &[&attacker],
+            &attacker.pubkey(),
+            None,
+        )
+        .is_ok()
+    };
+    // Burn all but one of the attacker's shares, keeping the supply as small
+    // as the program allows.
+    let withdraw_down_to_one_share = |ctx: &mut TestContext| {
+        let held = get_token_account_balance(&ctx.svm, &attacker_share).unwrap_or(0);
+        if held > 1 {
+            ctx.svm.expire_blockhash();
+            let remaining = withdraw_remaining(ctx, &attacker.pubkey());
+            let ix = withdraw_instruction(ctx, &attacker, held - 1, 0, remaining);
+            let _ = send_transaction_from_instructions(
+                &mut ctx.svm,
+                vec![ix],
+                &[&attacker],
+                &attacker.pubkey(),
+                None,
+            );
+        }
+    };
+
+    // Open the fund with the smallest deposit the program accepts.
+    if !try_deposit(&mut ctx, 1) {
+        assert!(
+            try_deposit(&mut ctx, managed_fund::MINIMUM_SHARES + 10),
+            "the attacker's opening deposit"
+        );
+    }
+    withdraw_down_to_one_share(&mut ctx);
+
+    // Grow the value of each share, then burn back down to one share. Ten
+    // minor units is the smallest deposit whose two legs both buy something.
+    // Once a share is worth more than that, deposit one minor unit less than a
+    // share: it mints nothing. Until then, deposit just under two shares'
+    // worth: it mints one share and overpays for it.
+    for _ in 0..80 {
+        let fund = read_fund(&ctx);
+        if recorded_nav(&ctx) / fund.total_shares > victim_deposit {
+            break;
+        }
+        let share_price = recorded_nav(&ctx).div_ceil(fund.total_shares);
+        let amount = if share_price > 10 {
+            share_price - 1
+        } else {
+            (2 * share_price - 1).max(10)
+        };
+        try_deposit(&mut ctx, amount);
+        withdraw_down_to_one_share(&mut ctx);
+    }
+
+    // Bob deposits 1,000 USDC with no floor of his own, then redeems
+    // whatever shares he was given.
+    let victim = fund_user(&mut ctx, victim_deposit);
+    ctx.svm.expire_blockhash();
+    let ix = deposit_instruction(&ctx, &victim, victim_deposit, 0, deposit_remaining(&ctx));
+    let deposited = send_transaction_from_instructions(
+        &mut ctx.svm,
+        vec![ix],
+        &[&victim],
+        &victim.pubkey(),
+        None,
+    )
+    .is_ok();
+    if deposited {
+        let victim_shares =
+            get_token_account_balance(&ctx.svm, &derive_ata(&victim.pubkey(), &ctx.share_mint_pda))
+                .unwrap();
+        if victim_shares > 0 {
+            do_withdraw(&mut ctx, &victim, victim_shares, 0);
+        }
+    }
+    let victim_value = value_in_usdc(&ctx, &victim.pubkey());
+    assert!(
+        victim_value + 1_000 >= victim_deposit,
+        "victim got back {victim_value} of {victim_deposit}"
+    );
+
+    // Mallory redeems everything she holds: she is left with no more than she
+    // started with.
+    let held = get_token_account_balance(&ctx.svm, &attacker_share).unwrap_or(0);
+    if held > 0 {
+        ctx.svm.expire_blockhash();
+        let remaining = withdraw_remaining(&ctx, &attacker.pubkey());
+        let ix = withdraw_instruction(&ctx, &attacker, held, 0, remaining);
+        send_transaction_from_instructions(
+            &mut ctx.svm,
+            vec![ix],
+            &[&attacker],
+            &attacker.pubkey(),
+            None,
+        )
+        .unwrap();
+    }
+    let attacker_value = value_in_usdc(&ctx, &attacker.pubkey());
+    assert!(
+        attacker_value <= attacker_funds,
+        "attacker turned {attacker_funds} into {attacker_value}"
+    );
+    assert_holdings_match_vaults(&ctx);
+}
+
+/// A deposit worth less than one share mints `floor(amount * shares / nav) = 0`
+/// shares. Accepting it would take the depositor's USDC and give nothing back,
+/// which is also the donation the inflation attack above is built from, so the
+/// program refuses it.
+#[test]
+fn test_deposit_rejects_zero_shares() {
+    let mut ctx = setup_full();
+    standard_fund(&mut ctx);
+
+    let alice = fund_user(&mut ctx, 1_000_000_000);
+    do_deposit(&mut ctx, &alice, 1_000_000_000, 1);
+
+    // NVDAx doubles, so a share is now worth more than one USDC minor unit.
+    set_nvda_price(&mut ctx, NVDA_PRICE * 2, NVDA_RATE * 2);
+    let before = read_fund(&ctx);
+
+    // One minor unit: both deploy legs round to zero and are skipped, and it is
+    // worth less than a share.
+    let bob = fund_user(&mut ctx, 1);
+    let ix = deposit_instruction(&ctx, &bob, 1, 0, deposit_remaining(&ctx));
+    assert_program_error(
+        send_transaction_from_instructions(&mut ctx.svm, vec![ix], &[&bob], &bob.pubkey(), None),
+        FundError::ZeroSharesMinted,
+        "a deposit that mints no shares must fail",
+    );
+    let after = read_fund(&ctx);
+    assert_eq!(after.total_shares, before.total_shares);
+    assert_eq!(after.usdc_holdings, before.usdc_holdings);
+    assert_eq!(
+        get_token_account_balance(&ctx.svm, &derive_ata(&bob.pubkey(), &ctx.usdc_mint)).unwrap(),
+        1
+    );
 }

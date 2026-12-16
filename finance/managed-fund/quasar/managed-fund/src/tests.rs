@@ -10,7 +10,12 @@
 //! `donation_does_not_inflate_share_price` shows a donation straight into the
 //! USDC vault leaves the share price alone, and
 //! `deposit_rejects_leg_that_buys_nothing` shows a deposit too small to buy
-//! any of the asset is refused. The `test_rebalance*` tests run on a two-asset
+//! any of the asset is refused.
+//! `test_share_price_cannot_be_inflated_through_deposits` runs the inflation
+//! attack made through `deposit` itself, `test_deposit_rejects_zero_shares`
+//! shows a deposit worth less than one share is refused, and
+//! `test_first_deposit_locks_minimum_shares` that a fund's first deposit locks
+//! `MINIMUM_SHARES` of itself. The `test_rebalance*` tests run on a two-asset
 //! fund (TSLAx 40%, NVDAx 60%) and carry the Anchor suite's names: a stranger
 //! rebalances a drifted fund, and a fund at target, drift under the threshold,
 //! a repeat call, an over-weight buy side, missing asset accounts and donated
@@ -43,7 +48,7 @@ use {
         instructions::initialize_fund::{MAX_REBALANCE_THRESHOLD_BPS, MIN_REBALANCE_THRESHOLD_BPS},
         state::{
             read_asset_holdings, AssetConfig, AssetVaultPda, Fund, Registry, ShareMintPda,
-            UsdcVaultPda, MAX_ASSETS,
+            UsdcVaultPda, MAX_ASSETS, MINIMUM_SHARES,
         },
     },
     quasar_test::prelude::*,
@@ -72,6 +77,8 @@ const ROUTER_ID_STR: &str = "SWPR8Rk3aq3DrDGLdaANq7xCMnXoUFUJWJJmCWxc8Jm";
 const RATE: u64 = 250_000_000; // router USDC minor units per whole token
 const NOW: i64 = 1_000; // fixed clock for the deposit test
 const FUND_INDEX: u64 = 0;
+/// Shares a fund's first deposit counts in the supply and mints to nobody.
+const LOCKED_SHARES: u64 = MINIMUM_SHARES;
 /// The mock router's `SlippageExceeded`: its errors start at 6000 and this is
 /// the second.
 const ROUTER_SLIPPAGE_EXCEEDED: u32 = 6001;
@@ -287,7 +294,7 @@ fn fund_setup_records_the_basket(test: &mut Test) {
 // six-decimal USDC and asset, asset_value = amount * price / 10^8 gives 250 USDC
 // minor units per asset minor unit.
 const PYTH_PRICE: i64 = 250 * 100_000_000;
-const DEPOSIT: u64 = 1_000;
+const DEPOSIT: u64 = 1_000_000; // 1 USDC
 
 /// Load the router, set up a single-asset fund, fund the depositor, and
 /// initialize the router with the asset's rate. Leaves the Pyth feed to the
@@ -373,7 +380,8 @@ fn set_router_rate(test: &mut Test, mint: Pubkey, rate: u64) {
     .succeeds();
 }
 
-/// Deposit `DEPOSIT` USDC: declared accounts, then remaining accounts per
+/// Deposit `DEPOSIT` USDC, the fund's first deposit, so the depositor is minted
+/// all of it but the locked shares: declared accounts, then remaining accounts per
 /// basket asset (asset_config, vault_asset, asset_mint, asset_rate, price_feed).
 fn send_deposit(test: &mut Test, w: &Pdas) -> Outcome {
     test.send(DepositInstruction {
@@ -386,7 +394,7 @@ fn send_deposit(test: &mut Test, w: &Pdas) -> Outcome {
         router_usdc_treasury: router_treasury_pda(),
         swap_router_program: router_id(),
         usdc_amount: DEPOSIT,
-        minimum_shares: DEPOSIT,
+        minimum_shares: DEPOSIT - LOCKED_SHARES,
         remaining_accounts: vec![
             AccountMeta::new_readonly(w.asset_config, false),
             AccountMeta::new(w.vault_asset, false),
@@ -398,25 +406,28 @@ fn send_deposit(test: &mut Test, w: &Pdas) -> Outcome {
 }
 
 /// Two-program deposit: set up the router + a single-asset fund, then
-/// deposit USDC. The first deposit mints shares 1:1 and deploys the whole
-/// amount into the asset through the router CPI.
+/// deposit USDC. The first deposit is priced 1:1: the supply is the whole
+/// deposit, of which `LOCKED_SHARES` are minted to nobody, and the whole amount
+/// is deployed into the asset through the router CPI.
 #[quasar_test]
 fn deposit_mints_shares_and_deploys_into_the_basket(test: &mut Test) {
     let w = setup_deposit(test);
     add_pyth_feed(test, PYTH_PRICE, NOW);
 
-    const ASSET_OUT: u64 = DEPOSIT * ONE_TOKEN / RATE; // 4
+    const ASSET_OUT: u64 = DEPOSIT * ONE_TOKEN / RATE; // 4,000
 
     send_deposit(test, &w)
         .succeeds()
-        // First deposit mints shares 1:1 with USDC.
-        .has_tokens(DEPOSITOR_SHARE, DEPOSIT)
+        // First deposit is priced 1:1 with USDC, less the locked shares.
+        .has_tokens(DEPOSITOR_SHARE, DEPOSIT - LOCKED_SHARES)
         // The deposit was deployed into the asset via the router.
         .has_tokens(w.vault_asset, ASSET_OUT)
         .has_tokens(DEPOSITOR_USDC, 0)
         .has_tokens(router_treasury_pda(), DEPOSIT)
         // All USDC was swapped out of the vault into the asset.
         .has_tokens(w.vault_usdc, 0);
+    let fund = test.read::<Fund>(w.fund);
+    assert_eq!(u64::from(fund.total_shares), DEPOSIT, "total_shares");
 }
 
 /// Under Alpenglow the Clock's unix_timestamp may only advance by up to twice
@@ -439,7 +450,7 @@ fn deposit_rejects_price_from_before_a_restart(test: &mut Test) {
     add_pyth_feed_posted_at(test, PYTH_PRICE, NOW, 4);
     send_deposit(test, &w)
         .succeeds()
-        .has_tokens(DEPOSITOR_SHARE, DEPOSIT);
+        .has_tokens(DEPOSITOR_SHARE, DEPOSIT - LOCKED_SHARES);
 }
 
 /// The fund reads a Pyth update at fixed offsets that assume a fully verified
@@ -454,12 +465,12 @@ fn test_partially_verified_price_rejected(test: &mut Test) {
     add_partially_verified_pyth_feed(test, PYTH_PRICE, NOW, 2);
     send_deposit(test, &w).fails_with(FundError::PriceNotFullyVerified);
 
-    const ASSET_OUT: u64 = DEPOSIT * ONE_TOKEN / RATE; // 4
+    const ASSET_OUT: u64 = DEPOSIT * ONE_TOKEN / RATE; // 4,000
 
     add_pyth_feed(test, PYTH_PRICE, NOW);
     send_deposit(test, &w)
         .succeeds()
-        .has_tokens(DEPOSITOR_SHARE, DEPOSIT)
+        .has_tokens(DEPOSITOR_SHARE, DEPOSIT - LOCKED_SHARES)
         .has_tokens(w.vault_asset, ASSET_OUT)
         .has_tokens(DEPOSITOR_USDC, 0)
         .has_tokens(router_treasury_pda(), DEPOSIT)
@@ -557,9 +568,11 @@ fn donation_does_not_inflate_share_price(test: &mut Test) {
     let w = setup_deposit(test);
     add_pyth_feed(test, PYTH_PRICE, NOW);
 
-    // The smallest deposit that buys any of the asset at 250 USDC minor units
-    // per asset minor unit.
-    const ATTACKER_DEPOSIT: u64 = RATE / ONE_TOKEN;
+    // The attacker opens the fund with the shares the first deposit locks plus
+    // the smallest amount that buys any of the asset at 250 USDC minor units
+    // per asset minor unit: 1,250 minor units, which buy five of the asset's.
+    const ATTACKER_DEPOSIT: u64 = LOCKED_SHARES + RATE / ONE_TOKEN;
+    const ATTACKER_SHARES: u64 = ATTACKER_DEPOSIT - LOCKED_SHARES;
     const DONATION: u64 = 1_000_000_000; // 1,000 USDC
     const VICTIM_DEPOSIT: u64 = 1_000_000_000; // 1,000 USDC
 
@@ -574,8 +587,9 @@ fn donation_does_not_inflate_share_price(test: &mut Test) {
     );
     add_depositor(test, &w, VICTIM, victim_accounts, VICTIM_DEPOSIT);
 
-    // The empty-fund deposit mints one share per minor unit and buys one minor
-    // unit of the asset.
+    // The empty-fund deposit is priced at one share per minor unit, of which
+    // the attacker is minted all but the locked shares, and buys five minor
+    // units of the asset.
     test.send(deposit_as(
         &w,
         ATTACKER,
@@ -585,8 +599,14 @@ fn donation_does_not_inflate_share_price(test: &mut Test) {
         0,
     ))
     .succeeds()
-    .has_tokens(ATTACKER_SHARE, ATTACKER_DEPOSIT)
-    .has_tokens(w.vault_asset, 1);
+    .has_tokens(ATTACKER_SHARE, ATTACKER_SHARES)
+    .has_tokens(w.vault_asset, 5);
+    let fund = test.read::<Fund>(w.fund);
+    assert_eq!(
+        u64::from(fund.total_shares),
+        ATTACKER_DEPOSIT,
+        "total_shares"
+    );
 
     // The attacker sends 1,000 USDC straight to the USDC vault with an ordinary
     // token transfer (SPL Token `Transfer`, instruction 3). The deposit handler
@@ -612,9 +632,9 @@ fn donation_does_not_inflate_share_price(test: &mut Test) {
     );
 
     // The victim deposits 1,000 USDC with no floor. Priced off the recorded NAV of
-    // 250 minor units against 250 shares: 1,000,000,000 shares, the same as with
-    // no donation at all. Read off the vault balance it would have been
-    // 1,000,000,000 * 250 / 1,000,000,250 = 249.
+    // 1,250 minor units against 1,250 shares: 1,000,000,000 shares, the same as
+    // with no donation at all. Read off the vault balance it would have been
+    // 1,000,000,000 * 1,250 / 1,000,001,250 = 1,249.
     test.send(deposit_as(
         &w,
         VICTIM,
@@ -635,30 +655,40 @@ fn donation_does_not_inflate_share_price(test: &mut Test) {
         VICTIM_DEPOSIT
     );
 
-    // The attacker redeems their shares for what they deposited through the
-    // handler. The donation is never paid out and stays in the vault.
-    test.send(withdraw(&w, ATTACKER, attacker_accounts, ATTACKER_DEPOSIT))
+    // The attacker redeems their shares for their slice of what they deposited
+    // through the handler: one minor unit of the asset, 250 USDC minor units.
+    // The donation is never paid out and stays in the vault, and the locked
+    // shares stay in the supply.
+    test.send(withdraw(&w, ATTACKER, attacker_accounts, ATTACKER_SHARES))
         .succeeds()
         .has_tokens(ATTACKER_SHARE, 0)
         .has_tokens(w.vault_usdc, DONATION);
     assert_eq!(
         value_in_usdc(test, ATTACKER_USDC, ATTACKER_ASSET),
-        ATTACKER_DEPOSIT
+        ATTACKER_SHARES
     );
 
     let fund = test.read::<Fund>(w.fund);
-    assert_eq!(u64::from(fund.total_shares), 0, "total_shares");
+    assert_eq!(u64::from(fund.total_shares), LOCKED_SHARES, "total_shares");
     assert_eq!(u64::from(fund.usdc_holdings), 0, "usdc_holdings");
 }
 
 /// A deposit leg that spends USDC and buys none of its asset would mint shares
-/// against no recorded value, and every later deposit would then divide by a
-/// zero NAV. At 250 USDC minor units per asset minor unit, a one-minor-unit
-/// deposit buys nothing, so it must be refused.
+/// against no recorded value. At 250 USDC minor units per asset minor unit, a
+/// one-minor-unit deposit is worth one share and buys nothing, so it must be
+/// refused.
 #[quasar_test]
 fn deposit_rejects_leg_that_buys_nothing(test: &mut Test) {
     let w = setup_deposit(test);
     add_pyth_feed(test, PYTH_PRICE, NOW);
+
+    // A deposit large enough to buy some of the asset goes through: 1 USDC
+    // buys 4,000 minor units.
+    send_deposit(test, &w)
+        .succeeds()
+        .has_tokens(w.vault_asset, DEPOSIT * ONE_TOKEN / RATE);
+    let before = test.read::<Fund>(w.fund);
+
     add_depositor(
         test,
         &w,
@@ -678,7 +708,16 @@ fn deposit_rejects_leg_that_buys_nothing(test: &mut Test) {
     .fails_with(FundError::DepositTooSmall);
 
     let fund = test.read::<Fund>(w.fund);
-    assert_eq!(u64::from(fund.total_shares), 0, "total_shares");
+    assert_eq!(
+        u64::from(fund.total_shares),
+        u64::from(before.total_shares),
+        "total_shares"
+    );
+    assert_eq!(
+        read_asset_holdings(&fund.asset_holdings)[0],
+        read_asset_holdings(&before.asset_holdings)[0],
+        "asset_holdings"
+    );
 }
 
 // The two-asset standard fund the rebalance tests share, the same basket as the
@@ -1031,7 +1070,7 @@ fn test_deposit_values_assets_rounding_up(test: &mut Test) {
     assert_eq!(usdc_holdings, 0);
     assert_eq!(asset_holdings[0], 160_000);
     assert_eq!(asset_holdings[1], 333_333);
-    assert_eq!(test.tokens(first.share), 1_000_000);
+    assert_eq!(test.tokens(first.share), 1_000_000 - LOCKED_SHARES);
 
     let second = fund_user(test, amount);
     do_deposit(test, &second, amount);
@@ -1371,7 +1410,7 @@ fn run_story_with_tsla_decimals(test: &mut Test, tsla_decimals: u8) {
     // Alice's 900 USDC deploys to 1.44 TSLAx and 3 NVDAx.
     let alice = fund_user(test, 900_000_000);
     do_deposit(test, &alice, 900_000_000);
-    assert_eq!(test.tokens(alice.share), 900_000_000);
+    assert_eq!(test.tokens(alice.share), 900_000_000 - LOCKED_SHARES);
     assert_eq!(read_holdings(test).1[0], 144 * tsla_unit / 100);
     assert_eq!(read_holdings(test).1[1], 300_000_000);
 
@@ -1568,7 +1607,7 @@ fn test_truncated_price_feed_rejected(test: &mut Test) {
 
     write_price_feed(test, NVDA_FEED, NVDA_PRICE, -8, NOW, 1);
     do_deposit(test, &user, amount);
-    assert_eq!(test.tokens(user.share), amount);
+    assert_eq!(test.tokens(user.share), amount - LOCKED_SHARES);
 }
 
 /// Pyth reports a price as a signed integer. A price of zero values an asset at
@@ -1626,14 +1665,14 @@ fn test_stale_price_rejected(test: &mut Test) {
 
     test.warp_to_timestamp(NOW + 60);
     do_deposit(test, &user, amount);
-    assert_eq!(test.tokens(user.share), amount);
+    assert_eq!(test.tokens(user.share), amount - LOCKED_SHARES);
 }
 
 /// Withdraw pays each asset to a token account the caller names, and each must
 /// belong to the holder whose shares are burned. Alice naming Bob's TSLAx
 /// account for her TSLAx is refused with `InvalidRecipient`: no shares are
-/// burned and no tokens move. Named her own, the same withdrawal pays her
-/// 1.44 TSLAx and 3.0 NVDAx.
+/// burned and no tokens move. Named her own, the same withdrawal pays her all
+/// but the locked shares' slice of 1.44 TSLAx and 3.0 NVDAx.
 #[quasar_test]
 fn test_withdraw_rejects_recipient_owned_by_someone_else(test: &mut Test) {
     setup_full(test);
@@ -1645,7 +1684,13 @@ fn test_withdraw_rejects_recipient_owned_by_someone_else(test: &mut Test) {
 
     let watched = [alice.share, alice.tsla, alice.nvda, bob.tsla];
     let before = balances(test, &watched);
-    let ix = withdraw_to(test, &alice, 900_000_000, bob.tsla, alice.nvda);
+    let ix = withdraw_to(
+        test,
+        &alice,
+        900_000_000 - LOCKED_SHARES,
+        bob.tsla,
+        alice.nvda,
+    );
     test.send(ix).fails_with(FundError::InvalidRecipient);
     assert_eq!(
         balances(test, &watched),
@@ -1653,9 +1698,17 @@ fn test_withdraw_rejects_recipient_owned_by_someone_else(test: &mut Test) {
         "no tokens or shares moved"
     );
 
-    do_withdraw(test, &alice, 900_000_000);
-    assert_eq!(test.tokens(alice.tsla), 144_000_000);
-    assert_eq!(test.tokens(alice.nvda), 300_000_000);
+    do_withdraw(test, &alice, 900_000_000 - LOCKED_SHARES);
+    assert_eq!(
+        test.tokens(alice.tsla),
+        143_999_840,
+        "all but the locked shares' slice of 1.44 TSLAx"
+    );
+    assert_eq!(
+        test.tokens(alice.nvda),
+        299_999_666,
+        "all but the locked shares' slice of 3 NVDAx"
+    );
     assert_eq!(test.tokens(bob.tsla), 0);
 }
 
@@ -1674,7 +1727,13 @@ fn test_withdraw_rejects_usdc_recipient_owned_by_someone_else(test: &mut Test) {
 
     let watched = [alice.share, alice.usdc, alice.tsla, alice.nvda, bob.usdc];
     let before = balances(test, &watched);
-    let mut ix = withdraw_to(test, &alice, 900_000_000, alice.tsla, alice.nvda);
+    let mut ix = withdraw_to(
+        test,
+        &alice,
+        900_000_000 - LOCKED_SHARES,
+        alice.tsla,
+        alice.nvda,
+    );
     ix.user_usdc_account = bob.usdc;
     test.send(ix).fails_with(FundError::InvalidRecipient);
     assert_eq!(
@@ -1683,7 +1742,7 @@ fn test_withdraw_rejects_usdc_recipient_owned_by_someone_else(test: &mut Test) {
         "no tokens or shares moved"
     );
 
-    do_withdraw(test, &alice, 900_000_000);
+    do_withdraw(test, &alice, 900_000_000 - LOCKED_SHARES);
     assert_eq!(test.tokens(alice.share), 0);
     assert_eq!(test.tokens(bob.usdc), 0);
 }
@@ -1701,7 +1760,13 @@ fn test_withdraw_rejects_recipient_for_another_mint(test: &mut Test) {
 
     let watched = [alice.share, alice.tsla, alice.nvda];
     let before = balances(test, &watched);
-    let ix = withdraw_to(test, &alice, 900_000_000, alice.nvda, alice.nvda);
+    let ix = withdraw_to(
+        test,
+        &alice,
+        900_000_000 - LOCKED_SHARES,
+        alice.nvda,
+        alice.nvda,
+    );
     test.send(ix).fails_with(FundError::InvalidRecipient);
     assert_eq!(
         balances(test, &watched),
@@ -1736,7 +1801,7 @@ fn test_deposit_rejects_share_account_owned_by_someone_else(test: &mut Test) {
 
     do_deposit(test, &bob, 480_000_000);
     assert_eq!(test.tokens(bob.share), 480_000_000);
-    assert_eq!(test.tokens(alice.share), 900_000_000);
+    assert_eq!(test.tokens(alice.share), 900_000_000 - LOCKED_SHARES);
 }
 
 /// The management fee is minted to a share account that must belong to the
@@ -1770,4 +1835,201 @@ fn test_collect_fees_rejects_share_account_owned_by_someone_else(test: &mut Test
         .succeeds()
         .has_tokens(manager_share, 10_000_000);
     assert_eq!(test.tokens(bob.share), 0);
+}
+
+/// A standard-fund holder's position valued in USDC minor units at the test's
+/// starting prices: USDC plus TSLAx at $250 and NVDAx at $180.
+fn user_value_in_usdc(test: &Test, user: &User) -> u64 {
+    let one_asset = 10u64.pow(u32::from(ASSET_DECIMALS));
+    test.tokens(user.usdc)
+        + test.tokens(user.tsla) * TSLA_RATE / one_asset
+        + test.tokens(user.nvda) * NVDA_RATE / one_asset
+}
+
+/// The fund's net asset value in USDC minor units, from its recorded holdings
+/// at the test's starting prices, each asset rounded up as `deposit` does.
+fn recorded_nav(test: &Test) -> u64 {
+    let (usdc_holdings, asset_holdings) = read_holdings(test);
+    // Eight-decimal assets priced at exponent -8, into six-decimal USDC.
+    let scale = 10u128.pow(u32::from(ASSET_DECIMALS) + 8 - u32::from(USDC_DECIMALS));
+    let in_usdc = |amount: u64, price: i64| (amount as u128 * price as u128).div_ceil(scale);
+    (usdc_holdings as u128
+        + in_usdc(asset_holdings[0], TSLA_PRICE)
+        + in_usdc(asset_holdings[1], NVDA_PRICE)) as u64
+}
+
+/// The share-price inflation attack that goes through `deposit` itself, so the
+/// recorded holdings count every minor unit of it.
+///
+/// Recorded holdings stop a transfer straight into a vault from moving the
+/// share price, but a deposit that mints no shares is a donation the program
+/// records. Mallory gets the supply down to a single share she owns, then
+/// deposits one minor unit less than that share is worth, again and again.
+/// Each deposit mints `floor(amount * 1 / nav) = 0` shares and adds its USDC to
+/// the holdings, so the one share roughly doubles in value every time and
+/// costs her nothing: she owns the whole supply. Once the share is worth more
+/// than Bob's deposit, his 1,000 USDC mints zero shares and belongs to her.
+///
+/// The program refuses a deposit that mints no shares, and keeps
+/// `MINIMUM_SHARES` of the first deposit out of circulation, so the supply can
+/// never be brought down to a handful of shares whose price one deposit moves.
+#[quasar_test]
+fn test_share_price_cannot_be_inflated_through_deposits(test: &mut Test) {
+    setup_full(test);
+    standard_fund(test);
+
+    let victim_deposit = 1_000_000_000u64; // 1,000 USDC
+    let attacker_funds = 10_000_000_000u64; // 10,000 USDC
+    let attacker = fund_user(test, attacker_funds);
+
+    // A deposit with no floor of its own on the shares it mints.
+    let try_deposit = |test: &mut Test, user: &User, amount: u64| {
+        let mut ix = deposit_instruction(user, amount, deposit_remaining(test));
+        ix.minimum_shares = 0;
+        test.send(ix).is_ok()
+    };
+    // Burn all but one of the attacker's shares, keeping the supply as small
+    // as the program allows.
+    let withdraw_down_to_one_share = |test: &mut Test| {
+        let held = test.tokens(attacker.share);
+        if held > 1 {
+            let ix = withdraw_to(test, &attacker, held - 1, attacker.tsla, attacker.nvda);
+            let _ = test.send(ix);
+        }
+    };
+
+    // Open the fund with the smallest deposit the program accepts.
+    if !try_deposit(test, &attacker, 1) {
+        assert!(
+            try_deposit(test, &attacker, MINIMUM_SHARES + 10),
+            "the attacker's opening deposit"
+        );
+    }
+    withdraw_down_to_one_share(test);
+
+    // Grow the value of each share, then burn back down to one share. Ten
+    // minor units is the smallest deposit whose two legs both buy something.
+    // Once a share is worth more than that, deposit one minor unit less than a
+    // share: it mints nothing. Until then, deposit just under two shares'
+    // worth: it mints one share and overpays for it.
+    for _ in 0..80 {
+        let total_shares = u64::from(test.read::<Fund>(fund_pda(test)).total_shares);
+        if recorded_nav(test) / total_shares > victim_deposit {
+            break;
+        }
+        let share_price = recorded_nav(test).div_ceil(total_shares);
+        let amount = if share_price > 10 {
+            share_price - 1
+        } else {
+            (2 * share_price - 1).max(10)
+        };
+        try_deposit(test, &attacker, amount);
+        withdraw_down_to_one_share(test);
+    }
+
+    // Bob deposits 1,000 USDC with no floor of his own, then redeems
+    // whatever shares he was given.
+    let victim = fund_user(test, victim_deposit);
+    if try_deposit(test, &victim, victim_deposit) {
+        let victim_shares = test.tokens(victim.share);
+        if victim_shares > 0 {
+            do_withdraw(test, &victim, victim_shares);
+        }
+    }
+    let victim_value = user_value_in_usdc(test, &victim);
+    assert!(
+        victim_value + 1_000 >= victim_deposit,
+        "victim got back {victim_value} of {victim_deposit}"
+    );
+
+    // Mallory redeems everything she holds: she is left with no more than she
+    // started with.
+    let held = test.tokens(attacker.share);
+    if held > 0 {
+        do_withdraw(test, &attacker, held);
+    }
+    let attacker_value = user_value_in_usdc(test, &attacker);
+    assert!(
+        attacker_value <= attacker_funds,
+        "attacker turned {attacker_funds} into {attacker_value}"
+    );
+    assert_holdings_match_vaults(test);
+}
+
+/// A deposit worth less than one share mints `floor(amount * shares / nav) = 0`
+/// shares. Accepting it would take the depositor's USDC and give nothing back,
+/// which is also the donation the inflation attack above is built from, so the
+/// program refuses it.
+#[quasar_test]
+fn test_deposit_rejects_zero_shares(test: &mut Test) {
+    setup_full(test);
+    standard_fund(test);
+
+    let alice = fund_user(test, 1_000_000_000);
+    do_deposit(test, &alice, 1_000_000_000);
+
+    // NVDAx doubles, so a share is now worth more than one USDC minor unit.
+    set_nvda_price(test, NVDA_PRICE * 2, NVDA_RATE * 2);
+    let before = test.read::<Fund>(fund_pda(test));
+
+    // One minor unit: both deploy legs round to zero and are skipped, and it is
+    // worth less than a share.
+    let bob = fund_user(test, 1);
+    let mut ix = deposit_instruction(&bob, 1, deposit_remaining(test));
+    ix.minimum_shares = 0;
+    test.send(ix).fails_with(FundError::ZeroSharesMinted);
+
+    let after = test.read::<Fund>(fund_pda(test));
+    assert_eq!(
+        u64::from(after.total_shares),
+        u64::from(before.total_shares)
+    );
+    assert_eq!(
+        u64::from(after.usdc_holdings),
+        u64::from(before.usdc_holdings)
+    );
+    assert_eq!(test.tokens(bob.usdc), 1);
+}
+
+/// A fund's first deposit is priced 1:1 and locks `MINIMUM_SHARES` of itself:
+/// they are counted in the supply and minted to nobody. A first deposit no
+/// larger than that would leave its depositor with no shares, so it is refused.
+#[quasar_test]
+fn test_first_deposit_locks_minimum_shares(test: &mut Test) {
+    setup_full(test);
+    standard_fund(test);
+
+    // A first deposit below the locked minimum must fail.
+    for too_small in [1, LOCKED_SHARES - 1] {
+        let user = fund_user(test, too_small);
+        let mut ix = deposit_instruction(&user, too_small, deposit_remaining(test));
+        ix.minimum_shares = 0;
+        test.send(ix).fails_with(FundError::FirstDepositTooSmall);
+    }
+    // A first deposit that is all locked shares must fail.
+    let user = fund_user(test, LOCKED_SHARES);
+    let mut ix = deposit_instruction(&user, LOCKED_SHARES, deposit_remaining(test));
+    ix.minimum_shares = 0;
+    test.send(ix).fails_with(FundError::ZeroSharesMinted);
+    let fund = test.read::<Fund>(fund_pda(test));
+    assert_eq!(u64::from(fund.total_shares), 0);
+
+    // 1 USDC: the supply is the whole deposit and the depositor holds all of it
+    // but the locked shares, which no withdrawal can take out.
+    let amount = 1_000_000u64;
+    let user = fund_user(test, amount);
+    let mut ix = deposit_instruction(&user, amount, deposit_remaining(test));
+    ix.minimum_shares = amount - LOCKED_SHARES;
+    test.send(ix).succeeds();
+    let shares = test.tokens(user.share);
+    assert_eq!(shares, amount - LOCKED_SHARES);
+    let fund = test.read::<Fund>(fund_pda(test));
+    assert_eq!(u64::from(fund.total_shares), amount);
+
+    do_withdraw(test, &user, shares);
+    let fund = test.read::<Fund>(fund_pda(test));
+    assert_eq!(u64::from(fund.total_shares), LOCKED_SHARES);
+    let (_, asset_holdings) = read_holdings(test);
+    assert!(asset_holdings[0] > 0 && asset_holdings[1] > 0);
+    assert_holdings_match_vaults(test);
 }
