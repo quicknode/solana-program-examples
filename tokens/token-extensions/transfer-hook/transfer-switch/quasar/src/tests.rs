@@ -87,3 +87,66 @@ fn transfer_switch_gates_transfers_per_wallet(test: &mut Test) {
     test.send(hook_instruction(meta_list, wallet_switch))
         .fails(ProgramError::InvalidArgument);
 }
+
+/// Mallory is an ordinary wallet whose switch the admin turned ON. Her
+/// `wallet_switch` account has the same layout as the admin config: a public
+/// key followed by a non-zero byte. She passes it as `admin_config` to pose as
+/// the admin and turn ON the switch of a wallet the admin turned OFF. Only the
+/// program's admin config account may authorize a switch.
+#[quasar_test]
+fn switch_refuses_an_admin_config_that_is_not_the_admin_config_account(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([7; 32]);
+
+    test.add(Wallet::new().at(ADMIN));
+    test.add(Wallet::new().at(NEW_ADMIN));
+    test.add(Wallet::new().at(MALLORY));
+    let (admin_config, meta_list, wallet_switch) = pdas();
+    let program_id: Pubkey = crate::ID.into();
+    let (mallory_switch, _) = Pubkey::find_program_address(&[MALLORY.as_ref()], &program_id);
+
+    test.send(ConfigureAdminInstruction {
+        admin: ADMIN,
+        new_admin: NEW_ADMIN,
+        admin_config,
+    })
+    .succeeds();
+    test.send(InitializeExtraAccountMetasListInstruction {
+        payer: ADMIN,
+        token_mint: MINT,
+        extra_account_metas_list: meta_list,
+    })
+    .succeeds();
+
+    // The admin allows Mallory to transfer and blocks WALLET.
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: MALLORY,
+        admin_config,
+        wallet_switch: mallory_switch,
+        on: 1,
+    })
+    .succeeds();
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: WALLET,
+        admin_config,
+        wallet_switch,
+        on: 0,
+    })
+    .succeeds();
+
+    // Mallory signs as "admin" and presents her own switch account as the
+    // admin config.
+    test.send(SwitchInstruction {
+        admin: MALLORY,
+        wallet: WALLET,
+        admin_config: mallory_switch,
+        wallet_switch,
+        on: 1,
+    })
+    .fails(ProgramError::InvalidSeeds);
+
+    // WALLET is still blocked.
+    test.send(hook_instruction(meta_list, wallet_switch))
+        .fails(ProgramError::InvalidArgument);
+}

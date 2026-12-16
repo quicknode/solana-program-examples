@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Quasar transfer switch checks the admin config account
+
+- **Any wallet could act as the transfer switch admin.** The Quasar transfer switch's `switch`
+  read the admin's public key from whatever account the caller passed as `admin_config`. A wallet
+  whose switch was on could pass its own switch account, which has the same layout, and turn any
+  wallet's transfers on or off. `switch` now requires the program's `admin-config` account, and
+  `switch_refuses_an_admin_config_that_is_not_the_admin_config_account` runs the attack. The Anchor
+  versions already bound the account to its seeds.
+
 ## [2026-12-16] - Lending obligations keep collateral and debt in different reserves
 
 - **A position could be opened that nobody could liquidate.** The Anchor lending program let an
