@@ -142,6 +142,7 @@ pub fn handle_initialize_pool(
         short_size: 0,
         long_size_scaled: 0,
         short_size_scaled: 0,
+        net_entry_funding: 0,
         cumulative_funding: 0,
         last_funding_timestamp: unix_timestamp,
         average_price: initial_price,

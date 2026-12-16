@@ -2,7 +2,8 @@ use {
     crate::{
         constants::MINIMUM_LIQUIDITY,
         instructions::shared::{
-            err, error, refresh_price_and_funding_within_band, traders_unrealized_pnl, Rounding,
+            err, error, refresh_price_and_funding_within_band, traders_accrued_funding,
+            traders_unrealized_pnl, Rounding,
         },
         state::Pool,
         LpMintPda,
@@ -74,8 +75,12 @@ pub fn handle_remove_liquidity(
         // unit lowers what a share redeems for.
         Rounding::Up,
     )?;
+    // Funding the open positions have accrued, rounded down with the pool.
+    let funding = traders_accrued_funding(&accounts.pool, Rounding::Down)?;
     let aum = (accounts.pool.liquidity.get() as i128)
         .checked_sub(traders)
+        .ok_or(ProgramError::ArithmeticOverflow)?
+        .checked_add(funding)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     if aum <= 0 {
         return Err(err(error::POOL_INSOLVENT));
@@ -97,8 +102,8 @@ pub fn handle_remove_liquidity(
         return Err(err(error::AMOUNT_ROUNDS_TO_ZERO));
     }
     // Shares are priced against assets-under-management, which counts traders'
-    // unrealized losses as the providers' gain. Those losses are still in the
-    // traders' collateral until their positions close, so a withdrawal is
+    // unrealized losses and accrued funding as the providers' gain. Both are
+    // still in the traders' collateral until their positions close, so a withdrawal is
     // capped at `liquidity`, the tokens the providers own now. While traders
     // are up instead, the pricing already keeps a withdrawal below `liquidity`
     // minus their profit, leaving that profit's backing in the pool.
