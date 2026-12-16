@@ -49,7 +49,7 @@ themselves or pair a real mint with a feed they control.
   (1,000) of itself: they are counted in `total_shares` and minted to nobody,
   so the depositor receives `deposit - 1,000` shares and a first deposit of
   1,000 minor units or fewer is refused (`FirstDepositTooSmall`, or
-  `ZeroSharesMinted` at exactly 1,000). A deposit worth less than one share
+  `ZeroSharesMinted` at 1,000). A deposit worth less than one share
   would be recorded and mint nothing, so it is refused too
   (`ZeroSharesMinted`), as is one so small that a swap returns none of its
   asset (`DepositTooSmall`).

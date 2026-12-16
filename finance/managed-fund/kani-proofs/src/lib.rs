@@ -112,7 +112,7 @@ pub fn deposit_shares_locking(
     Some((minted, issued))
 }
 
-/// `deposit_shares_locking` with the program's `MINIMUM_SHARES`: exactly what
+/// `deposit_shares_locking` with the program's `MINIMUM_SHARES`: what
 /// `handle_deposit` computes.
 pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Option<(u64, u64)> {
     deposit_shares_locking(usdc_amount, total_shares, nav, MINIMUM_SHARES)
@@ -376,7 +376,7 @@ fn proof_recorded_holdings_never_exceed_balance() {
 /// The inflation attack against recorded holdings, in a USDC-only vault: an
 /// attacker's first deposit opens the fund at one share per minor unit, a
 /// donation of any size lands in the vault, and then the victim deposits. The
-/// donation is not in the recorded NAV, so the victim's shares are exactly
+/// donation is not in the recorded NAV, so the victim's shares equal
 /// their deposit, the same as with no donation, and withdrawing them returns
 /// every minor unit.
 #[cfg(kani)]
@@ -436,7 +436,7 @@ fn proof_deposit_overpays_by_less_than_one_share() {
                 (amount as u128) * (total_shares as u128) < (minted as u128 + 1) * (nav as u128)
             );
         }
-        // Refused exactly when the deposit is worth less than one share.
+        // A refused deposit is worth less than one share.
         None => assert!((amount as u128) * (total_shares as u128) < nav as u128),
     }
 }
@@ -444,9 +444,9 @@ fn proof_deposit_overpays_by_less_than_one_share() {
 /// The inflation attack made through `deposit` itself. The attacker opens the
 /// fund, then raises the recorded NAV by `gift` without receiving shares for
 /// it. That is the most any run of deposits can do: each deposit's rounding
-/// overpayment is a gift of under one share's price, and before the fix a
-/// deposit worth less than one share was a gift of all of itself, free to an
-/// attacker holding the whole supply. A victim then deposits, and both redeem
+/// overpayment is a gift of under one share's price, and a deposit worth less
+/// than one share, which `deposit_shares_locking` refuses, would be a gift of
+/// all of itself, free to an attacker holding the whole supply. A victim then deposits, and both redeem
 /// everything they hold.
 ///
 /// With at least one share locked out of the attacker's hands:
@@ -726,12 +726,11 @@ mod tests {
 
     #[test]
     fn inflation_attack_pays_without_locked_shares() {
-        // The program before the fix: nothing locked. The attacker holds the
-        // whole supply of one share, makes it worth 1,000 USDC and one minor
-        // unit with deposits that mint nothing, and the victim's 1,000 USDC is
-        // worth less than a share. Before the fix that deposit was accepted and
-        // minted zero shares, which this model shows as a victim who redeems
-        // nothing.
+        // The same sequence with nothing locked and zero-share deposits
+        // accepted, computed by hand: the attacker holds the whole supply of
+        // one share, makes it worth 1,000 USDC and one minor unit with deposits
+        // that mint nothing, and the victim's 1,000 USDC is worth less than a
+        // share, so it mints zero shares and the victim redeems nothing.
         let (attacker_shares, supply) = deposit_shares_locking(1, 0, 0, 0).unwrap();
         assert_eq!((attacker_shares, supply), (1, 1));
         let nav = 1 + 1_000_000_000u64; // the gift cost the attacker nothing: they own every share
