@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- A regression test checks that a self-cross settles both sides of the fill.
+  Quasar’s matching rules are unchanged.
+
 ## Unreleased - 2026-10-05
 
 ### Added

@@ -27,9 +27,9 @@ const BASIS_POINTS_DENOMINATOR: u128 = 10_000;
 // When the order will rest on a side that is already full, the side's
 // worst-priced order follows the maker pairs: [evicted_order,
 // evicted_market_user]. When the worst order is the caller's own, only
-// [evicted_order] is passed: Anchor refuses a writable account that appears
-// twice, and the caller's MarketUser is already `market_user`. See the
-// eviction step below.
+// [evicted_order] is passed: the caller's MarketUser is already
+// `market_user`, and Anchor 2 fails a second borrow of the same account with
+// `AccountBorrowFailed`. See the eviction step below.
 const ACCOUNTS_PER_MAKER: usize = 2;
 
 /// True when `price` is a better price than `other` for an order on `side`:
@@ -183,6 +183,14 @@ pub fn handle_place_order(
         require!(
             maker_order.market == *market.address(),
             ErrorCode::MakerAccountMismatch
+        );
+        // An order may not fill against one of the caller's own resting orders.
+        // That fill would load the caller's MarketUser twice, as `market_user`
+        // and as the maker, which Anchor 2 refuses when it borrows the same
+        // account a second time. Refusing here names the reason.
+        require!(
+            maker_order.owner != *context.accounts.owner.address(),
+            ErrorCode::SelfTrade
         );
     }
 

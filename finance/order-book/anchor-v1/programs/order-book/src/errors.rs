@@ -84,4 +84,7 @@ pub enum ErrorCode {
 
     #[msg("MarketUser still has open orders or an unsettled balance")]
     MarketUserNotClosable,
+
+    #[msg("Order would fill against one of the caller's own resting orders")]
+    SelfTrade,
 }

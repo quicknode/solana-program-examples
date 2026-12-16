@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `place_order` returns `SelfTrade` instead of a borrow error when an order
+  would match the caller’s resting order. Cancel the resting order first to
+  trade through that price.
+
 ## Unreleased - 2026-10-07
 
 ### Fixed

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `place_order` now returns `SelfTrade` before any fill if the order would
+  reach the caller’s own resting order. Cancel the resting order first to
+  trade through its price. Both instructions can run in the same transaction.
+  This preserves the maker’s balance and open orders.
+
 ## Unreleased - 2026-10-07
 
 ### Fixed

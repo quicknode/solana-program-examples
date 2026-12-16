@@ -28,10 +28,10 @@ const BASIS_POINTS_DENOMINATOR: u128 = 10_000;
 // worst-priced order follows the maker pairs: [evicted_order,
 // evicted_market_user]. When the worst order is the caller's own, only
 // [evicted_order] is passed and the caller's `market_user` is credited, as in
-// the Anchor v2 copy (where Anchor refuses a writable account that appears
-// twice). Here that rule also keeps a second loaded copy of the caller's
-// MarketUser from being overwritten when the instruction's accounts are
-// written back. See the eviction step below.
+// the Anchor v2 copy (where a second borrow of the same account fails with
+// `AccountBorrowFailed`). Here that rule also keeps a second loaded copy of the
+// caller's MarketUser from being overwritten when the instruction's accounts
+// are written back. See the eviction step below.
 const ACCOUNTS_PER_MAKER: usize = 2;
 
 /// True when `price` is a better price than `other` for an order on `side`:
@@ -162,6 +162,14 @@ pub fn handle_place_order<'info>(
         require!(
             maker_order.market == market.key(),
             ErrorCode::MakerAccountMismatch
+        );
+        // An order may not fill against one of the caller's own resting orders.
+        // That fill would load the caller's MarketUser twice, as `market_user`
+        // and as the maker, and only the copy Anchor writes back at the end
+        // would keep its changes, so the maker side of the fill would be lost.
+        require!(
+            maker_order.owner != context.accounts.owner.key(),
+            ErrorCode::SelfTrade
         );
     }
 

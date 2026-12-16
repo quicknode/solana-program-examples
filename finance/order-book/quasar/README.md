@@ -160,6 +160,8 @@ unsettled balance, and a non-owner.
 
 ## Extending
 
-- **Self-trade prevention:** reject or cancel-back when a taker would cross their own resting order.
+- **Self-trade prevention:** reject or cancel-back when a taker would cross their own resting order. Today
+  such an order fills and settles like any other (`crossing_own_resting_order_settles_both_sides`); the
+  Anchor copies refuse it with `SelfTrade`.
 - **Post-only / IOC / FOK** order types by gating the rest-vs-cancel behaviour on a flag.
 - **Multiple fee tiers** keyed on the taker's `MarketUser`.
