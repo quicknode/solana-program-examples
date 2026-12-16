@@ -9,6 +9,13 @@ See also: the [repository catalog](../../../../../README.md).
 - Transfer hook
 - Admin switch
 
+## Who can flip a switch
+
+`switch` turns transfers on or off for one wallet, and only the admin may call it. The admin's
+public key lives in the program's `admin-config` account. `switch` checks that the `admin_config`
+account it is given is that account, at the address derived from the `admin-config` seed and owned
+by this program, before it compares the stored admin to the signer.
+
 ## Setup
 
 From `tokens/token-extensions/transfer-hook/transfer-switch/quasar/`:

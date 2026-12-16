@@ -220,8 +220,20 @@ pub struct SwitchAccountConstraints {
 
 #[inline(always)]
 fn handle_switch(accounts: &mut SwitchAccountConstraints, on: bool) -> Result<(), ProgramError> {
-    // Verify admin
+    // The admin config is the program's `admin-config` account. Without this
+    // check any account holding a public key followed by a non-zero byte,
+    // such as a wallet's own switch account, would pass as the admin config.
+    let (admin_config_pda, _) =
+        quasar_lang::pda::try_find_program_address(&[b"admin-config"], &crate::ID)?;
     let config_view = accounts.admin_config.to_account_view();
+    if config_view.address() != &admin_config_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if !config_view.owned_by(&crate::ID) {
+        return Err(ProgramError::IllegalOwner);
+    }
+
+    // Verify admin
     let config_data = config_view.try_borrow()?;
     if config_data.len() < 33 || config_data[32] == 0 {
         return Err(ProgramError::UninitializedAccount);
