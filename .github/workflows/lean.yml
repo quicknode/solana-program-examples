@@ -1,6 +1,6 @@
 # Lean 4 proofs (https://lean-lang.org/) for the finance/ example programs. Each
-# <program>/lean-proofs project is a hand-written Lean model of its program's
-# handlers, with theorems about it that hold for every input, not a bounded
+# <program>/anchor/lean-proofs project is a hand-written Lean model of the
+# Anchor v2 version of its program's handlers, with theorems about it that hold for every input, not a bounded
 # range. `lake build` has Lean's kernel check every proof and runs the `#guard`
 # checks that replay the Rust tests' numbers on the model; CheckAxioms.lean
 # fails if any declaration rests on `sorry` or a non-standard axiom.
@@ -57,8 +57,8 @@ jobs:
           rm elan-init elan.tar.gz
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build the model, proofs and tests
-        working-directory: finance/${{ matrix.program }}/lean-proofs
+        working-directory: finance/${{ matrix.program }}/anchor/lean-proofs
         run: lake build
       - name: Check axioms
-        working-directory: finance/${{ matrix.program }}/lean-proofs
+        working-directory: finance/${{ matrix.program }}/anchor/lean-proofs
         run: lake env lean scripts/CheckAxioms.lean

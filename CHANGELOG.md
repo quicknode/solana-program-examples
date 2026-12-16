@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
+
+- The Lean 4 projects for the escrow, the fundraiser and the token swap moved from
+  `finance/<program>/lean-proofs/` to `finance/<program>/anchor/lean-proofs/`. Each is a model of
+  the Anchor v2 program only, not of the Anchor v1 or Quasar versions, and the old location beside
+  `anchor/`, `anchor-v1/` and `quasar/` made it look as if it covered all three. The `lean.yml`
+  workflow, the proofs' own READMEs and every README that links to them follow the new paths.
+  Closes #244.
+
 ## [2026-12-16] - Quasar transfer hooks check the counter account
 
 - **Anyone could break transfers of a mint that uses a Quasar counting hook.** The Quasar

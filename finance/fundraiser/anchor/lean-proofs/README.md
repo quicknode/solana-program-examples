@@ -2,7 +2,7 @@
 
 [Lean 4](https://lean-lang.org/) proofs about the fundraiser program, for **every** amount and **every** sequence of `initialize_fundraiser`, `contribute`, `check_contributions`, `refund`, `close_fundraiser` and `close_contribution` calls, across any number of fundraisers and contributors.
 
-Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../kani-proofs/) crate checks the program's accounting by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
+Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../../kani-proofs/) crate checks the program's accounting by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
 
 ## What is proved
 
@@ -36,13 +36,13 @@ A contribution exists only while its fundraiser does. So no contribution outlive
 
 ## Compared with the Kani harnesses
 
-The [`kani-proofs`](../kani-proofs/) crate checks the accounting on its own: that `open_contributions` counts the open contribution accounts and `current_amount` sums their amounts over bounded sequences of calls among three contributors, and that refunds on a failed raise sum back to `current_amount`.
+The [`kani-proofs`](../../kani-proofs/) crate checks the accounting on its own: that `open_contributions` counts the open contribution accounts and `current_amount` sums their amounts over bounded sequences of calls among three contributors, and that refunds on a failed raise sum back to `current_amount`.
 
 The Lean proofs cover runs of any length, with any number of contributors and fundraisers, and include the token transfers: that every mint's total is conserved, that a vault always backs `current_amount`, and that `refund`, `check_contributions`, `contribute` and `close_fundraiser` succeed exactly when, or only when, the theorems above say.
 
 ## What is modelled
 
-The proofs are about a Lean model of the Anchor v2 program in [`../anchor/`](../anchor/), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../anchor/` needs the same change in [Model.lean](Fundraiser/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
+The proofs are about a Lean model of the Anchor v2 program in the parent directory, [`../`](../), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../programs/` needs the same change in [Model.lean](Fundraiser/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
 
 The model makes these choices:
 
