@@ -11,6 +11,9 @@ use {
 const PAYER: Pubkey = Pubkey::new_from_array([1; 32]);
 const TOKEN_ACCOUNT: Pubkey = Pubkey::new_from_array([2; 32]);
 
+/// Lamports that keep an account with no data rent exempt.
+const RENT_MINIMUM_FOR_EMPTY_ACCOUNT: u64 = 890_880;
+
 #[quasar_test]
 fn create_mint_initializes_the_pda_mint_as_its_own_authority(test: &mut Test) {
     test.add(Wallet::new().at(PAYER));
@@ -34,6 +37,36 @@ fn create_mint_initializes_the_pda_mint_as_its_own_authority(test: &mut Test) {
     let mint_state = MintState::unpack(&created_mint.data).expect("valid mint");
     assert_eq!(mint_state.decimals, requested_decimals);
     assert_eq!(mint_state.mint_authority, Some(mint_pda).into());
+}
+
+/// The mint's address is a program derived address that anyone can work out,
+/// and anyone can send SOL to any address. Mallory sends the rent minimum for
+/// an empty account to the mint address before the token exists. The System Program's `CreateAccount`
+/// refuses an address that already holds lamports, so a `create_mint` built
+/// on `CreateAccount` alone would fail for good.
+#[quasar_test]
+fn create_mint_succeeds_when_the_mint_address_already_holds_lamports(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let mint_pda = test.derive_pda(MintPda::seeds());
+
+    // Mallory's SOL arrives at the mint address: the smallest balance an
+    // address can hold, the rent minimum for an account with no data.
+    test.add(
+        Wallet::new()
+            .at(mint_pda)
+            .lamports(RENT_MINIMUM_FOR_EMPTY_ACCOUNT),
+    );
+
+    test.send(CreateMintInstruction {
+        payer: PAYER,
+        decimals: 9,
+    })
+    .succeeds();
+
+    let created_mint = test.account(mint_pda).expect("mint should exist");
+    let mint_state = MintState::unpack(&created_mint.data).expect("valid mint");
+    assert_eq!(mint_state.mint_authority, Some(mint_pda).into());
+    assert_eq!(created_mint.owner, spl_token::ID);
 }
 
 #[quasar_test]
