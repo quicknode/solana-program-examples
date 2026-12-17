@@ -1,3 +1,4 @@
+use crate::state::RentVaultConfig;
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{transfer, Transfer};
 
@@ -14,6 +15,16 @@ pub struct InitRentVaultAccountConstraints {
         bump,
     )]
     rent_vault: SystemAccount,
+    /// Records `payer` as the wallet that may spend from the vault. `init`
+    /// fails if the account exists, so the vault is set up once.
+    #[account(
+        init,
+        payer = payer,
+        seeds = [b"rent_vault_config"],
+        bump,
+        space = RentVaultConfig::DISCRIMINATOR.len() + RentVaultConfig::INIT_SPACE,
+    )]
+    rent_vault_config: BorshAccount<RentVaultConfig>,
     system_program: Program<System>,
 }
 
@@ -23,6 +34,9 @@ pub fn handle_init_rent_vault(
     context: &mut Context<InitRentVaultAccountConstraints>,
     fund_lamports: u64,
 ) -> Result<()> {
+    context.accounts.rent_vault_config.authority = *context.accounts.payer.address();
+    context.accounts.rent_vault_config.bump = context.bumps.rent_vault_config;
+
     transfer(
         CpiContext::<_, 2>::new(
             context.accounts.system_program.address(),

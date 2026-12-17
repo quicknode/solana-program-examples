@@ -1,5 +1,5 @@
 use {
-    crate::instructions::init_rent_vault::RentVault,
+    crate::{instructions::init_rent_vault::RentVault, state::RentVaultConfig},
     quasar_lang::{cpi::Seed, prelude::*, sysvars::Sysvar},
 };
 
@@ -7,10 +7,16 @@ use {
 /// The rent vault signs the create_account CPI via PDA seeds.
 #[derive(Accounts)]
 pub struct CreateNewAccountAccountConstraints {
+    /// The wallet that set up the vault. Without this signature anyone could
+    /// have the vault pay for an account they control, then move the lamports
+    /// out of it.
+    pub authority: Signer,
     #[account(mut)]
     pub new_account: Signer,
     #[account(mut, address = RentVault::seeds())]
     pub rent_vault: UncheckedAccount,
+    #[account(address = RentVaultConfig::seeds(), has_one(authority))]
+    pub rent_vault_config: Account<RentVaultConfig>,
     pub system_program: Program<SystemProgram>,
 }
 
