@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026-12-17]
+
+### Fixed
+
+- `read_price` checks the `PriceUpdateV2` discriminator and refuses a price update whose
+  verification level is not `Full`. It read any account owned by the Pyth Receiver at fixed
+  offsets, and a partially verified update has its fields one byte later, so the price and publish
+  time were read from the wrong bytes. New errors `NotAPriceUpdateAccount` and
+  `PriceUpdateNotFullyVerified`.
+
 ## [2026-07-22]
 
 ### Changed
