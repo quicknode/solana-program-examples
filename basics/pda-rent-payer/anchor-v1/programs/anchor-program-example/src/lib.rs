@@ -1,6 +1,8 @@
 use anchor_lang::prelude::*;
 use instructions::*;
 pub mod instructions;
+pub mod state;
+pub use state::*;
 
 declare_id!("7Hm9nsYVuBZ9rf8z9AMUHreZRv8Q4vLhqwdVTCawRZtA");
 

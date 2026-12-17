@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - PDA rent payer: only the vault's authority spends from the vault
+
+- **Any wallet could empty the rent vault.** In all three versions of the PDA rent payer example,
+  `create_new_account` let any signer have the shared vault pay the rent for a new account. The new
+  account is an ordinary System Program account that the caller's keypair controls, so the caller
+  could move the lamports out and repeat. `init_rent_vault` now records the calling wallet as the
+  vault's authority in a new `RentVaultConfig` account and can be called once, and
+  `create_new_account` requires that wallet's signature. Each version has a test that runs the
+  attack.
+
 ## [2026-12-17] - Pyth example reads only fully verified price updates
 
 - **The programs read price updates that the guardian set had not vouched for.** Anyone can post a

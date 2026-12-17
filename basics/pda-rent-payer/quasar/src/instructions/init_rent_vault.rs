@@ -1,4 +1,7 @@
-use quasar_lang::prelude::*;
+use {
+    crate::state::{RentVaultConfig, RentVaultConfigInner},
+    quasar_lang::prelude::*,
+};
 
 /// PDA seed marker for the rent-vault account. Quasar's derive grammar
 /// (`address = <expr>`) needs a `Seeds` impl to validate the address;
@@ -17,14 +20,24 @@ pub struct InitRentVaultAccountConstraints {
     pub payer: Signer,
     #[account(mut, address = RentVault::seeds())]
     pub rent_vault: UncheckedAccount,
+    /// Records `payer` as the wallet that may spend from the vault. `init`
+    /// fails if the account exists, so the vault is set up once.
+    #[account(mut, init, payer = payer, address = RentVaultConfig::seeds())]
+    pub rent_vault_config: Account<RentVaultConfig>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
 pub fn handle_init_rent_vault(
     accounts: &mut InitRentVaultAccountConstraints,
+    bumps: &InitRentVaultAccountConstraintsBumps,
     fund_lamports: u64,
 ) -> Result<(), ProgramError> {
+    accounts.rent_vault_config.set_inner(RentVaultConfigInner {
+        authority: *accounts.payer.address(),
+        bump: bumps.rent_vault_config,
+    });
+
     accounts
         .system_program
         .transfer(&accounts.payer, &accounts.rent_vault, fund_lamports)
