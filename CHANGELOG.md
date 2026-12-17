@@ -4,6 +4,19 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - Transfer switch checks the switch of the wallet that owns the tokens
+
+- **A wallet whose switch was off could still move its tokens through a delegate.** In all three
+  versions of the transfer switch example, the hook checked the switch of the transfer authority.
+  A wallet with its switch off could approve a delegate whose switch was on, and the delegate's
+  transfer passed. The extra account list now derives the switch from the `owner` field of the
+  source token account, the hook checks the switch belongs to that owner, and each version has a
+  test that runs the attack. Extra account lists created by an older build name the old switch and
+  need to be created again.
+- The Quasar version wrote its extra account list with the wrong seed encoding, so Token Extensions
+  could not resolve a wallet's switch from it. It now writes the account data seed in the
+  `spl-tlv-account-resolution` format.
+
 ## [2026-12-17] - PDA mint authority: the token can be created at an address that already holds SOL
 
 - **Anyone could stop the token from ever being created by sending SOL to the mint address

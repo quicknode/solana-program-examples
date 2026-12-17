@@ -15,6 +15,14 @@ See also: the [repository catalog](../../../../../README.md).
 - Transfer hook
 - Admin-controlled switch
 
+## Whose switch a transfer checks
+
+A transfer checks the switch of the wallet that owns the source token account. The hook's extra
+account list tells Token Extensions to derive the switch address from the `owner` field in the
+token account's data, and the hook compares the switch's wallet to that owner. The transfer
+authority is not used: it can be a delegate the owner approved, and a delegate's switch says
+nothing about the owner. A delegate can move the tokens only while the owner's switch is on.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/transfer-hook/transfer-switch/anchor/`):

@@ -1,12 +1,16 @@
 use {
     anchor_lang::{
-        solana_program::{instruction::Instruction, pubkey::Pubkey, system_program},
+        solana_program::{
+            instruction::{AccountMeta, Instruction},
+            pubkey::Pubkey,
+            system_program,
+        },
         InstructionData, ToAccountMetas,
     },
     litesvm::LiteSVM,
     solana_keypair::Keypair,
     solana_kite::{
-        create_wallet, send_transaction_from_instructions,
+        create_wallet, get_token_account_balance, send_transaction_from_instructions,
         token_extensions::{
             create_token_extensions_account, create_token_extensions_mint,
             mint_tokens_to_token_extensions_account, transfer_checked_token_extensions,
@@ -198,4 +202,250 @@ fn test_transfer_switch() {
         None,
     )
     .unwrap();
+}
+
+/// The Token Extensions program's error when an extra account a transfer
+/// passes is not the one the hook's extra account list resolves to
+/// (`AccountResolutionError::IncorrectAccount`).
+const INCORRECT_ACCOUNT: u32 = 2_724_315_840;
+
+/// `TransferError::SwitchNotOn`: Anchor numbers custom errors from 6000.
+const SWITCH_NOT_ON: u32 = 6001;
+
+/// The admin turns `wallet`'s switch on or off.
+fn switch_instruction(
+    program_id: &Pubkey,
+    admin: &Pubkey,
+    wallet: &Pubkey,
+    on: bool,
+) -> Instruction {
+    let (admin_config, _) = Pubkey::find_program_address(&[b"admin-config"], program_id);
+    let (wallet_switch, _) = Pubkey::find_program_address(&[wallet.as_ref()], program_id);
+    Instruction::new_with_bytes(
+        *program_id,
+        &transfer_switch::instruction::Switch { on }.data(),
+        transfer_switch::accounts::SwitchAccountConstraints {
+            admin: *admin,
+            wallet: *wallet,
+            admin_config,
+            wallet_switch,
+            system_program: system_program::id(),
+        }
+        .to_account_metas(None),
+    )
+}
+
+/// Token Extensions `Approve`: `owner` lets `delegate` move up to `amount`
+/// from `token_account`.
+fn approve_instruction(
+    token_account: &Pubkey,
+    delegate: &Pubkey,
+    owner: &Pubkey,
+    amount: u64,
+) -> Instruction {
+    const APPROVE: u8 = 4;
+    let mut data = vec![APPROVE];
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction::new_with_bytes(
+        TOKEN_EXTENSIONS_PROGRAM_ID,
+        &data,
+        vec![
+            AccountMeta::new(*token_account, false),
+            AccountMeta::new_readonly(*delegate, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+    )
+}
+
+/// The extra accounts a transfer passes to the hook, naming `wallet`'s switch.
+fn hook_accounts_with_switch_of(
+    mint: &Pubkey,
+    program_id: &Pubkey,
+    wallet: &Pubkey,
+) -> Vec<AccountMeta> {
+    let (wallet_switch, _) = Pubkey::find_program_address(&[wallet.as_ref()], program_id);
+    build_hook_accounts(
+        mint,
+        program_id,
+        &[HookAccount {
+            pubkey: wallet_switch,
+            is_signer: false,
+            is_writable: false,
+        }],
+    )
+}
+
+/// Maria is the admin. She turned Mallory's switch off, so Mallory's tokens
+/// should not move. Mallory has a second wallet whose switch is on. She
+/// approves it as a delegate for her tokens and has the delegate sign the
+/// transfer. The switch that counts is the one of the wallet that owns the
+/// tokens, so the transfer is refused whichever switch the delegate names.
+#[test]
+fn test_delegate_cannot_move_tokens_of_a_wallet_whose_switch_is_off() {
+    let (mut svm, program_id, maria) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let mallory_second_wallet = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let recipient = Keypair::new();
+    let decimals: u8 = 9;
+    let amount: u64 = 100 * 10u64.pow(decimals as u32);
+    let transfer_amount: u64 = 10u64.pow(decimals as u32);
+
+    let mint = create_token_extensions_mint(
+        &mut svm,
+        &maria,
+        decimals,
+        None,
+        &[MintExtension::TransferHook { program_id }],
+        None,
+    )
+    .unwrap();
+    let mallory_token_account =
+        create_token_extensions_account(&mut svm, &mallory.pubkey(), &mint, &maria, None).unwrap();
+    let recipient_token_account =
+        create_token_extensions_account(&mut svm, &recipient.pubkey(), &mint, &maria, None)
+            .unwrap();
+    mint_tokens_to_token_extensions_account(
+        &mut svm,
+        &mint,
+        &mallory_token_account,
+        amount,
+        &maria,
+        None,
+    )
+    .unwrap();
+
+    let (admin_config, _) = Pubkey::find_program_address(&[b"admin-config"], &program_id);
+    let configure_admin_instruction = Instruction::new_with_bytes(
+        program_id,
+        &transfer_switch::instruction::ConfigureAdmin {}.data(),
+        transfer_switch::accounts::ConfigureAdminAccountConstraints {
+            admin: maria.pubkey(),
+            new_admin: maria.pubkey(),
+            admin_config,
+            system_program: system_program::id(),
+        }
+        .to_account_metas(None),
+    );
+    let initialize_extra_account_metas_instruction = Instruction::new_with_bytes(
+        program_id,
+        &transfer_switch::instruction::InitializeExtraAccountMetasList {}.data(),
+        transfer_switch::accounts::InitializeExtraAccountMetasAccountConstraints {
+            payer: maria.pubkey(),
+            token_mint: mint,
+            extra_account_metas_list: get_hook_accounts_address(&mint, &program_id),
+            system_program: system_program::id(),
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![
+            configure_admin_instruction,
+            initialize_extra_account_metas_instruction,
+            // Mallory's switch is off. Her second wallet's switch is on.
+            switch_instruction(&program_id, &maria.pubkey(), &mallory.pubkey(), false),
+            switch_instruction(
+                &program_id,
+                &maria.pubkey(),
+                &mallory_second_wallet.pubkey(),
+                true,
+            ),
+        ],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // Mallory approves her second wallet as a delegate.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![approve_instruction(
+            &mallory_token_account,
+            &mallory_second_wallet.pubkey(),
+            &mallory.pubkey(),
+            amount,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // The delegate signs the transfer and names its own switch, which is on.
+    let result = transfer_checked_token_extensions(
+        &mut svm,
+        &mallory_token_account,
+        &mint,
+        &recipient_token_account,
+        &mallory_second_wallet,
+        transfer_amount,
+        decimals,
+        &hook_accounts_with_switch_of(&mint, &program_id, &mallory_second_wallet.pubkey()),
+        None,
+    );
+    let error = format!(
+        "{:?}",
+        result.expect_err("the delegate's switch must not stand in for Mallory's")
+    );
+    assert!(
+        error.contains(&format!("Custom({INCORRECT_ACCOUNT})")),
+        "unexpected error: {error}"
+    );
+    svm.expire_blockhash();
+
+    // The delegate signs the transfer and names Mallory's switch, which is off.
+    let result = transfer_checked_token_extensions(
+        &mut svm,
+        &mallory_token_account,
+        &mint,
+        &recipient_token_account,
+        &mallory_second_wallet,
+        transfer_amount,
+        decimals,
+        &hook_accounts_with_switch_of(&mint, &program_id, &mallory.pubkey()),
+        None,
+    );
+    let error = format!("{:?}", result.expect_err("Mallory's switch is off"));
+    assert!(
+        error.contains(&format!("Custom({SWITCH_NOT_ON})")),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        get_token_account_balance(&svm, &mallory_token_account).unwrap(),
+        amount,
+        "Mallory's tokens moved while her switch was off"
+    );
+    svm.expire_blockhash();
+
+    // Once Maria turns Mallory's switch on, the delegate can move the tokens.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![switch_instruction(
+            &program_id,
+            &maria.pubkey(),
+            &mallory.pubkey(),
+            true,
+        )],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .unwrap();
+    transfer_checked_token_extensions(
+        &mut svm,
+        &mallory_token_account,
+        &mint,
+        &recipient_token_account,
+        &mallory_second_wallet,
+        transfer_amount,
+        decimals,
+        &hook_accounts_with_switch_of(&mint, &program_id, &mallory.pubkey()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        get_token_account_balance(&svm, &recipient_token_account).unwrap(),
+        transfer_amount
+    );
 }
