@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - Metadata pointer game data accounts get their own address prefix
+
+- **A player could block NFT minting for everyone by starting a level named `nft_authority`.** In
+  the Anchor and Anchor v1 metadata pointer example, a level's `GameData` account was at the
+  program derived address with the level name as its only seed, and the caller picks the level
+  name. The level name `nft_authority` gave the address of the program's `nft_authority` account.
+  Before the first mint, `init_player` or `chop_tree` with that level name created a `GameData`
+  account there, and `mint_nft` and `chop_tree` then failed for every player. The `GameData` seeds
+  are now `["game_data", level_seed]`, and
+  `test_init_player_refuses_a_level_name_that_lands_on_the_nft_authority_account` runs the attack.
+  The example app derives the new address.
+
 ## [2026-12-17] - Metadata pointer game writes only to the player's own NFT
 
 - **Any player could rewrite the `wood` field of any NFT the program had minted.** In the Anchor

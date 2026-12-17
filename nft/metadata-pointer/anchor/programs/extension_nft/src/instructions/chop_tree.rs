@@ -111,7 +111,7 @@ pub struct ChopTreeAccountConstraints {
         init_if_needed,
         payer = signer,
         space = GameData::DISCRIMINATOR.len() + GameData::INIT_SPACE,
-        seeds = [_level_seed.as_bytes()],
+        seeds = [b"game_data".as_ref(), _level_seed.as_bytes()],
         bump,
     )]
     pub game_data: BorshAccount<GameData>,

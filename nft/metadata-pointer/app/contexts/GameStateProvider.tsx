@@ -67,7 +67,10 @@ export const GameStateProvider = ({ children }: { children: React.ReactNode }) =
     if (!publicKey) {
       return;
     }
-    const [pda] = PublicKey.findProgramAddressSync([Buffer.from(GAME_DATA_SEED, "utf8")], program.programId);
+    const [pda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("game_data", "utf8"), Buffer.from(GAME_DATA_SEED, "utf8")],
+      program.programId,
+    );
     setGameDataPDA(gameDataPDA);
 
     program.account.gameData

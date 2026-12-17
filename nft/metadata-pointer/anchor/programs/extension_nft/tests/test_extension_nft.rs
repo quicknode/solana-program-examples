@@ -55,9 +55,13 @@ fn player_pda(program_id: &Pubkey, authority: &Pubkey) -> Pubkey {
     .0
 }
 
-/// Derive the game-data PDA: seeds = [level_seed].
+/// Derive the game-data PDA: seeds = [b"game_data", level_seed].
 fn game_data_pda(program_id: &Pubkey, level_seed: &str) -> Pubkey {
-    get_pda_and_bump(&[Seed::from(level_seed)], program_id).0
+    get_pda_and_bump(
+        &[Seed::from(b"game_data".as_ref()), Seed::from(level_seed)],
+        program_id,
+    )
+    .0
 }
 
 /// Derive the NFT-authority PDA: seeds = [b"nft_authority"].
@@ -75,17 +79,33 @@ fn associated_token_address(wallet: &Pubkey, mint: &Pubkey) -> Pubkey {
 }
 
 fn init_player_ix(program_id: &Pubkey, signer: &Pubkey) -> Instruction {
+    init_player_with_game_data_ix(
+        program_id,
+        signer,
+        LEVEL_SEED,
+        &game_data_pda(program_id, LEVEL_SEED),
+    )
+}
+
+/// `init_player` for `signer`, naming `level_seed` as the level and
+/// `game_data` as the account that stores the level's game data.
+fn init_player_with_game_data_ix(
+    program_id: &Pubkey,
+    signer: &Pubkey,
+    level_seed: &str,
+    game_data: &Pubkey,
+) -> Instruction {
     Instruction {
         program_id: *program_id,
         accounts: extension_nft::accounts::InitPlayerAccountConstraints {
             player: player_pda(program_id, signer),
-            game_data: game_data_pda(program_id, LEVEL_SEED),
+            game_data: *game_data,
             signer: *signer,
             system_program: system_program::ID,
         }
         .to_account_metas(None),
         data: extension_nft::instruction::InitPlayer {
-            _level_seed: LEVEL_SEED.to_string(),
+            _level_seed: level_seed.to_string(),
         }
         .data(),
     }
@@ -318,4 +338,70 @@ fn test_chop_tree_refuses_an_nft_the_player_does_not_hold() {
     );
     let mallory_player = fetch_player(&svm, &player_pda(&program_id, &mallory.pubkey()));
     assert_eq!(mallory_player.wood, 0);
+}
+
+/// The level's game data account and the program's `nft_authority` account
+/// are both program derived addresses. If the level name were the only seed
+/// of the game data account, the level name "nft_authority" would give the
+/// same address as the `nft_authority` account. Mallory could then start that
+/// "level" before anyone mints, filling the address with game data, and
+/// `mint_nft` would fail for every player from then on.
+#[test]
+fn test_init_player_refuses_a_level_name_that_lands_on_the_nft_authority_account() {
+    let (mut svm, program_id) = setup();
+    let alice = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let nft_authority = nft_authority_pda(&program_id);
+
+    // Mallory names the level "nft_authority" and passes the `nft_authority`
+    // address as the game data account.
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![init_player_with_game_data_ix(
+            &program_id,
+            &mallory.pubkey(),
+            "nft_authority",
+            &nft_authority,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("game data must not be created at the nft_authority address")
+    );
+    assert!(
+        // The account is not at the address its seeds give.
+        error.contains("InstructionError(0, InvalidSeeds)"),
+        "unexpected error: {error}"
+    );
+    assert!(
+        svm.get_account(&nft_authority).is_none(),
+        "Mallory created an account at the nft_authority address"
+    );
+
+    // Alice can still play and mint.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_player_ix(&program_id, &alice.pubkey())],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    )
+    .expect("init_player should succeed");
+    let alice_mint = Keypair::new();
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![mint_nft_ix(
+            &program_id,
+            &alice.pubkey(),
+            &alice_mint.pubkey(),
+        )],
+        &[&alice, &alice_mint],
+        &alice.pubkey(),
+        None,
+    )
+    .expect("mint_nft should succeed");
 }
