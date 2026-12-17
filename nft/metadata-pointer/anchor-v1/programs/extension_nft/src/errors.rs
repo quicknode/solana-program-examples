@@ -12,4 +12,6 @@ pub enum GameErrorCode {
     InvalidMintAccountSpace,
     #[msg("Cant initialize metadata_pointer")]
     CantInitializeMetadataPointer,
+    #[msg("The player does not hold this NFT")]
+    PlayerDoesNotHoldNft,
 }

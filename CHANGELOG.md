@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - Metadata pointer game writes only to the player's own NFT
+
+- **Any player could rewrite the `wood` field of any NFT the program had minted.** In the Anchor
+  and Anchor v1 metadata pointer example, `chop_tree` wrote the caller's wood count into whatever
+  mint the caller passed. The program's `nft_authority` account is the metadata update authority of
+  every NFT it mints, so it signed the write for an NFT held by someone else. `chop_tree` now takes
+  the player's token account and requires it to hold the NFT, and
+  `test_chop_tree_refuses_an_nft_the_player_does_not_hold` runs the attack. The example app passes
+  the new account.
+
 ## [2026-12-17] - NFT operations: only a collection's creator verifies NFTs into it
 
 - **Anyone could verify their own NFT as a member of someone else's collection.** In all three
