@@ -42,6 +42,7 @@ pub mod transfer_switch {
         _amount: u64,
     ) -> Result<()> {
         handle_assert_is_transferring(&mut context.accounts)?;
+        handle_assert_switch_is_for_token_owner(&mut context.accounts)?;
         handle_assert_switch_is_on(&mut context.accounts)
     }
 }

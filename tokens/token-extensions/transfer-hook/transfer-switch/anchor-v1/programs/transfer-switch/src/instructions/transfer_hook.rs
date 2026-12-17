@@ -5,7 +5,7 @@ use {
         token_2022::spl_token_2022::{
             extension::{
                 transfer_hook::TransferHookAccount, BaseStateWithExtensionsMut,
-                PodStateWithExtensionsMut,
+                PodStateWithExtensions, PodStateWithExtensionsMut,
             },
             pod::PodAccount,
         },
@@ -27,7 +27,8 @@ pub struct TransferHookAccountConstraints<'info> {
     #[account()]
     pub receiver_token_account: UncheckedAccount<'info>,
 
-    /// CHECK: the transfer sender
+    /// CHECK: the transfer authority: the owner of the source token account,
+    /// or a delegate the owner approved. Not used to pick the switch.
     #[account()]
     pub wallet: UncheckedAccount<'info>,
 
@@ -38,9 +39,10 @@ pub struct TransferHookAccountConstraints<'info> {
     )]
     pub extra_account_metas_list: UncheckedAccount<'info>,
 
-    /// sender transfer switch
+    /// The switch of the wallet that owns the source token account.
+    /// `handle_assert_switch_is_for_token_owner` checks the wallet.
     #[account(
-        seeds=[wallet.key().as_ref()],
+        seeds=[wallet_switch.wallet.as_ref()],
         bump = wallet_switch.bump,
     )]
     pub wallet_switch: Account<'info, TransferSwitch>,
@@ -49,6 +51,26 @@ pub struct TransferHookAccountConstraints<'info> {
 pub fn handle_assert_switch_is_on(accounts: &mut TransferHookAccountConstraints) -> Result<()> {
     if !accounts.wallet_switch.on {
         return err!(TransferError::SwitchNotOn);
+    }
+    Ok(())
+}
+
+/// The switch must belong to the wallet that owns the tokens being moved.
+/// A delegate can sign a transfer, so the transfer authority (`wallet`) is not
+/// always the owner. If the hook used the authority's switch, a wallet whose
+/// switch is off could approve a delegate whose switch is on and move its
+/// tokens anyway.
+pub fn handle_assert_switch_is_for_token_owner(
+    accounts: &mut TransferHookAccountConstraints,
+) -> Result<()> {
+    let source_token_info = accounts.source_token_account.to_account_info();
+    let account_data_ref = source_token_info.try_borrow_data()?;
+    let account = PodStateWithExtensions::<PodAccount>::unpack(&account_data_ref)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    // Compared as bytes because spl-token-2022 and anchor-lang use different
+    // versions of the address type.
+    if account.base.owner.to_bytes() != accounts.wallet_switch.wallet.to_bytes() {
+        return err!(TransferError::SwitchNotForTokenOwner);
     }
     Ok(())
 }

@@ -41,6 +41,7 @@ fn hook_instruction(meta_list: Pubkey, wallet_switch: Pubkey) -> TransferHookIns
 fn transfer_switch_gates_transfers_per_wallet(test: &mut Test) {
     test.add(Wallet::new().at(ADMIN));
     test.add(Wallet::new().at(NEW_ADMIN));
+    test.add(TokenAccount::new(MINT, WALLET).at(SOURCE_TOKEN));
     let (admin_config, meta_list, wallet_switch) = pdas();
 
     // 1. Configure admin: the first caller installs NEW_ADMIN as the admin.
@@ -100,6 +101,7 @@ fn switch_refuses_an_admin_config_that_is_not_the_admin_config_account(test: &mu
     test.add(Wallet::new().at(ADMIN));
     test.add(Wallet::new().at(NEW_ADMIN));
     test.add(Wallet::new().at(MALLORY));
+    test.add(TokenAccount::new(MINT, WALLET).at(SOURCE_TOKEN));
     let (admin_config, meta_list, wallet_switch) = pdas();
     let program_id: Pubkey = crate::ID.into();
     let (mallory_switch, _) = Pubkey::find_program_address(&[MALLORY.as_ref()], &program_id);
@@ -149,4 +151,86 @@ fn switch_refuses_an_admin_config_that_is_not_the_admin_config_account(test: &mu
     // WALLET is still blocked.
     test.send(hook_instruction(meta_list, wallet_switch))
         .fails(ProgramError::InvalidArgument);
+}
+
+/// Maria (NEW_ADMIN) turned WALLET's switch off, so WALLET's tokens should not
+/// move. Mallory controls WALLET and a second wallet whose switch is on. She
+/// approves the second wallet as a delegate for WALLET's tokens and has it
+/// sign the transfer. The switch that counts is the one of the wallet that
+/// owns the tokens, so the hook refuses whichever switch the delegate names.
+#[quasar_test]
+fn hook_refuses_a_delegate_when_the_token_owner_switch_is_off(test: &mut Test) {
+    const DELEGATE: Pubkey = Pubkey::new_from_array([8; 32]);
+
+    test.add(Wallet::new().at(ADMIN));
+    test.add(Wallet::new().at(NEW_ADMIN));
+    test.add(TokenAccount::new(MINT, WALLET).at(SOURCE_TOKEN));
+    let (admin_config, meta_list, wallet_switch) = pdas();
+    let program_id: Pubkey = crate::ID.into();
+    let (delegate_switch, _) = Pubkey::find_program_address(&[DELEGATE.as_ref()], &program_id);
+
+    test.send(ConfigureAdminInstruction {
+        admin: ADMIN,
+        new_admin: NEW_ADMIN,
+        admin_config,
+    })
+    .succeeds();
+    test.send(InitializeExtraAccountMetasListInstruction {
+        payer: ADMIN,
+        token_mint: MINT,
+        extra_account_metas_list: meta_list,
+    })
+    .succeeds();
+
+    // The extra account list tells Token Extensions to derive the switch
+    // from the owner stored in the source token account: an account data
+    // seed (type 4) on account 0, 32 bytes from offset 32.
+    let meta_list_data = test.account(meta_list).expect("meta list exists").data;
+    assert_eq!(meta_list_data[17..21], [4, 0, 32, 32]);
+
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: WALLET,
+        admin_config,
+        wallet_switch,
+        on: 0,
+    })
+    .succeeds();
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: DELEGATE,
+        admin_config,
+        wallet_switch: delegate_switch,
+        on: 1,
+    })
+    .succeeds();
+
+    // The delegate is the transfer authority and names its own switch.
+    test.send(TransferHookInstruction {
+        wallet: DELEGATE,
+        ..hook_instruction(meta_list, delegate_switch)
+    })
+    .fails(ProgramError::InvalidSeeds);
+
+    // The delegate names WALLET's switch, which is off.
+    test.send(TransferHookInstruction {
+        wallet: DELEGATE,
+        ..hook_instruction(meta_list, wallet_switch)
+    })
+    .fails(ProgramError::InvalidArgument);
+
+    // Once the admin turns WALLET's switch on, the delegate may transfer.
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: WALLET,
+        admin_config,
+        wallet_switch,
+        on: 1,
+    })
+    .succeeds();
+    test.send(TransferHookInstruction {
+        wallet: DELEGATE,
+        ..hook_instruction(meta_list, wallet_switch)
+    })
+    .succeeds();
 }
