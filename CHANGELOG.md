@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - NFT operations: only a collection's creator verifies NFTs into it
+
+- **Anyone could verify their own NFT as a member of someone else's collection.** In all three
+  versions of the NFT operations example, `verify_collection` accepted any signer. The program's
+  shared `authority` account is the Metaplex update authority of every collection made through
+  it, so it signed the verification whoever asked. `create_collection` now records the creating
+  wallet in a `collection` account, `verify_collection` requires that wallet's signature, and each
+  version has a test that runs the attack.
+
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 
 - The Lean 4 projects for the escrow, the fundraiser and the token swap moved from
