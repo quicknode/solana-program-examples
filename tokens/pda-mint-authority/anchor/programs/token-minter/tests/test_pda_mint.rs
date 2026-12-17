@@ -141,3 +141,51 @@ fn test_create_token_and_mint() {
     let balance = get_token_account_balance(&svm, &ata).unwrap();
     assert_eq!(balance, to_minor_units(100), "Should have 100 tokens");
 }
+
+/// The mint's address is a program derived address that anyone can work out,
+/// and anyone can send SOL to any address. Mallory sends the rent minimum for
+/// an empty account to the mint address before the token exists. The System Program's `CreateAccount`
+/// refuses an address that already holds lamports, so a `create_token` built
+/// on `CreateAccount` alone would fail for good.
+#[test]
+fn test_create_token_succeeds_when_the_mint_address_already_holds_lamports() {
+    let (mut svm, program_id, payer) = setup();
+    let (mint_pda, _bump) = Address::find_program_address(&[b"mint"], &program_id);
+    let metadata_account = derive_metadata_pda(&mint_pda);
+
+    // Mallory's SOL arrives at the mint address: the smallest balance an
+    // address can hold, the rent minimum for an account with no data.
+    svm.airdrop(&mint_pda, svm.minimum_balance_for_rent_exemption(0))
+        .unwrap();
+
+    let create_ix = Instruction::new_with_bytes(
+        program_id,
+        &token_minter::instruction::CreateToken {
+            token_name: "Solana Gold".to_string(),
+            token_symbol: "GOLDSOL".to_string(),
+            token_uri: "https://example.com/token.json".to_string(),
+        }
+        .data(),
+        token_minter::accounts::CreateTokenAccountConstraints {
+            payer: payer.pubkey(),
+            mint_account: mint_pda,
+            metadata_account,
+            token_program: token_program_id(),
+            token_metadata_program: metadata_program_id(),
+            system_program: system_program::ID,
+            rent: rent_sysvar_id(),
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(&mut svm, vec![create_ix], &[&payer], &payer.pubkey(), None)
+        .expect("create_token should succeed at a prefunded mint address");
+
+    let mint_account = svm.get_account(&mint_pda).expect("mint should exist");
+    assert_eq!(mint_account.owner, token_program_id());
+    assert_eq!(mint_account.data.len(), 82);
+    assert_eq!(
+        mint_account.lamports,
+        svm.minimum_balance_for_rent_exemption(82),
+        "the payer tops the mint up to the rent minimum and no further"
+    );
+}

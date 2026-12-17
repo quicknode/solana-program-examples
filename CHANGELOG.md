@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - PDA mint authority: the token can be created at an address that already holds SOL
+
+- **Anyone could stop the token from ever being created by sending SOL to the mint address
+  first.** In the Anchor and Quasar PDA mint authority example, the mint is at a program derived
+  address that anyone can work out, and the program created it with the System Program's
+  `CreateAccount`, which refuses an address that already holds lamports. The Anchor program now
+  falls back to a top-up, `Allocate` and `Assign` when the address holds lamports, and the Quasar
+  program uses `init_account`, which does the same. Each has a test that funds the address first.
+  The Anchor v1 version uses Anchor's `init`, which already handles this.
+
 ## [2026-12-17] - Metadata pointer game data accounts get their own address prefix
 
 - **A player could block NFT minting for everyone by starting a level named `nft_authority`.** In
