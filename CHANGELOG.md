@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-17] - Pyth example reads only fully verified price updates
+
+- **The programs read price updates that the guardian set had not vouched for.** Anyone can post a
+  price update to the Pyth Receiver with fewer guardian signatures than a quorum. The receiver
+  stores it with the verification level `Partial`. All three versions of the Pyth example read such
+  an update like any other. `read_price` now requires the level `Full`.
+- The Quasar version read the account at fixed byte offsets without checking it was a
+  `PriceUpdateV2`, and a `Partial` update has its fields one byte later, so it read the price and
+  publish time from the wrong bytes. It now checks the discriminator first.
+- Each version has a test with a partially verified update, and the Quasar version has one with a
+  Pyth Receiver account that is not a price update.
+
 ## [2026-12-17] - Transfer switch checks the switch of the wallet that owns the tokens
 
 - **A wallet whose switch was off could still move its tokens through a delegate.** In all three
