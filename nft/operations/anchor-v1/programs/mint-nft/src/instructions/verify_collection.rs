@@ -5,13 +5,23 @@ use anchor_spl::metadata::mpl_token_metadata::instructions::{
 };
 use anchor_spl::metadata::{MasterEditionAccount, MetadataAccount};
 use anchor_spl::{metadata::Metadata, token::Mint};
+
+use crate::Collection;
+
 // In Anchor 1.0, sysvar::instructions::ID moved - use the well-known address directly
 const INSTRUCTIONS_SYSVAR_ID: Pubkey =
     anchor_lang::solana_program::pubkey::pubkey!("Sysvar1nstructions1111111111111111111111111");
 
 #[derive(Accounts)]
 pub struct VerifyCollectionMintAccountConstraints<'info> {
+    /// The wallet that created the collection.
     pub authority: Signer<'info>,
+    #[account(
+        seeds = [b"collection", collection_mint.key().as_ref()],
+        bump = collection.bump,
+        has_one = authority,
+    )]
+    pub collection: Account<'info, Collection>,
     #[account(mut)]
     pub metadata: Account<'info, MetadataAccount>,
     pub mint: Account<'info, Mint>,

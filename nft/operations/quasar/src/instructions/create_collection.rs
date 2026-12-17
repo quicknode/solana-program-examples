@@ -1,5 +1,8 @@
 use {
-    crate::MintAuthorityPda,
+    crate::{
+        state::{Collection, CollectionInner},
+        MintAuthorityPda,
+    },
     quasar_lang::{cpi::Seed, prelude::*},
     quasar_metadata::prelude::*,
     quasar_spl::prelude::*,
@@ -24,6 +27,9 @@ pub struct CreateCollectionAccountConstraints {
         ),
     )]
     pub mint: Account<Mint>,
+    /// Records `user` as the wallet that may verify NFTs into this collection.
+    #[account(mut, init, payer = user, address = Collection::seeds(mint.address()))]
+    pub collection: Account<Collection>,
     /// PDA used as mint authority and update authority.
     #[account(address = MintAuthorityPda::seeds())]
     pub mint_authority: UncheckedAccount,
@@ -58,6 +64,11 @@ pub fn handle_create_collection(
     symbol: &str,
     uri: &str,
 ) -> Result<(), ProgramError> {
+    accounts.collection.set_inner(CollectionInner {
+        authority: *accounts.user.address(),
+        bump: bumps.collection,
+    });
+
     let bump = [bumps.mint_authority];
     let seeds: &[Seed] = &[
         Seed::from(b"authority" as &[u8]),

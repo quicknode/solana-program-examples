@@ -8,14 +8,23 @@ use anchor_spl::metadata::{
     verify_sized_collection_item, MasterEditionAccount, MetadataAccount, VerifySizedCollectionItem,
 };
 use anchor_spl::{metadata::Metadata, token::Mint};
+
+use crate::Collection;
+
 // pinocchio does not re-export the instructions sysvar id; decode it here.
 const INSTRUCTIONS_SYSVAR_ID: Address =
     anchor_lang::address!("Sysvar1nstructions1111111111111111111111111");
 
 #[derive(Accounts)]
 pub struct VerifyCollectionMintAccountConstraints {
-    #[account(mut)]
+    /// The wallet that created the collection.
+    #[account(mut, address = collection.authority)]
     pub authority: Signer,
+    #[account(
+        seeds = [b"collection", collection_mint.address().as_ref()],
+        bump = collection.bump,
+    )]
+    pub collection: BorshAccount<Collection>,
     #[account(mut)]
     pub metadata: MetadataAccount,
     pub mint: Account<Mint>,
