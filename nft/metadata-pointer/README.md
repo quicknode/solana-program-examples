@@ -45,6 +45,8 @@ See `programs/extension_nft/src/instructions/mint_nft.rs` for the Rust implement
 
 The program includes a simple energy system: a player initializes a `PlayerData` account, then calls `chop_tree` to consume one energy and gain one wood. Energy refills over time, computed lazily from the last-login timestamp.
 
+`chop_tree` writes the player's wood count into an NFT's metadata. The program's `nft_authority` account is the update authority of every NFT it mints, so `chop_tree` takes the player's token account for the NFT and only writes when that account is for the NFT's mint, is owned by the player's wallet, and holds the NFT.
+
 ```rust
 const TIME_TO_REFILL_ENERGY: i64 = 60; // seconds per energy point
 const MAX_ENERGY: u64 = 100;

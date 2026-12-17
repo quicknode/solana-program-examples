@@ -68,6 +68,11 @@ export type ExtensionNft = {
           isSigner: false;
         },
         {
+          name: "tokenAccount";
+          isMut: false;
+          isSigner: false;
+        },
+        {
           name: "nftAuthority";
           isMut: true;
           isSigner: false;
@@ -278,6 +283,11 @@ export const IDL: ExtensionNft = {
         {
           name: "mint",
           isMut: true,
+          isSigner: false,
+        },
+        {
+          name: "tokenAccount",
+          isMut: false,
           isSigner: false,
         },
         {

@@ -1,6 +1,6 @@
 import { Button, HStack, VStack } from "@chakra-ui/react";
 import { useSessionWallet } from "@magicblock-labs/gum-react-sdk";
-import { TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
+import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Image from "next/image";
@@ -21,7 +21,7 @@ const ChopTreeButton = () => {
 
   const onChopClick = useCallback(async () => {
     setIsLoadingSession(true);
-    if (!playerDataPDA || !sessionWallet?.publicKey) return;
+    if (!playerDataPDA || !sessionWallet?.publicKey || !publicKey) return;
     setTransactionCounter(transactionCounter + 1);
 
     const nftAuthority = await PublicKey.findProgramAddress([Buffer.from("nft_authority")], program.programId);
@@ -57,6 +57,8 @@ const ChopTreeButton = () => {
           sessionToken: sessionWallet.sessionToken,
           nftAuthority: nftAuthority[0],
           mint: nft.id,
+          // The NFT is held by the player's main wallet, not the session key.
+          tokenAccount: getAssociatedTokenAddressSync(new PublicKey(nft.id), publicKey, false, TOKEN_2022_PROGRAM_ID),
         })
         .transaction();
 
@@ -72,7 +74,7 @@ const ChopTreeButton = () => {
     } finally {
       setIsLoadingSession(false);
     }
-  }, [sessionWallet, nftState, playerDataPDA, transactionCounter]);
+  }, [sessionWallet, nftState, playerDataPDA, transactionCounter, publicKey]);
 
   const onChopMainWalletClick = useCallback(async () => {
     if (!publicKey || !playerDataPDA) return;
@@ -119,6 +121,7 @@ const ChopTreeButton = () => {
           sessionToken: null,
           nftAuthority: nftAuthority[0].toBase58(),
           mint: nft.id,
+          tokenAccount: getAssociatedTokenAddressSync(new PublicKey(nft.id), publicKey, false, TOKEN_2022_PROGRAM_ID),
           tokenProgram: TOKEN_2022_PROGRAM_ID,
         })
         .transaction();

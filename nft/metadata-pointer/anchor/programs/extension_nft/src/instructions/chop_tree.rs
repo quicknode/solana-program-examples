@@ -4,7 +4,7 @@ use crate::{state::player_data::PlayerData, NftAuthority};
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::token_2022_extensions::spl_token_metadata_interface;
-use anchor_spl::token_interface::{spl_token_2022, Token2022};
+use anchor_spl::token_interface::{spl_token_2022, Token2022, TokenAccount};
 
 pub fn chop_tree(
     context: &mut Context<ChopTreeAccountConstraints>,
@@ -12,6 +12,18 @@ pub fn chop_tree(
     amount: u64,
 ) -> Result<()> {
     let mint_address = *context.accounts.mint.address();
+
+    // The wood count is written into the NFT's metadata, and the program's
+    // `nft_authority` account can write to every NFT this program has minted.
+    // Only write to the one the player holds.
+    let token_account = &context.accounts.token_account;
+    require!(
+        *token_account.mint() == mint_address
+            && *token_account.owner() == context.accounts.player.authority
+            && token_account.amount() == 1,
+        GameErrorCode::PlayerDoesNotHoldNft
+    );
+
     let nft_authority_address = *context.accounts.nft_authority.address();
     // Save game_data bump on first creation (init_if_needed). See init_player.rs
     // for the same pattern.
@@ -107,9 +119,11 @@ pub struct ChopTreeAccountConstraints {
     #[account(mut)]
     pub signer: Signer,
     pub system_program: Program<System>,
-    /// CHECK: Make sure the ata to the mint is actually owned by the signer
+    /// CHECK: the handler requires `token_account` to hold this mint's NFT
     #[account(mut)]
     pub mint: UncheckedAccount,
+    /// The player's token account for `mint`. It must hold the NFT.
+    pub token_account: InterfaceAccount<TokenAccount>,
     #[account(
         init_if_needed,
         seeds = [b"nft_authority".as_ref()],
