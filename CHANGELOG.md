@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Allow block list (Quasar): `remove_wallet` only closes wallet entries
+
+- **`remove_wallet` closed any account the program owns.** The Quasar version's accounts carry no
+  type tag, and `remove_wallet` did not check which account it was given. The list authority could
+  pass the config or a mint's ExtraAccountMetaList and have it closed, with its SOL sent to the
+  authority. The handler now checks the account is owned by the program, is the size of a wallet
+  entry, and is at the address derived from the wallet it stores. The Anchor versions already
+  check the account type. Two new tests cover a refused account and a real wallet entry.
+
 ## [2026-12-18] - Transfer hook counters: one counter per token
 
 - **Only the first token set up could ever use the counter and transfer cost hooks.** Both example

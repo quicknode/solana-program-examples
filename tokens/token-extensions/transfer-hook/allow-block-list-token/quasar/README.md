@@ -17,6 +17,13 @@ If any wallet could call `init_config`, anyone watching for the deploy could cal
 
 In tests, the test harness has no `ProgramData` account for the program, so the tests add one naming an upgrade authority.
 
+## Removing a wallet
+
+`remove_wallet` closes a wallet entry and sends its SOL to the list authority. The accounts of this
+version carry no type tag, so the handler checks that the account it closes is owned by the program,
+is the size of a wallet entry, and is at the address derived from the wallet it stores. It refuses
+anything else, such as the config or a mint's ExtraAccountMetaList.
+
 ## Setup
 
 From `tokens/token-extensions/transfer-hook/allow-block-list-token/quasar/`:
