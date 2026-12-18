@@ -181,6 +181,33 @@ struct TreeWithVaultCnft {
     proof: [[u8; 32]; MAX_DEPTH as usize],
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    let program_id: Pubkey = crate::ID.into();
+    Pubkey::find_program_address(&[program_id.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        FUNDING_LAMPORTS,
+        data,
+    ));
+}
+
 /// Load the external program fixtures (shared with the Anchor twin's LiteSVM
 /// suite), fund the actors, and initialize the vault PDA with `AUTHORITY` as
 /// its stored withdraw authority. Returns the vault PDA.
@@ -199,13 +226,17 @@ fn setup_vault(test: &mut Test) -> Pubkey {
     ));
     test.add(Wallet::new().at(PAYER));
     test.add(Wallet::new().at(AUTHORITY));
+    // `AUTHORITY` is also the wallet that deployed the program.
+    add_program_data(test, AUTHORITY);
 
     let vault = test.derive_pda(Vault::seeds());
 
     // The vault PDA and system program are canonical derivations, so the
-    // generated instruction only asks for the authority (who also pays).
+    // generated instruction only asks for the authority (who also pays) and
+    // the program's `ProgramData` account.
     test.send(InitializeVaultInstruction {
         authority: AUTHORITY,
+        program_data: program_data_address(),
     })
     .succeeds();
 
@@ -405,6 +436,35 @@ fn initialize_vault_stores_authority(test: &mut Test) {
     let state = test.read::<Vault>(vault);
     assert_eq!(state.authority, AUTHORITY);
     assert_eq!(state.bump, expected_bump);
+}
+
+/// Maria (`AUTHORITY`) deployed the program, so she is its upgrade authority.
+/// Before she has created the vault, Mallory (`ATTACKER`) calls
+/// `initialize_vault`. The vault's authority can withdraw every cNFT the
+/// vault holds, and the vault can only be created once, so if the first
+/// caller became the authority Mallory would control the vault for good. Only
+/// the upgrade authority may create it.
+#[quasar_test]
+fn initialize_vault_refuses_a_caller_that_is_not_the_upgrade_authority(test: &mut Test) {
+    test.add(Wallet::new().at(AUTHORITY));
+    test.add(Wallet::new().at(ATTACKER));
+    add_program_data(test, AUTHORITY);
+    let vault = test.derive_pda(Vault::seeds());
+
+    test.send(InitializeVaultInstruction {
+        authority: ATTACKER,
+        program_data: program_data_address(),
+    })
+    .fails_with(VaultError::NotUpgradeAuthority);
+    assert!(test.account(vault).is_none(), "Mallory created the vault");
+
+    // Maria creates the vault and is recorded as its authority.
+    test.send(InitializeVaultInstruction {
+        authority: AUTHORITY,
+        program_data: program_data_address(),
+    })
+    .succeeds();
+    assert_eq!(test.read::<Vault>(vault).authority, AUTHORITY);
 }
 
 #[quasar_test]

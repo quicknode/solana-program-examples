@@ -6,4 +6,6 @@ pub enum VaultError {
     InvalidWithdrawAuthority,
     #[msg("proof_1_length + proof_2_length must equal the number of proof accounts supplied")]
     ProofLengthMismatch,
+    #[msg("Only the program's upgrade authority can create the vault")]
+    NotUpgradeAuthority,
 }

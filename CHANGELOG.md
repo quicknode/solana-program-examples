@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - cNFT vault: only the upgrade authority creates the vault
+
+- **The first wallet to call `initialize_vault` became the vault's authority.** In all three
+  versions of the cNFT vault example, anyone could call `initialize_vault` before the deployer did.
+  The vault can only be created once and its authority can withdraw every cNFT the vault holds.
+  `initialize_vault` must now be signed by the program's upgrade authority. It takes the program's
+  `ProgramData` account and reads the authority from it. Each version has a test where another
+  wallet calls first and is refused.
+
 ## [2026-12-18] - Allow block list: only the upgrade authority creates the config
 
 - **The first wallet to call `init_config` became the list authority.** In all three versions of
