@@ -6,7 +6,7 @@
 > `avm install 1.2.1 && avm use 1.2.1`. The Anchor v2 version of this example is in
 > [`../anchor`](../anchor/).
 
-Mint tokens with a PDA as mint authority so the program controls issuance.
+Mint tokens with a PDA as mint authority, so only the program can mint. The program lets any wallet mint any amount: see [Who can mint](../README.md#who-can-mint).
 
 See also: [Pda Mint Authority overview](../README.md) and the [repository catalog](../../../README.md).
 

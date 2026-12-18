@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - PDA mint authority: the READMEs say anyone can mint
+
+- The PDA mint authority READMEs said the program "controls issuance". The mint instruction has no
+  check on the caller, so any wallet can mint any amount. The overview README has a new section,
+  "Who can mint", which says so and lists the rules a real program would add. No program code
+  changed.
+
 ## [2026-12-18] - Transfer cost hook: transfers no longer stop after 255
 
 - **A token using the transfer cost hook could be transferred 255 times, then never again.** The

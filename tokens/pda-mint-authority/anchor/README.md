@@ -6,7 +6,7 @@
 > no prebuilt binary for this pre-release). The Anchor v1 version of this example is in
 > [`../anchor-v1`](../anchor-v1/).
 
-Mint tokens with a PDA as mint authority so the program controls issuance.
+Mint tokens with a PDA as mint authority, so only the program can mint. The program lets any wallet mint any amount: see [Who can mint](../README.md#who-can-mint).
 
 See also: [Pda Mint Authority overview](../README.md) and the [repository catalog](../../../README.md).
 
