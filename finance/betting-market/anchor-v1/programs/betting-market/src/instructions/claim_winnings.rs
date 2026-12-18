@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
-use crate::{error::BettingError, Bet, Event, EventStatus};
+use crate::{error::BettingError, Bet, Config, Event, EventStatus};
 
 use super::transfer_tokens_from_vault;
 
@@ -9,6 +9,15 @@ use super::transfer_tokens_from_vault;
 pub struct ClaimWinningsAccountConstraints<'info> {
     #[account(mut)]
     pub bettor: Signer<'info>,
+
+    // The token every event stakes in. Without the tie to `token_mint`,
+    // the vault below could be the event's token account for any token.
+    #[account(
+        seeds = [b"config"],
+        bump = config.bump,
+        has_one = token_mint,
+    )]
+    pub config: Account<'info, Config>,
 
     #[account(mint::token_program = token_program)]
     pub token_mint: InterfaceAccount<'info, Mint>,
