@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Transfer switch: only the upgrade authority names the first admin
+
+- **The first wallet to call `configure_admin` became the admin.** In all three versions of the
+  transfer switch example, anyone could call `configure_admin` before the deployer did and take
+  control of every wallet's switch. The first call must now be signed by the program's upgrade
+  authority. `configure_admin` takes the program's `ProgramData` account and reads the authority
+  from it. Changing the admin later still needs the current admin's signature. Each version has a
+  test where another wallet calls first and is refused.
+
 ## [2026-12-17] - PDA rent payer: only the vault's authority spends from the vault
 
 - **Any wallet could empty the rent vault.** In all three versions of the PDA rent payer example,

@@ -16,6 +16,14 @@ public key lives in the program's `admin-config` account. `switch` checks that t
 account it is given is that account, at the address derived from the `admin-config` seed and owned
 by this program, before it compares the stored admin to the signer.
 
+## Who names the admin
+
+The first `configure_admin` call must be signed by the program's upgrade authority, the wallet that can replace the program's code. The instruction takes the program's `ProgramData` account, which the loader keeps at the address derived from the program's address, and reads the upgrade authority from it. After that, only the current admin can name a new admin.
+
+If the first caller could name the admin, anyone watching for the deploy could call first and control every wallet's switch. A program with no upgrade authority can never have an admin named.
+
+In tests, the test harness has no `ProgramData` account for the program, so the tests add one naming an upgrade authority before calling `configure_admin`.
+
 ## Whose switch a transfer checks
 
 A transfer checks the switch of the wallet that owns the source token account. The hook's extra

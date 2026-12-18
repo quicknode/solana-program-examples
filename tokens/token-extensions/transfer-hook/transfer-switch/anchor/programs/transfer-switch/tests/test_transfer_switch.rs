@@ -22,8 +22,55 @@ fn setup() -> (LiteSVM, Address, Keypair) {
     let program_bytes = include_bytes!("../../../target/deploy/transfer_switch.so");
     svm.add_program(program_id, program_bytes).unwrap();
 
+    // `payer` deployed the program, so it is the program's upgrade authority.
     let payer = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &program_id, &payer.pubkey());
     (svm, program_id, payer)
+}
+
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for `program_id`.
+fn program_data_address(program_id: &Address) -> Address {
+    Address::find_program_address(&[program_id.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Address, upgrade_authority: &Address) {
+    let program_data = program_data_address(program_id);
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
+/// `admin` names `new_admin` as the admin.
+fn configure_admin_instruction(
+    program_id: &Address,
+    admin: &Address,
+    new_admin: &Address,
+) -> Instruction {
+    let (admin_config, _) = Address::find_program_address(&[b"admin-config"], program_id);
+    Instruction::new_with_bytes(
+        *program_id,
+        &transfer_switch::instruction::ConfigureAdmin {}.data(),
+        transfer_switch::accounts::ConfigureAdminAccountConstraints {
+            admin: *admin,
+            new_admin: *new_admin,
+            admin_config,
+            program_data: program_data_address(program_id),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    )
 }
 
 #[test]
@@ -77,6 +124,7 @@ fn test_transfer_switch() {
             admin: payer.pubkey(),
             new_admin: payer.pubkey(),
             admin_config,
+            program_data: program_data_address(&program_id),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -317,6 +365,7 @@ fn test_delegate_cannot_move_tokens_of_a_wallet_whose_switch_is_off() {
             admin: maria.pubkey(),
             new_admin: maria.pubkey(),
             admin_config,
+            program_data: program_data_address(&program_id),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -443,4 +492,85 @@ fn test_delegate_cannot_move_tokens_of_a_wallet_whose_switch_is_off() {
         get_token_account_balance(&svm, &recipient_token_account).unwrap(),
         transfer_amount
     );
+}
+
+/// `TransferError::NotUpgradeAuthority`: Anchor numbers custom errors from 6000.
+const NOT_UPGRADE_AUTHORITY: u32 = 6003;
+
+/// Maria deploys the program, so she is its upgrade authority. Before she has
+/// named an admin, Mallory calls `configure_admin` to name herself. If the
+/// first caller became admin, Mallory would control every wallet's switch.
+/// Only the upgrade authority may name the first admin.
+#[test]
+fn test_only_the_upgrade_authority_names_the_first_admin() {
+    let (mut svm, program_id, maria) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let alice = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let (admin_config, _) = Address::find_program_address(&[b"admin-config"], &program_id);
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![configure_admin_instruction(
+            &program_id,
+            &mallory.pubkey(),
+            &mallory.pubkey(),
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    let error = format!(
+        "{:?}",
+        result.expect_err("Mallory is not the upgrade authority")
+    );
+    assert!(
+        error.contains(&format!("Custom({NOT_UPGRADE_AUTHORITY})")),
+        "unexpected error: {error}"
+    );
+    assert!(
+        svm.get_account(&admin_config).is_none(),
+        "Mallory created the admin config"
+    );
+
+    // Maria names herself admin.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![configure_admin_instruction(
+            &program_id,
+            &maria.pubkey(),
+            &maria.pubkey(),
+        )],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // Mallory cannot turn a switch on, and Maria can.
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![switch_instruction(
+            &program_id,
+            &mallory.pubkey(),
+            &alice.pubkey(),
+            true,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    assert!(result.is_err(), "Mallory is not the admin");
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![switch_instruction(
+            &program_id,
+            &maria.pubkey(),
+            &alice.pubkey(),
+            true,
+        )],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .unwrap();
 }
