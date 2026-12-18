@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Finance programs refuse tokens with a transfer fee
+
+- The Anchor v2 and Anchor v1 versions of fundraiser, options, betting market, order book and token
+  swap accepted any Token Extensions token. With the transfer fee extension the token program
+  keeps part of every transfer, so a vault receives less than the amount the program records, and
+  the last users to withdraw cannot be paid in full. The instruction that registers a token
+  (`initialize_fundraiser`, `initialize_market`, `initialize_config`, `initialize_pool`) now fails
+  with `TransferFeeNotSupported` when the token has that extension.
+- Token Extensions tokens without the extension are still accepted. The Quasar versions take
+  Classic Token Program tokens only and are unchanged.
+
 ## [2026-12-18] - Managed fund: a depositor's slippage stays with the depositor
 
 - `deposit` in the managed fund programs (Anchor v2, Anchor v1, Quasar) fixed the share count from

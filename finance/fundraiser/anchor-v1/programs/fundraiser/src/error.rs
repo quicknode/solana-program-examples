@@ -26,4 +26,6 @@ pub enum FundraiserError {
     FundraiserNotClaimed,
     #[msg("Contribution accounts for this fundraiser are still open, so it cannot close yet")]
     ContributionsOpen,
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

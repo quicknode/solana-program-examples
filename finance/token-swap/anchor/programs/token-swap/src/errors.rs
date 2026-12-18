@@ -105,4 +105,10 @@ pub enum AmmError {
     // controls the program's code may create it.
     #[msg("Only the program's upgrade authority can create the config")]
     NotUpgradeAuthority,
+
+    // Returned by `initialize_pool` when either token has the Token
+    // Extensions transfer fee extension. The pool records the amounts sent,
+    // and a transfer fee would leave its reserves holding less than that.
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

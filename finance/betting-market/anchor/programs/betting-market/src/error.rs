@@ -44,4 +44,9 @@ pub enum BettingError {
     BetsStillOpen,
     #[msg("Outcome accounts are still open, so the event cannot be closed yet")]
     OutcomesStillOpen,
+    // Returned by `initialize_config` when the stake token has the Token
+    // Extensions transfer fee extension. Each event records the amounts
+    // staked, and a transfer fee would leave its vault holding less than that.
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

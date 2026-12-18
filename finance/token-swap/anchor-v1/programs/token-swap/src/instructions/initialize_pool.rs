@@ -9,6 +9,7 @@ use crate::{
     errors::AmmError,
     liquidity::{deposit_and_mint_lp_tokens, initial_lp_amount, LiquidityDepositAccounts},
     state::{Config, PoolConfig},
+    transfer_fee::require_no_transfer_fee,
 };
 
 /// Creates the pool and takes the creator's first deposit in the same
@@ -23,6 +24,11 @@ pub fn handle_initialize_pool(
     amount_a: u64,
     amount_b: u64,
 ) -> Result<()> {
+    // The pool records the amounts sent to its reserves, so a token that
+    // keeps a fee from every transfer cannot be one of its two tokens.
+    require_no_transfer_fee(&context.accounts.mint_a.to_account_info())?;
+    require_no_transfer_fee(&context.accounts.mint_b.to_account_info())?;
+
     require!(amount_a > 0 && amount_b > 0, AmmError::EmptyInitialDeposit);
     if amount_a > context.accounts.creator_token_a.amount
         || amount_b > context.accounts.creator_token_b.amount

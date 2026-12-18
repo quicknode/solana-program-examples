@@ -398,6 +398,233 @@ fn test_only_the_upgrade_authority_creates_the_config() {
     assert_eq!(&config.data[8..40], maria.pubkey().as_ref());
 }
 
+/// The Token Extensions Program.
+fn token_extensions_program_id() -> Address {
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        .parse()
+        .unwrap()
+}
+
+/// Writes a token made with the Token Extensions Program into the test
+/// validator and returns its address. With `transfer_fee_basis_points` set,
+/// the token has the transfer fee extension charging that fee; with `None` it
+/// has no extensions.
+///
+/// The account is laid out as the token program stores it: the 82-byte base
+/// (mint authority, supply, decimals, initialized flag, no freeze authority),
+/// padding up to 165 bytes, one account-type byte (1 = mint), then the
+/// extension as a 2-byte type (1 = transfer fee config), a 2-byte length (108)
+/// and the config: two empty authorities, the withheld amount, and the older
+/// and newer fee, each an epoch, a maximum fee and the fee in basis points.
+fn add_token_extensions_mint(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    mint_authority: &Address,
+    decimals: u8,
+    transfer_fee_basis_points: Option<u16>,
+) -> Address {
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(mint_authority.as_ref());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(decimals);
+    data.push(1);
+    data.extend_from_slice(&[0u8; 36]);
+    if let Some(basis_points) = transfer_fee_basis_points {
+        data.resize(165, 0);
+        data.push(1);
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&108u16.to_le_bytes());
+        data.extend_from_slice(&[0u8; 72]);
+        for _ in 0..2 {
+            data.extend_from_slice(&0u64.to_le_bytes());
+            data.extend_from_slice(&u64::MAX.to_le_bytes());
+            data.extend_from_slice(&basis_points.to_le_bytes());
+        }
+    }
+    let mint = Keypair::new().pubkey();
+    write_token_extensions_account(svm, funded_account, mint, data);
+    mint
+}
+
+/// Writes `owner`'s associated token account for a Token Extensions token,
+/// holding `amount`, and returns its address. `has_transfer_fee` adds the
+/// extension every token account of a transfer fee token carries: account
+/// type 2 (token account), then type 2 (transfer fee amount), length 8, and
+/// a withheld amount of zero.
+fn add_token_extensions_token_account(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    mint: &Address,
+    owner: &Address,
+    amount: u64,
+    has_transfer_fee: bool,
+) -> Address {
+    let mut data = Vec::new();
+    data.extend_from_slice(mint.as_ref());
+    data.extend_from_slice(owner.as_ref());
+    data.extend_from_slice(&amount.to_le_bytes());
+    data.extend_from_slice(&[0u8; 36]);
+    data.push(1);
+    data.extend_from_slice(&[0u8; 56]);
+    if has_transfer_fee {
+        data.push(2);
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.extend_from_slice(&8u16.to_le_bytes());
+        data.extend_from_slice(&0u64.to_le_bytes());
+    }
+    let (token_account, _bump) = Address::find_program_address(
+        &[
+            owner.as_ref(),
+            token_extensions_program_id().as_ref(),
+            mint.as_ref(),
+        ],
+        &ata_program_id(),
+    );
+    write_token_extensions_account(svm, funded_account, token_account, data);
+    token_account
+}
+
+/// Stores `data` at `address` as an account the Token Extensions Program
+/// owns. `funded_account` is any existing wallet: its account is copied so
+/// the new one starts with enough SOL to be rent exempt.
+fn write_token_extensions_account(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    address: Address,
+    data: Vec<u8>,
+) {
+    let mut account = svm
+        .get_account(funded_account)
+        .expect("funded account exists");
+    account.data = data;
+    account.owner = token_extensions_program_id();
+    account.executable = false;
+    svm.set_account(address, account).unwrap();
+}
+
+/// Tries to open a pool for two Token Extensions tokens, the first of which
+/// charges `transfer_fee_basis_points` on every transfer when that is set.
+/// The creator holds 1,000,000 minor units of each and deposits all of it.
+fn open_pool_with_token_extensions_tokens(
+    transfer_fee_basis_points: Option<u16>,
+) -> (TestSetup, Result<(), String>) {
+    let mut ts = setup_config_and_mints();
+    let payer = ts.payer.pubkey();
+    let admin = ts.admin.pubkey();
+    let token_extensions = token_extensions_program_id();
+
+    // `initialize_pool` wants the two tokens in address order, so make both,
+    // then put the transfer fee on whichever comes first.
+    let amount: u64 = 1_000_000;
+    let (mint_a, mint_b) = loop {
+        let with_fee =
+            add_token_extensions_mint(&mut ts.svm, &payer, &admin, 6, transfer_fee_basis_points);
+        let without_fee = add_token_extensions_mint(&mut ts.svm, &payer, &admin, 6, None);
+        if with_fee < without_fee {
+            break (with_fee, without_fee);
+        }
+    };
+    ts.mint_a = mint_a;
+    ts.mint_b = mint_b;
+    ts.holder_account_a = add_token_extensions_token_account(
+        &mut ts.svm,
+        &payer,
+        &mint_a,
+        &admin,
+        amount,
+        transfer_fee_basis_points.is_some(),
+    );
+    ts.holder_account_b =
+        add_token_extensions_token_account(&mut ts.svm, &payer, &mint_b, &admin, amount, false);
+
+    let (pool_config_key, _) = Address::find_program_address(
+        &[ts.config_key.as_ref(), mint_a.as_ref(), mint_b.as_ref()],
+        &ts.program_id,
+    );
+    let (liquidity_provider_mint, _) = Address::find_program_address(
+        &[
+            ts.config_key.as_ref(),
+            mint_a.as_ref(),
+            mint_b.as_ref(),
+            b"liquidity",
+        ],
+        &ts.program_id,
+    );
+    let token_extensions_ata = |wallet: &Address, mint: &Address| {
+        Address::find_program_address(
+            &[wallet.as_ref(), token_extensions.as_ref(), mint.as_ref()],
+            &ata_program_id(),
+        )
+        .0
+    };
+    ts.pool_config_key = pool_config_key;
+    ts.liquidity_provider_mint = liquidity_provider_mint;
+    ts.pool_a = token_extensions_ata(&pool_config_key, &mint_a);
+    ts.pool_b = token_extensions_ata(&pool_config_key, &mint_b);
+    ts.liquidity_account = token_extensions_ata(&admin, &liquidity_provider_mint);
+
+    // Same instruction as every other test, with the Token Extensions Program
+    // in place of the Classic Token Program.
+    let mut instruction = initialize_pool_ix(&ts, amount, amount);
+    for account in instruction.accounts.iter_mut() {
+        if account.pubkey == token_program_id() {
+            account.pubkey = token_extensions;
+        }
+    }
+    let result = send_transaction_from_instructions(
+        &mut ts.svm,
+        vec![instruction],
+        &[&ts.payer, &ts.admin],
+        &ts.payer.pubkey(),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|error| format!("{error:?}"));
+    (ts, result)
+}
+
+/// A token with the transfer fee extension keeps part of every transfer, so a
+/// reserve would receive less than the pool records. With a 1% fee, a deposit
+/// of 1,000,000 minor units would put 990,000 in the reserve while the LP
+/// tokens are minted for 1,000,000, and every swap out of that reserve would
+/// pay the trader less than the pool's price says. The pool refuses the
+/// token when it is opened.
+#[test]
+fn test_initialize_pool_refuses_a_token_with_a_transfer_fee() {
+    let (ts, result) = open_pool_with_token_extensions_tokens(Some(100));
+    assert_error_code(
+        result,
+        AmmError::TransferFeeNotSupported,
+        "TransferFeeNotSupported",
+    );
+    assert!(
+        ts.svm.get_account(&ts.pool_config_key).is_none(),
+        "the pool was created"
+    );
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.holder_account_a).unwrap(),
+        1_000_000,
+        "the creator's tokens did not move"
+    );
+}
+
+/// A Token Extensions token without the transfer fee extension is accepted:
+/// the reserves receive what the creator sent.
+#[test]
+fn test_initialize_pool_accepts_token_extensions_tokens_without_a_transfer_fee() {
+    let (ts, result) = open_pool_with_token_extensions_tokens(None);
+    result.expect("a pool opens for Token Extensions tokens with no transfer fee");
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.pool_a).unwrap(),
+        1_000_000
+    );
+    assert_eq!(
+        get_token_account_balance(&ts.svm, &ts.pool_b).unwrap(),
+        1_000_000
+    );
+}
+
 /// The pool config account is the authority for everything the pool holds:
 /// it owns both reserves and is the LP mint's mint authority, so it alone
 /// signs the transfers out of the reserves and the LP mint/burn CPIs.

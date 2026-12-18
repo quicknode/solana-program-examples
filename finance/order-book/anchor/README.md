@@ -581,6 +581,14 @@ addresses rather than choosing them. The market's state records them
 too, so later instruction handlers can validate the vaults they are
 passed.
 
+Tokens with a transfer fee are refused. A token made with the Token
+Extensions Program can carry the transfer fee extension, and the token
+program then keeps part of every transfer, so a vault would receive
+less than the program records. `initialize_market` fails with
+`TransferFeeNotSupported` when the base or the quote token has that
+extension, whatever the fee is set to. Token Extensions tokens without
+it work the same as Classic Token Program tokens.
+
 ### 3.2 `initialize_market_user`
 
 **Who calls it:** every user, exactly once per market they want to

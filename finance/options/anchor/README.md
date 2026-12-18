@@ -213,6 +213,13 @@ holders in the vault.
 
 ## Limitations
 
+- Tokens with a transfer fee are not supported. A token made with the Token
+  Extensions Program can carry the transfer fee extension, and the token
+  program then keeps part of every transfer, so a vault would receive less
+  than the program records. `initialize_market` fails with
+  `TransferFeeNotSupported` when either token has that extension, whatever the
+  fee is set to. Token Extensions tokens without it work the same as Classic
+  Token Program tokens.
 - An option is bought and exercised as a whole; there is no partial exercise and
   no secondary sale of a held option.
 - The writer sets the premium and a buyer takes it or leaves it. There is no

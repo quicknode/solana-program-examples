@@ -65,6 +65,12 @@ Each event owns a single vault token account - the associated token account of t
 program signing as the Event PDA (`seeds = [b"event", event_id, bump]`), and `close_event` then
 closes the vault with the same signature, returning its rent to the admin.
 
+Tokens with a transfer fee are refused. A token made with the Token Extensions Program can carry the
+transfer fee extension, and the token program then keeps part of every transfer, so the vault would
+receive less than the program records. `initialize_config` fails with `TransferFeeNotSupported` when
+the betting token has that extension, whatever the fee is set to. Token Extensions tokens without it
+work the same as Classic Token Program tokens.
+
 ### Payout formula
 
 When an event settles to a winning outcome:

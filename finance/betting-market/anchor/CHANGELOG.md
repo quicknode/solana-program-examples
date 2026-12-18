@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18
+
+- `initialize_config` refuses a token with the Token Extensions transfer fee extension (new error `TransferFeeNotSupported`). The program accepted any Token Extensions token, and with a transfer fee an event vault receives less than the amount the program records, so its records would exceed what it holds. `initialize_config` now fails when the betting token has the extension. Tested by `test_initialize_config_refuses_a_token_with_a_transfer_fee`; a Token Extensions token without the extension is still accepted.
+
 ## 2026-12-09
 
 - `initialize_event` creates the vault with `init_if_needed` instead of `init`. The vault is the event PDA's associated token account, and the event PDA comes only from the event id, so anyone could create the vault for any id first; `init` then stopped the admin from ever opening an event with that id, because only `close_event` closes the vault and it needs the event to exist. `test_initialize_event_when_vault_already_exists` covers it.
