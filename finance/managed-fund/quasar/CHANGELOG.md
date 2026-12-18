@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-18
+
+### Fixed
+
+- A depositor's slippage was shared with every holder. `deposit` fixed the
+  share count from the USDC sent, `floor(usdc_amount × total_shares / NAV)`,
+  before it ran the swaps. A swap may deliver up to `max_slippage_bps` (at
+  most 10%) less than the oracle price says, so the depositor was minted
+  shares for value the fund never received and the shortfall was spread over
+  all shares. A 100 USDC deposit into a 900 USDC fund at 1% slippage minted
+  100,000,000 shares for 99.0099 USDC of value, and the earlier shares lost
+  0.89 USDC. `deposit` now runs the swaps first and mints `floor(value_added ×
+  total_shares / NAV)`, where `value_added` is each asset received at its
+  oracle price, rounded down, plus the USDC no swap spent, and NAV is the
+  fund's value before the deposit. `minimum_shares` is checked against that
+  count. The first deposit is still priced 1:1 on the USDC sent: it has no
+  other holders. Tested by `test_deposit_prices_shares_on_value_received`. The
+  Kani crate adds `deposit_shares_for_value` and
+  `proof_deposit_slippage_is_not_shared_with_holders`.
+
 ## 2026-12-16
 
 ### Fixed

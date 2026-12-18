@@ -82,18 +82,25 @@ pub const MINIMUM_SHARES: u64 = 1_000;
 /// depositor and `issued` are added to `Fund::total_shares`. `None` when
 /// `handle_deposit` refuses the deposit.
 ///
-/// A later deposit mints and issues `floor(usdc_amount * total_shares / nav)`,
-/// where `nav` is valued from recorded holdings. The first deposit
-/// (`total_shares == 0`) is priced 1:1: it issues `usdc_amount` shares and
-/// mints all but `locked` of them, so `locked` shares are in the supply and
-/// held by nobody. Either way a deposit that would mint the depositor no
-/// shares is refused (`ZeroSharesMinted`, or `FirstDepositTooSmall` when the
-/// first deposit is below `locked`).
+/// `value_added` is what the deposit added to the fund: the assets its swaps
+/// bought, valued at the oracle price and rounded down, plus the USDC no swap
+/// spent. A swap may deliver up to `max_slippage_bps` less than the oracle
+/// price says, so `value_added` can be below `usdc_amount`.
+///
+/// A later deposit mints and issues `floor(value_added * total_shares / nav)`,
+/// where `nav` is the fund's value before the deposit, from recorded holdings.
+/// The first deposit (`total_shares == 0`) has no other holders and is priced
+/// 1:1 on the USDC sent: it issues `usdc_amount` shares and mints all but
+/// `locked` of them, so `locked` shares are in the supply and held by nobody.
+/// Either way a deposit that would mint the depositor no shares is refused
+/// (`ZeroSharesMinted`, or `FirstDepositTooSmall` when the first deposit is
+/// below `locked`).
 ///
 /// `locked` is a parameter so the bounded harnesses can check every small
 /// value of it; the program's is `MINIMUM_SHARES`.
-pub fn deposit_shares_locking(
+pub fn deposit_shares_for_value(
     usdc_amount: u64,
+    value_added: u64,
     total_shares: u64,
     nav: u64,
     locked: u64,
@@ -101,7 +108,7 @@ pub fn deposit_shares_locking(
     let (minted, issued) = if total_shares == 0 {
         (usdc_amount.checked_sub(locked)?, usdc_amount)
     } else {
-        let shares: u64 = mul_div_floor(usdc_amount as u128, total_shares as u128, nav as u128)?
+        let shares: u64 = mul_div_floor(value_added as u128, total_shares as u128, nav as u128)?
             .try_into()
             .ok()?;
         (shares, shares)
@@ -112,8 +119,19 @@ pub fn deposit_shares_locking(
     Some((minted, issued))
 }
 
+/// `deposit_shares_for_value` for a deposit whose swaps filled at the oracle
+/// price, so the value added is the USDC sent.
+pub fn deposit_shares_locking(
+    usdc_amount: u64,
+    total_shares: u64,
+    nav: u64,
+    locked: u64,
+) -> Option<(u64, u64)> {
+    deposit_shares_for_value(usdc_amount, usdc_amount, total_shares, nav, locked)
+}
+
 /// `deposit_shares_locking` with the program's `MINIMUM_SHARES`: what
-/// `handle_deposit` computes.
+/// `handle_deposit` computes when the swaps fill at the oracle price.
 pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Option<(u64, u64)> {
     deposit_shares_locking(usdc_amount, total_shares, nav, MINIMUM_SHARES)
 }
@@ -439,6 +457,44 @@ fn proof_deposit_overpays_by_less_than_one_share() {
         // A refused deposit is worth less than one share.
         None => assert!((amount as u128) * (total_shares as u128) < nav as u128),
     }
+}
+
+/// A deposit whose swaps deliver less than the oracle price says does not
+/// lower what the shares already in the supply are worth. The fund's value
+/// goes from `nav` to `nav + value_added` and the supply from `total_shares`
+/// to `total_shares + minted`, and the value per earlier share does not fall:
+/// `(nav + value_added) / (total_shares + minted) >= nav / total_shares`.
+///
+/// Pricing the shares on `usdc_amount` instead breaks this whenever the swaps
+/// lose value, which the unit test
+/// `shares_priced_on_usdc_sent_dilute_the_holders` shows with numbers.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::solver(cadical)]
+fn proof_deposit_slippage_is_not_shared_with_holders() {
+    let usdc_amount: u64 = kani::any();
+    let value_added: u64 = kani::any();
+    let total_shares: u64 = kani::any();
+    let nav: u64 = kani::any();
+
+    kani::assume(usdc_amount <= 31);
+    // Slippage only loses value: the swaps deliver at most the oracle value
+    // of the USDC spent.
+    kani::assume(value_added <= usdc_amount);
+    kani::assume(total_shares >= 1 && total_shares <= 31);
+    kani::assume(nav >= 1 && nav <= 31);
+
+    let Some((minted, issued)) =
+        deposit_shares_for_value(usdc_amount, value_added, total_shares, nav, MINIMUM_SHARES)
+    else {
+        return;
+    };
+    assert!(minted >= 1 && minted == issued);
+
+    // (nav + value_added) * total_shares >= nav * (total_shares + minted)
+    let value_after = nav as u128 + value_added as u128;
+    let supply_after = total_shares as u128 + minted as u128;
+    assert!(value_after * total_shares as u128 >= nav as u128 * supply_after);
 }
 
 /// The inflation attack made through `deposit` itself. The attacker opens the
@@ -788,16 +844,44 @@ mod tests {
             540_000_000
         );
         // With 160,000 TSLAx minor units worth exactly 400,000, a second 1 USDC
-        // deposit against the rounded-up NAV of 1,000,000 mints 1,000,000
-        // shares; against the floored 999,999 it would mint 1,000,001.
+        // deposit adds 999,999 of value (its NVDAx is worth 599,999.4,
+        // floored). Against the rounded-up NAV of 1,000,000 it mints 999,999
+        // shares; against the floored 999,999 it would mint 1,000,000.
         assert_eq!(
-            deposit_shares(1_000_000, 1_000_000, 1_000_000),
+            deposit_shares_for_value(1_000_000, 999_999, 1_000_000, 1_000_000, MINIMUM_SHARES),
+            Some((999_999, 999_999))
+        );
+        assert_eq!(
+            deposit_shares_for_value(1_000_000, 999_999, 1_000_000, 999_999, MINIMUM_SHARES),
             Some((1_000_000, 1_000_000))
         );
-        assert_eq!(
-            deposit_shares(1_000_000, 1_000_000, 999_999),
-            Some((1_000_001, 1_000_001))
-        );
+    }
+
+    /// The numbers from the LiteSVM test
+    /// `test_deposit_prices_shares_on_value_received`: a fund worth 900 USDC
+    /// with 900,000,000 shares takes a 100 USDC deposit whose swaps deliver
+    /// 99.0099 USDC of value.
+    #[test]
+    fn shares_priced_on_usdc_sent_dilute_the_holders() {
+        let (nav, supply): (u64, u64) = (900_000_000, 900_000_000);
+        let (usdc_amount, value_added): (u64, u64) = (100_000_000, 99_009_900);
+
+        // Priced on the value added: the earlier shares keep their 900 USDC.
+        let (minted, _) =
+            deposit_shares_for_value(usdc_amount, value_added, supply, nav, MINIMUM_SHARES)
+                .unwrap();
+        assert_eq!(minted, 99_009_900);
+        let earlier_shares_value =
+            (nav + value_added) as u128 * supply as u128 / (supply + minted) as u128;
+        assert_eq!(earlier_shares_value, 900_000_000);
+
+        // Priced on the USDC sent, the program before the fix: the depositor
+        // gets 100,000,000 shares and the earlier shares lose 0.8911 USDC.
+        let (minted, _) = deposit_shares(usdc_amount, supply, nav).unwrap();
+        assert_eq!(minted, 100_000_000);
+        let earlier_shares_value =
+            (nav + value_added) as u128 * supply as u128 / (supply + minted) as u128;
+        assert_eq!(earlier_shares_value, 899_108_910);
     }
 
     #[test]

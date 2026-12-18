@@ -6,7 +6,8 @@ use quasar_spl::prelude::*;
 
 use crate::errors::FundError;
 use crate::oracle::{
-    asset_value_in_usdc_rounded_up, load_price, read_token_amount, usdc_to_asset_amount,
+    asset_value_in_usdc, asset_value_in_usdc_rounded_up, load_price, read_token_amount,
+    usdc_to_asset_amount,
 };
 use crate::state::{
     load_asset_config, read_asset_holdings, snapshot_fund, write_asset_holdings, Fund,
@@ -121,7 +122,7 @@ pub fn handle_deposit(
 
     // Net asset value over the complete asset set.
     // Each asset is valued rounding up, so NAV is never understated and the
-    // floored share count below rounds against the depositor, not the holders.
+    // floored share count rounds against the depositor, not the holders.
     let mut nav: u128 = usdc_holdings as u128;
     for (index, &amount) in asset_holdings.iter().enumerate().take(asset_count) {
         let config_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET)?;
@@ -151,36 +152,11 @@ pub fn handle_deposit(
             .ok_or(FundError::MathOverflow)?;
     }
 
-    // shares = usdc_amount * total_shares / nav (floor). The first deposit is
-    // priced 1:1, and MINIMUM_SHARES of it are counted in the supply but minted
-    // to nobody, so the supply can never be brought back down to a few shares.
-    let (shares_to_mint, shares_issued): (u64, u64) = if total_shares == 0 {
-        let shares_to_mint = usdc_amount
-            .checked_sub(MINIMUM_SHARES)
-            .ok_or(FundError::FirstDepositTooSmall)?;
-        (shares_to_mint, usdc_amount)
-    } else {
-        let shares: u64 = (usdc_amount as u128)
-            .checked_mul(total_shares as u128)
-            .ok_or(FundError::MathOverflow)?
-            .checked_div(nav)
-            .ok_or(FundError::MathOverflow)?
-            .try_into()
-            .map_err(|_| FundError::MathOverflow)?;
-        (shares, shares)
-    };
+    // What the swaps below add to the fund: the assets received, valued at
+    // the oracle price, and the USDC they spend.
+    let mut asset_value_added: u128 = 0;
+    let mut usdc_spent_total: u64 = 0;
 
-    // A deposit worth less than one share would be recorded in the holdings and
-    // mint nothing: the depositor's loss, and a way for whoever holds the supply
-    // to raise the share price for free. Refuse it.
-    require!(shares_to_mint > 0, FundError::ZeroSharesMinted);
-    require!(shares_to_mint >= minimum_shares, FundError::SlippageTooHigh);
-
-    let mut fund = snapshot_fund(&accounts.fund);
-    fund.total_shares = total_shares
-        .checked_add(shares_issued)
-        .ok_or(FundError::MathOverflow)?;
-    accounts.fund.set_inner(fund);
     usdc_holdings = usdc_holdings
         .checked_add(usdc_amount)
         .ok_or(FundError::MathOverflow)?;
@@ -293,9 +269,63 @@ pub fn handle_deposit(
         usdc_holdings = usdc_holdings
             .checked_sub(usdc_spent)
             .ok_or(FundError::MathOverflow)?;
+        asset_value_added = asset_value_added
+            .checked_add(asset_value_in_usdc(
+                asset_received as u128,
+                price,
+                config.decimals,
+                usdc_decimals,
+            )?)
+            .ok_or(FundError::MathOverflow)?;
+        usdc_spent_total = usdc_spent_total
+            .checked_add(usdc_spent)
+            .ok_or(FundError::MathOverflow)?;
     }
 
+    // Price the shares on what the deposit added to the fund, not on the USDC
+    // the depositor sent. A swap can return less than the oracle price says
+    // (up to `max_slippage_bps` less), and shares priced on the USDC sent
+    // would spread that loss over every holder. `value_added` is each asset
+    // received at its oracle price, rounded down, plus the USDC no swap spent.
+    let usdc_unspent = usdc_amount
+        .checked_sub(usdc_spent_total)
+        .ok_or(FundError::MathOverflow)?;
+    let value_added = asset_value_added
+        .checked_add(usdc_unspent as u128)
+        .ok_or(FundError::MathOverflow)?;
+
+    // shares = value_added * total_shares / nav (floor), with `nav` the fund's
+    // value before this deposit. The first deposit has no other holders to
+    // protect and is priced 1:1 on the USDC sent, and MINIMUM_SHARES of it are
+    // counted in the supply but minted to nobody, so the supply can never be
+    // brought back down to a few shares.
+    let (shares_to_mint, shares_issued): (u64, u64) = if total_shares == 0 {
+        let shares_to_mint = usdc_amount
+            .checked_sub(MINIMUM_SHARES)
+            .ok_or(FundError::FirstDepositTooSmall)?;
+        (shares_to_mint, usdc_amount)
+    } else {
+        let shares: u64 = value_added
+            .checked_mul(total_shares as u128)
+            .ok_or(FundError::MathOverflow)?
+            .checked_div(nav)
+            .ok_or(FundError::MathOverflow)?
+            .try_into()
+            .map_err(|_| FundError::MathOverflow)?;
+        (shares, shares)
+    };
+
+    // A deposit worth less than one share would be recorded in the holdings and
+    // mint nothing: the depositor's loss, and a way for whoever holds the supply
+    // to raise the share price for free. Refuse it.
+    require!(shares_to_mint > 0, FundError::ZeroSharesMinted);
+    require!(shares_to_mint >= minimum_shares, FundError::SlippageTooHigh);
+    let total_shares_after = total_shares
+        .checked_add(shares_issued)
+        .ok_or(FundError::MathOverflow)?;
+
     let mut fund = snapshot_fund(&accounts.fund);
+    fund.total_shares = total_shares_after;
     fund.usdc_holdings = usdc_holdings;
     fund.asset_holdings = write_asset_holdings(&asset_holdings);
     accounts.fund.set_inner(fund);

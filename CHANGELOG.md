@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Managed fund: a depositor's slippage stays with the depositor
+
+- `deposit` in the managed fund programs (Anchor v2, Anchor v1, Quasar) fixed the share count from
+  the USDC sent, before it ran the swaps. A swap may deliver up to `max_slippage_bps` less than the
+  oracle price says, so the depositor was minted shares for value the fund never received, and
+  every holder shared the loss. `deposit` now runs the swaps first and mints shares for the value
+  they added to the fund at the oracle price. `minimum_shares` is checked against that count.
+- The Kani crate models the new pricing and adds
+  `proof_deposit_slippage_is_not_shared_with_holders`.
+
 ## [2026-12-18] - Token swap: only the upgrade authority creates the config
 
 - `initialize_config` in the token swap programs (Anchor v2, Anchor v1, Quasar) took any signer as

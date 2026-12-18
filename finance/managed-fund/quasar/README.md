@@ -41,10 +41,15 @@ themselves or pair a real mint with a feed they control.
   at a target weight in basis points. The weights must sum to 100% before the
   fund accepts deposits, so every deposit is fully invested. `set_weight`
   retunes a weight or retires an asset by setting it to zero.
-- `deposit` prices the incoming USDC against the fund's net asset value (the
-  USDC vault plus every asset vault valued at its oracle price), mints shares for
-  that fraction of the fund, and deploys the deposit across the basket by
-  swapping a weight-sized slice into each asset through the router. The first
+- `deposit` deploys the incoming USDC across the basket by swapping a
+  weight-sized slice into each asset through the router, then mints shares for
+  the value the deposit added to the fund (the assets the swaps bought, valued
+  at the oracle price, plus any USDC no swap spent) against the fund's net
+  asset value before the deposit (the recorded USDC plus every recorded asset
+  holding valued at its oracle price). A swap may deliver up to
+  `max_slippage_bps` less than the oracle price says; pricing the shares on
+  the value received keeps that loss with the depositor instead of sharing it
+  with every holder. `minimum_shares` is checked against the final count. The first
   deposit into an empty fund is priced one-to-one and locks `MINIMUM_SHARES`
   (1,000) of itself: they are counted in `total_shares` and minted to nobody,
   so the depositor receives `deposit - 1,000` shares and a first deposit of
