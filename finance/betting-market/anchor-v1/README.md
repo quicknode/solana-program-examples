@@ -65,6 +65,9 @@ Each event owns a single vault token account - the associated token account of t
 program signing as the Event PDA (`seeds = [b"event", event_id, bump]`), and `close_event` then
 closes the vault with the same signature, returning its rent to the admin.
 
+Every instruction that moves tokens requires `token_mint` to be `config.token_mint`, so the vault it
+reads is always the one for the betting token.
+
 Tokens with a transfer fee are refused. A token made with the Token Extensions Program can carry the
 transfer fee extension, and the token program then keeps part of every transfer, so the vault would
 receive less than the program records. `initialize_config` fails with `TransferFeeNotSupported` when

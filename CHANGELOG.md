@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Betting market: claims are paid in the betting token only
+
+- `claim_refund` and `claim_winnings` in the Anchor v2 and Anchor v1 betting market programs did
+  not check `token_mint` against the config, so they paid from the event's token account for
+  whatever token the caller passed. Both now take the `config` account and refuse any token but the
+  config's. Breaking for clients: one new account, `config`, on both instructions.
+- The Quasar version is unchanged: its event has one vault at a fixed address.
+
 ## [2026-12-18] - Finance programs refuse tokens with a transfer fee
 
 - The Anchor v2 and Anchor v1 versions of fundraiser, options, betting market, order book and token
