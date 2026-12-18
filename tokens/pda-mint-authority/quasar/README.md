@@ -1,6 +1,6 @@
 # PDA Mint Authority (Quasar)
 
-Mint with a PDA as mint authority.
+Mint with a PDA as mint authority, so only the program can mint. The program lets any wallet mint any amount: see [Who can mint](../README.md#who-can-mint).
 
 See also: [Pda Mint Authority overview](../README.md) and the [repository catalog](../../../README.md).
 
