@@ -284,6 +284,30 @@ fn assert_custom_error(
 
 // ---- Fixture setup ----------------------------------------------------------
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for the cnft-vault program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[CNFT_VAULT_ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Pubkey) {
+    let program_data = program_data_address();
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
 /// One Bubblegum tree holding a single cNFT owned by the vault PDA, plus
 /// everything needed to withdraw it (root, hashes, proof).
 struct TreeWithVaultCnft {
@@ -293,6 +317,21 @@ struct TreeWithVaultCnft {
     data_hash: [u8; 32],
     creator_hash: [u8; 32],
     proof: [[u8; 32]; MAX_DEPTH as usize],
+}
+
+/// `authority` creates the vault and becomes its withdraw authority.
+fn initialize_vault_instruction(authority: &Pubkey) -> Instruction {
+    let (vault_pda, _vault_bump) = Pubkey::find_program_address(&[b"cNFT-vault"], &CNFT_VAULT_ID);
+    Instruction {
+        program_id: CNFT_VAULT_ID,
+        accounts: vec![
+            AccountMeta::new(*authority, true),
+            AccountMeta::new(vault_pda, false),
+            AccountMeta::new_readonly(program_data_address(), false),
+            AccountMeta::new_readonly(SYSTEM_ID, false),
+        ],
+        data: anchor_discriminator("initialize_vault").to_vec(),
+    }
 }
 
 struct VaultTestContext {
@@ -343,16 +382,10 @@ fn setup_vault() -> VaultTestContext {
     // leaf owner) and signs the transfer CPI.
     let (vault_pda, _vault_bump) = Pubkey::find_program_address(&[b"cNFT-vault"], &CNFT_VAULT_ID);
 
-    // initialize_vault: store `authority` on the vault PDA.
-    let initialize_ix = Instruction {
-        program_id: CNFT_VAULT_ID,
-        accounts: vec![
-            AccountMeta::new(authority.pubkey(), true),
-            AccountMeta::new(vault_pda, false),
-            AccountMeta::new_readonly(SYSTEM_ID, false),
-        ],
-        data: anchor_discriminator("initialize_vault").to_vec(),
-    };
+    // initialize_vault: store `authority` on the vault PDA. The authority
+    // is also the wallet that deployed the program.
+    let initialize_ix = initialize_vault_instruction(&authority.pubkey());
+    set_upgrade_authority(&mut svm, &authority.pubkey());
     let mut svm_context = VaultTestContext {
         svm,
         payer,
@@ -759,4 +792,51 @@ fn test_withdraw_two_cnfts_rejects_inconsistent_proof_lengths() {
         &[&authority],
     );
     assert_custom_error(result, VaultError::ProofLengthMismatch);
+}
+
+/// Maria deployed the program, so she is its upgrade authority. Before she
+/// has created the vault, Mallory calls `initialize_vault`. The vault's
+/// authority can withdraw every cNFT the vault holds, and the vault can only
+/// be created once, so if the first caller became the authority Mallory would
+/// control the vault for good. Only the upgrade authority may create it.
+#[test]
+fn test_only_the_upgrade_authority_creates_the_vault() {
+    let mut svm = LiteSVM::new();
+    svm.add_program(
+        CNFT_VAULT_ID,
+        include_bytes!("../../../target/deploy/cnft_vault.so"),
+    )
+    .unwrap();
+    let maria = Keypair::new();
+    let mallory = Keypair::new();
+    for wallet in [&maria, &mallory] {
+        svm.airdrop(&wallet.pubkey(), 10 * solana_native_token::LAMPORTS_PER_SOL)
+            .unwrap();
+    }
+    set_upgrade_authority(&mut svm, &maria.pubkey());
+
+    let result = send(
+        &mut svm,
+        vec![initialize_vault_instruction(&mallory.pubkey())],
+        &mallory,
+        &[&mallory],
+    );
+    assert_custom_error(result, VaultError::NotUpgradeAuthority);
+    let (vault_pda, _vault_bump) = Pubkey::find_program_address(&[b"cNFT-vault"], &CNFT_VAULT_ID);
+    assert!(
+        svm.get_account(&vault_pda).is_none(),
+        "Mallory created the vault"
+    );
+
+    // Maria creates the vault and is recorded as its authority. The
+    // authority's address follows the 8-byte discriminator.
+    send(
+        &mut svm,
+        vec![initialize_vault_instruction(&maria.pubkey())],
+        &maria,
+        &[&maria],
+    )
+    .expect("the upgrade authority creates the vault");
+    let vault = svm.get_account(&vault_pda).expect("vault exists");
+    assert_eq!(&vault.data[8..40], maria.pubkey().as_ref());
 }
