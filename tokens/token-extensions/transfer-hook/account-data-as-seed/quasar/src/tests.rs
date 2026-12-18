@@ -1,6 +1,11 @@
 use {
     crate::cpi::{InitializeExtraAccountMetaListInstruction, TransferHookInstruction},
     quasar_test::prelude::*,
+    spl_discriminator::{ArrayDiscriminator, SplDiscriminate},
+    spl_tlv_account_resolution::{
+        account::ExtraAccountMeta, seeds::Seed, state::ExtraAccountMetaList,
+    },
+    spl_type_length_value::state::TlvStateBorrowed,
 };
 
 // Deterministic addresses keep tests independent of discovery order.
@@ -41,6 +46,72 @@ fn pdas() -> (Pubkey, Pubkey) {
         Pubkey::find_program_address(&[b"extra-account-metas", MINT.as_ref()], &program_id);
     let (counter, _) = Pubkey::find_program_address(&[b"counter", PAYER.as_ref()], &program_id);
     (meta_list, counter)
+}
+
+/// The instruction the Token Extensions program sends a transfer hook. Its
+/// discriminator is the type of the list's entry in the account.
+struct Execute;
+
+impl SplDiscriminate for Execute {
+    const SPL_DISCRIMINATOR: ArrayDiscriminator =
+        ArrayDiscriminator::new([105, 37, 101, 197, 75, 251, 102, 26]);
+}
+
+/// Read an ExtraAccountMetaList account with `spl-tlv-account-resolution`,
+/// the crate the Token Extensions program reads it with during a transfer.
+fn decode_extra_account_metas(data: &[u8]) -> Vec<ExtraAccountMeta> {
+    assert_eq!(
+        Execute::SPL_DISCRIMINATOR,
+        ArrayDiscriminator::new_with_hash_input("spl-transfer-hook-interface:execute"),
+    );
+    let state = TlvStateBorrowed::unpack(data).expect("the account is not a list of entries");
+    let metas = ExtraAccountMetaList::unpack_with_tlv_state::<Execute>(&state)
+        .expect("the account holds no list for the transfer hook instruction")
+        .to_vec();
+    assert_eq!(
+        data.len(),
+        ExtraAccountMetaList::size_of(metas.len()).unwrap(),
+        "the account is not the size of its list"
+    );
+    metas
+}
+
+/// During a transfer the Token Extensions program reads the mint's
+/// ExtraAccountMetaList to work out which counter to pass the hook. The list
+/// must decode to the seeds the Anchor version of this program stores:
+/// "counter", then the 32 bytes at offset 32 of account 0, which is the
+/// owner of the source token account.
+#[quasar_test]
+fn extra_account_meta_list_decodes_to_the_counter_seeds(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let (meta_list, counter) = pdas();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list,
+        mint: MINT,
+        counter_account: counter,
+    })
+    .succeeds();
+
+    let metas = decode_extra_account_metas(&test.account(meta_list).unwrap().data);
+    assert_eq!(metas.len(), 1);
+    // 1: an account of this program, found from seeds.
+    assert_eq!(metas[0].discriminator, 1);
+    assert_eq!(
+        Seed::unpack_address_config(&metas[0].address_config).unwrap(),
+        vec![
+            Seed::Literal {
+                bytes: b"counter".to_vec()
+            },
+            Seed::AccountData {
+                account_index: 0,
+                data_index: 32,
+                length: 32
+            },
+        ]
+    );
+    assert!(!bool::from(metas[0].is_signer));
+    assert!(bool::from(metas[0].is_writable));
 }
 
 #[quasar_test]

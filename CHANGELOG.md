@@ -4,6 +4,23 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Quasar transfer hooks: the Token Extensions program can find the extra accounts
+
+- The Quasar versions of the account data as seed and allow/block list transfer hooks wrote the
+  seeds in a mint's ExtraAccountMetaList in a format the Token Extensions program does not read:
+  a seed count first, then type 0 for a literal and type 1 for account data. The Token Extensions
+  program could not work out the counter or the recipient's `ABWallet` from that, so every real
+  transfer of such a token failed. Both now write the `spl-tlv-account-resolution` format the
+  Anchor versions produce: the seeds one after another with no count, a literal as
+  `[1, length, bytes]` and account data as `[4, account index, data index, length]`.
+- `init_mint` and `attach_to_mint` in the allow/block list program now write the list with one
+  shared function, `write_ab_wallet_extra_metas`.
+- The Quasar counter, transfer cost and allow list hooks already wrote the right bytes and are
+  unchanged. The transfer switch hook is fixed separately.
+- Each Quasar transfer hook (hello world, counter, account data as seed, transfer cost, allow list,
+  allow/block list) has a new test that reads the list with `spl-tlv-account-resolution`, the
+  crate the Token Extensions program uses, and checks the seeds against the Anchor version's.
+
 ## [2026-12-18] - Finance programs refuse tokens with a transfer fee
 
 - The Anchor v2 and Anchor v1 versions of fundraiser, options, betting market, order book and token
