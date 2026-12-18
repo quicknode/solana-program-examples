@@ -1,13 +1,15 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, wrapper::ProgramId};
 
 pub mod error;
 pub mod instructions;
+mod proof;
 pub mod state;
-use instructions::*;
-#[cfg(test)]
-mod tests;
+pub use instructions::{
+    InitializeVaultAccountConstraints, WithdrawCnftAccountConstraints,
+    WithdrawTwoCnftsAccountConstraints,
+};
 
 /// mpl-bubblegum Transfer instruction discriminator.
 const TRANSFER_DISCRIMINATOR: [u8; 8] = [163, 52, 200, 231, 140, 3, 69, 186];
@@ -24,7 +26,42 @@ const SPL_ACCOUNT_COMPRESSION_ID: Address = Address::new_from_array([
     0xe1, 0xda, 0x11, 0x62, 0x5e, 0x1d, 0x64, 0x13, 0x7f, 0x8f, 0x4f, 0x23, 0x83, 0x03, 0x7f, 0x14,
 ]);
 
+/// The mpl-bubblegum program, for `Program<Bubblegum>`.
+pub struct Bubblegum;
+
+impl ProgramId for Bubblegum {
+    const ID: Address = MPL_BUBBLEGUM_ID;
+}
+
 declare_id!("Fd4iwpPWaCU8BNwGQGtvvrcvG4Tfizq3RgLm8YLBJX6D");
+
+/// One cNFT's Bubblegum Transfer arguments, in Bubblegum's own order.
+#[derive(InstructionData)]
+pub struct WithdrawArgs {
+    pub root: [u8; 32],
+    pub data_hash: [u8; 32],
+    pub creator_hash: [u8; 32],
+    pub nonce: u64,
+    pub index: u32,
+}
+
+/// Two cNFTs' Bubblegum Transfer arguments, each followed by the number of
+/// proof accounts that belong to it.
+#[derive(InstructionData)]
+pub struct WithdrawTwoArgs {
+    pub root1: [u8; 32],
+    pub data_hash1: [u8; 32],
+    pub creator_hash1: [u8; 32],
+    pub nonce1: u64,
+    pub index1: u32,
+    pub proof_1_length: u8,
+    pub root2: [u8; 32],
+    pub data_hash2: [u8; 32],
+    pub creator_hash2: [u8; 32],
+    pub nonce2: u64,
+    pub index2: u32,
+    pub proof_2_length: u8,
+}
 
 #[program]
 mod quasar_cnft_vault {
@@ -33,85 +70,27 @@ mod quasar_cnft_vault {
     /// Withdraw a single compressed NFT from the vault PDA. Only the
     /// authority stored by initialize_vault may sign this.
     ///
-    /// The Bubblegum Transfer args arrive as typed instruction arguments:
-    /// 0.1.0 clears `ctx.data` after decoding declared args (the instruction
-    /// argument zero-copy boundary), so the pre-0.1.0 raw-tail pattern reads
-    /// an empty slice. Only the variable-length proof stays dynamic, as
-    /// remaining accounts.
-    #[instruction(discriminator = 0)]
-    pub fn withdraw_cnft(
-        ctx: CtxWithRemaining<WithdrawCnftAccountConstraints>,
-        root: [u8; 32],
-        data_hash: [u8; 32],
-        creator_hash: [u8; 32],
-        nonce: u64,
-        index: u32,
-    ) -> Result<(), ProgramError> {
-        let remaining = ctx.remaining_accounts();
-        let vault_bump = ctx.bumps.vault;
-        instructions::handle_withdraw_cnft(
-            &mut ctx.accounts,
-            root,
-            data_hash,
-            creator_hash,
-            nonce,
-            index,
-            remaining,
-            vault_bump,
-        )
+    /// The Bubblegum Transfer arguments arrive as instruction data; only the
+    /// variable-length proof stays dynamic, as the remaining accounts.
+    #[instruction(0)]
+    pub fn withdraw_cnft(ctx: Ctx<WithdrawCnftAccountConstraints, WithdrawArgs>) -> Result<()> {
+        instructions::handle_withdraw_cnft(ctx.accounts, &ctx.data)
     }
 
     /// Withdraw two compressed NFTs from the vault PDA in a single
     /// transaction. Only the authority stored by initialize_vault may sign
     /// this. The two proofs share the remaining-accounts region; the proof
     /// lengths say where to split it.
-    #[instruction(discriminator = 1)]
+    #[instruction(1)]
     pub fn withdraw_two_cnfts(
-        ctx: CtxWithRemaining<WithdrawTwoCnftsAccountConstraints>,
-        root1: [u8; 32],
-        data_hash1: [u8; 32],
-        creator_hash1: [u8; 32],
-        nonce1: u64,
-        index1: u32,
-        proof_1_length: u8,
-        root2: [u8; 32],
-        data_hash2: [u8; 32],
-        creator_hash2: [u8; 32],
-        nonce2: u64,
-        index2: u32,
-        proof_2_length: u8,
-    ) -> Result<(), ProgramError> {
-        let remaining = ctx.remaining_accounts();
-        let vault_bump = ctx.bumps.vault;
-        instructions::handle_withdraw_two_cnfts(
-            &mut ctx.accounts,
-            instructions::TransferArgs {
-                root: root1,
-                data_hash: data_hash1,
-                creator_hash: creator_hash1,
-                nonce: nonce1,
-                index: index1,
-            },
-            proof_1_length,
-            instructions::TransferArgs {
-                root: root2,
-                data_hash: data_hash2,
-                creator_hash: creator_hash2,
-                nonce: nonce2,
-                index: index2,
-            },
-            proof_2_length,
-            remaining,
-            vault_bump,
-        )
+        ctx: Ctx<WithdrawTwoCnftsAccountConstraints, WithdrawTwoArgs>,
+    ) -> Result<()> {
+        instructions::handle_withdraw_two_cnfts(ctx.accounts, &ctx.data)
     }
 
     /// Create the vault PDA and store the signer as its withdraw authority.
-    #[instruction(discriminator = 2)]
-    pub fn initialize_vault(
-        ctx: Ctx<InitializeVaultAccountConstraints>,
-    ) -> Result<(), ProgramError> {
-        let vault_bump = ctx.bumps.vault;
-        instructions::handle_initialize_vault(&mut ctx.accounts, vault_bump)
+    #[instruction(2)]
+    pub fn initialize_vault(mut ctx: Ctx<InitializeVaultAccountConstraints>) -> Result<()> {
+        instructions::handle_initialize_vault(&mut ctx.accounts)
     }
 }

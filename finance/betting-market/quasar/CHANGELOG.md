@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Ported to Quasar 0.2.0 (rev `5d6adbb`), built with Rust 1.100.1. Instruction
+  arguments are `#[derive(InstructionData)]` structs, PDAs are `Pda<..>` with
+  `seeds(..)` constraints and stored bumps, and accounts are read with getters
+  and written with setters. The program, its instructions, discriminators,
+  account layouts and seeds are unchanged. It still takes Classic Token Program
+  tokens only.
+- **Wire change:** `initialize_event`'s `description` and `add_outcome`'s
+  `label` are `ArrayString<200>` and `ArrayString<64>`: a `u32` length followed
+  by all 200 or 64 bytes, whatever the text's length (0.1.0 sent a compact
+  `String<N>` with only the text's bytes). Clients must send the full size.
+  Account layouts are unchanged: the `Event` and `Outcome` accounts keep their
+  fixed `[u8; N]` buffers and `u8` lengths.
+- Mints and token accounts are `InterfaceAccount<Mint>` and
+  `InterfaceAccount<TokenAccount>`, because Quasar 0.2.0's IDL build cannot
+  describe the classic layout. `Program<Token>` keeps every call on the
+  Classic Token Program.
+- Token transfers and the vault's `InitializeAccount3` are raw CPIs in
+  `src/instructions/shared.rs`, because `quasar-spl` 0.2.0 exposes neither
+  `transfer_checked` nor a way to create a PDA token account with `init`.
+  `initialize_event` creates the vault with `system::create` signed by its
+  seeds, then initializes it.
+- The Bet account's address is checked by a `seeds(bet.outcome(), bettor, ..)`
+  constraint in place of the hand-written `verify_program_address` call.
+- Framework error codes changed with Quasar 0.2.0: a wrong PDA is
+  `ProgramError::InvalidSeeds`, and a failed `has_one` without a custom error is
+  `HasOne` (3004). Every `has_one` against the admin still fails with
+  `Unauthorized`, and the program's own errors keep their codes from 6000.
+- The tests moved from `src/tests.rs` to `tests/betting_market.rs` on the
+  `quasar-test` harness; all 14 keep their scenarios and assertions.
+
 ## 2026-12-22
 
 - `initialize_config` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`). Before, anyone could call it, and the first wallet to call after deployment became the admin for good: Mallory could call it before the deployer, Maria, and then choose the winning outcome of every event. The handler reads the upgrade authority from the program's `ProgramData` account and requires it to be the signer. That wallet already controls the program's code, so this trusts nobody new. Tested by `only_the_upgrade_authority_can_create_the_config`. Breaking for clients: the instruction takes one new account, `program_data`, after `config`.

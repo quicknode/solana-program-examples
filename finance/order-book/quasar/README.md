@@ -104,14 +104,22 @@ are all consequences of Quasar being zero-copy, `no_std`, and zero-allocation:
 
 - **The order book is accessed by casting raw account bytes.** Anchor uses `AccountLoader<OrderBook>`; Quasar
   has no `AccountLoader`, so `initialize_market` / `place_order` / `cancel_order` cast the account's byte region
-  to `&mut OrderBook` with `bytemuck` (an 8-byte discriminator guards against a wrong account). The slab code is
-  otherwise a near-verbatim port.
+  (`UncheckedAccount::data_mut()`) to `&mut OrderBook` with `bytemuck` (an 8-byte discriminator guards against a
+  wrong account). The slab code is otherwise a near-verbatim port.
 - **`MarketUser.open_orders` is a fixed `[u8; 160]` (20 packed u64s) plus a length**, not a borsh `Vec<u64>`. A
   resizable field would make the account dynamic, which is awkward to mutate on the maker side where the account
   arrives as a remaining account. The fixed buffer keeps every mutation an in-place write.
 - **The slab is heap-free.** Its transient traversal stack is a fixed array (a critbit tree over 128-bit keys is
   at most 128 nodes deep), and two write-only stacks the upstream carried were dropped. A single `place_order`
   crosses at most `MAX_FILLS` (16) resting orders; any remainder rests on the book for a later order to cross.
+- **Maker accounts are read from one `Remaining<UncheckedAccount>` list.** Quasar 0.2.0 checks every remaining
+  account as the same wrapper, and the list mixes `Order` and `MarketUser` accounts, so `place_order` checks each
+  one's owner, discriminator and layout itself (`state::read_stored`) before it edits it. Quasar 0.2.0 refuses an
+  account that appears twice in one instruction, so one `place_order` can cross at most one order per maker, and
+  a taker cannot cross their own resting order.
+- **The vaults are created by hand.** Quasar 0.2.0's `init(..), token(..)` cannot create a token account at a PDA,
+  so `initialize_market` creates each vault at its PDA with `system::create` and initializes it with a hand-built
+  `InitializeAccount3`. The vault transfers are hand-built `TransferChecked` calls too (`src/token_calls.rs`).
 - **`side` and order status/side enums are stored as `u8`** (zero-copy accounts hold POD scalars). The `u8`
   wire encoding of `side` matches the Anchor build's borsh enum discriminant.
 
@@ -142,14 +150,13 @@ Requires the [Solana toolchain](https://docs.anza.xyz/cli/install) (for `cargo b
 [Quasar CLI](https://github.com/blueshift-gg/quasar):
 
 ```sh
-cargo install --git https://github.com/blueshift-gg/quasar quasar-cli --locked
+cargo install --git https://github.com/blueshift-gg/quasar --rev 5d6adbb quasar-cli --locked
 quasar build          # compiles the program to target/deploy/quasar_order_book.so
-cargo test            # QuasarSVM integration tests (they load the compiled .so)
+cargo test            # quasar-test integration tests (they load the compiled .so)
 ```
 
-`quasar build` must run before `cargo test`: the tests load the compiled `.so` into
-[QuasarSVM](https://github.com/blueshift-gg/quasar-svm), an in-process SVM, via `include`/`fs::read`. The suite
-in `src/tests.rs` drives the full lifecycle (initialize a market, create users, rest an ask, cross it with a
+`quasar build` must run before `cargo test`: the tests load the compiled `.so` into the Quasar 0.2.0
+`quasar-test` harness, which runs it under Mollusk. The suite in `tests/order_book.rs` drives the full lifecycle (initialize a market, create users, rest an ask, cross it with a
 bid, settle both sides, and withdraw the fee), asserting onchain state, token balances, and fee accounting at
 each step, plus an authorization rejection. `only_the_upgrade_authority_can_create_a_market` checks that Mallory,
 who is not the upgrade authority, is refused with `NotUpgradeAuthority` and that the upgrade authority then

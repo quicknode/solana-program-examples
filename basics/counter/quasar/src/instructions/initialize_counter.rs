@@ -1,5 +1,4 @@
-use crate::state::{Counter, CounterInner};
-use quasar_lang::prelude::*;
+use {crate::state::Counter, quasar_lang::prelude::*};
 
 /// Accounts for creating a new counter.
 /// The counter is derived as a PDA from ["counter", payer] seeds.
@@ -7,15 +6,12 @@ use quasar_lang::prelude::*;
 pub struct InitializeCounterAccountConstraints {
     #[account(mut)]
     pub payer: Signer,
-    #[account(mut, init, payer = payer, address = Counter::seeds(payer.address()))]
-    pub counter: Account<Counter>,
+    #[account(init(payer = payer), seeds(payer))]
+    pub counter: Pda<Account<Counter>>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-pub fn handle_initialize_counter(
-    accounts: &mut InitializeCounterAccountConstraints,
-) -> Result<(), ProgramError> {
-    accounts.counter.set_inner(CounterInner { count: 0 });
-    Ok(())
+pub fn handle_initialize_counter(accounts: &mut InitializeCounterAccountConstraints) -> Result<()> {
+    accounts.counter.set_inner(&Counter { count: 0 })
 }

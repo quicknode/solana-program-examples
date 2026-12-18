@@ -1,74 +1,78 @@
-use quasar_lang::cpi::Seed;
-use quasar_lang::prelude::*;
-use quasar_spl::prelude::*;
+use {
+    crate::state::Event,
+    quasar_lang::{
+        cpi::{Cpi, CpiAccount},
+        pda::SignerSeeds,
+        prelude::*,
+    },
+    quasar_spl::prelude::*,
+};
 
-use crate::state::EVENT_SEED;
+/// SPL Token's `TransferChecked` instruction index.
+const TRANSFER_CHECKED: u8 = 12;
+/// SPL Token's `InitializeAccount3` instruction index.
+const INITIALIZE_ACCOUNT_3: u8 = 18;
 
-/// Move tokens from a wallet-owned account into a vault. The authority is a
-/// plain Signer (the bettor), so no PDA seeds are needed. The token-account and
-/// mint params are generic so callers can pass either `Account<Token>` or
-/// `InterfaceAccount<Token>`.
-#[inline(always)]
-pub fn transfer_to_vault(
-    token_program: &Program<TokenProgram>,
-    from: &impl AsAccountView,
-    mint: &impl AsAccountView,
-    to: &impl AsAccountView,
-    authority: &Signer,
-    amount: u64,
-    decimals: u8,
-) -> Result<(), ProgramError> {
-    token_program
-        .transfer_checked(from, mint, to, authority, amount, decimals)
-        .invoke()
+/// The event's signer seeds, `["event", event_id, bump]`, from the id and
+/// bump it stores. `event_id` is borrowed by the seeds, so the caller keeps
+/// it alive while they sign.
+pub fn event_signer(event_id: &u64, bump: u8) -> SignerSeeds<'_, 2> {
+    Event::seeds(event_id).with_bump(bump)
 }
 
-/// Move tokens out of an event's vault, signed by the Event PDA (the vault's
-/// token authority), using the event's seeds.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-pub fn transfer_from_vault(
-    token_program: &Program<TokenProgram>,
-    vault: &impl AsAccountView,
-    mint: &impl AsAccountView,
-    to: &impl AsAccountView,
-    event: &impl AsAccountView,
+/// Moves `amount` tokens of `mint` from `from` to `to`, with `authority`
+/// signing. The Token program refuses the transfer unless `mint` is both
+/// accounts' mint and `decimals` its decimals.
+///
+/// Quasar 0.2.0's `quasar_spl::token` has no `transfer_checked`, so the call
+/// is built by hand: the tag, the amount (little-endian `u64`), then the
+/// decimals, as `spl_token::instruction::TransferChecked` lays it out. A
+/// hand-built call does not tell Quasar that it keeps both token accounts
+/// token accounts, so call `reload()` on `from` or `to` before reading or
+/// passing either again.
+pub fn transfer_checked<'a, A: Wrapper>(
+    token_program: &'a Program<Token>,
+    from: &'a mut InterfaceAccount<TokenAccount>,
+    mint: &'a InterfaceAccount<Mint>,
+    to: &'a mut InterfaceAccount<TokenAccount>,
+    authority: &'a A,
     amount: u64,
     decimals: u8,
-    event_id: u64,
-    event_bump: u8,
-) -> Result<(), ProgramError> {
-    let event_id_bytes = event_id.to_le_bytes();
-    let bump = [event_bump];
-    let seeds = [
-        Seed::from(EVENT_SEED),
-        Seed::from(event_id_bytes.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
-    token_program
-        .transfer_checked(vault, mint, to, event, amount, decimals)
-        .invoke_signed(&seeds)
+) -> Cpi<'a, Token, 4, 10> {
+    let mut data = [0u8; 10];
+    data[0] = TRANSFER_CHECKED;
+    data[1..9].copy_from_slice(&amount.to_le_bytes());
+    data[9] = decimals;
+    Cpi::new(
+        token_program,
+        [
+            CpiAccount::writable(from),
+            CpiAccount::readonly(mint),
+            CpiAccount::writable(to),
+            CpiAccount::readonly(authority).signer(),
+        ],
+        data,
+    )
 }
 
-/// Close the (already empty) vault, signed by the Event PDA, sending its rent
-/// to `destination`.
-#[inline(always)]
-pub fn close_vault(
-    token_program: &Program<TokenProgram>,
-    vault: &impl AsAccountView,
-    destination: &impl AsAccountView,
-    event: &impl AsAccountView,
-    event_id: u64,
-    event_bump: u8,
-) -> Result<(), ProgramError> {
-    let event_id_bytes = event_id.to_le_bytes();
-    let bump = [event_bump];
-    let seeds = [
-        Seed::from(EVENT_SEED),
-        Seed::from(event_id_bytes.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
-    token_program
-        .close_account(vault, destination, event)
-        .invoke_signed(&seeds)
+/// Initializes `account`, already created with the token account's length
+/// and owned by the Token program, as a token account of `mint` owned by
+/// `owner`. Quasar 0.2.0's `init(..), token(..)` cannot create a token
+/// account at a PDA (it takes no `seeds`), so the vault is created by hand
+/// and initialized with this call: the tag, then the owner, as
+/// `spl_token::instruction::InitializeAccount3` lays it out.
+pub fn initialize_account3<'a, W: Wrapper>(
+    token_program: &'a Program<Token>,
+    account: &'a mut W,
+    mint: &'a InterfaceAccount<Mint>,
+    owner: &Address,
+) -> Cpi<'a, Token, 2, 33> {
+    let mut data = [0u8; 33];
+    data[0] = INITIALIZE_ACCOUNT_3;
+    data[1..].copy_from_slice(owner.as_ref());
+    Cpi::new(
+        token_program,
+        [CpiAccount::writable(account), CpiAccount::readonly(mint)],
+        data,
+    )
 }

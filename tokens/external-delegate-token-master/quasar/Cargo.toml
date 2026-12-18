@@ -1,9 +1,9 @@
 [package]
 name = "quasar-external-delegate-token-master"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
-# Standalone workspace, not part of the root program-examples workspace.
+# Standalone workspace - not part of the root program-examples workspace.
 # Quasar uses a different resolver and dependency tree.
 [workspace]
 
@@ -14,34 +14,32 @@ check-cfg = [
 ]
 
 [lib]
-# "lib" is required alongside "cdylib": the 0.1.0 IDL build compiles the
-# crate as a host library.
+# "cdylib" is the deployable program; "lib" lets the IDL build and the tests
+# link the crate on the host.
 crate-type = ["cdylib", "lib"]
 
 [features]
-alloc = []
-client = []
-debug = []
-idl-build = ["quasar-lang/idl-build"]
+no-entrypoint = []
+debug = ["quasar-lang/debug"]
 
 [dependencies]
-# Quasar 0.1.0-release, pinned by rev: crates.io still hosts 0.0.0
-# placeholders for quasar-lang/quasar-cli, so the release line installs from
-# git. Keep this rev in lockstep with the CLI rev installed by
+# Quasar 0.2.0-release, pinned by rev: the 0.2.0 crates are not on crates.io
+# yet. Keep this rev in lockstep with the CLI rev installed by
 # .github/workflows/quasar.yml.
-quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "be60fca" }
-# Pinned: quasar-lang asks for zeropod "0.3.3" and wincode 0.4, but zeropod
-# 0.3.4 moved to wincode 0.5, so a fresh resolve (no lockfile is committed)
-# splits the graph across two wincode versions and every Pod* trait bound
-# fails. Unpin when quasar-lang's pinned rev accepts zeropod 0.3.4+.
-zeropod = "=0.3.3"
-quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "be60fca" }
-solana-instruction = { version = "3.2.0" }
-solana-define-syscall = "4.0"
+quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+# Keccak-256 and secp256k1 public key recovery: on SBF they call the runtime's
+# `sol_keccak256` and `sol_secp256k1_recover` syscalls, which Quasar 0.2.0
+# does not expose.
 solana-keccak-hasher = "3.1"
+solana-secp256k1-recover = "3.3"
 
 [dev-dependencies]
-quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "be60fca" }
+quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
 # Signs test transfer authorizations with a fixed secp256k1 key so tests can
 # exercise the Ethereum-signature path end to end.
 libsecp256k1 = "0.7.2"
+solana-keccak-hasher = { version = "3.1", features = ["sha3"] }
+solana-program-option = "=3.0.0"
+solana-program-pack = "=3.1.0"
+spl-token-interface = "=2.0.0"

@@ -1,28 +1,18 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 use quasar_lang::{
-    cpi::{CpiCall, InstructionAccount},
+    cpi::{Cpi, CpiAccount},
     prelude::*,
 };
-
-#[cfg(test)]
-mod tests;
+use quasar_spl::prelude::Token2022;
 
 declare_id!("6qNqxkRF791FXFeQwqYQLEzAbGiqDULC5SSHVsfRoG89");
 
-/// Correct Token Extensions program ID.
-///
-/// quasar-spl 0.0.0 ships incorrect bytes for the Token Extensions address
-/// (`TokenzSRvw8aVrEuYKv3gLJaYV39h1EWGpCCGYBJPZQ` instead of the real
-/// `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`). We define a local
-/// marker with the correct mainnet address until that's fixed upstream.
-pub struct Token2022Program;
-
-impl Id for Token2022Program {
-    const ID: Address = Address::new_from_array([
-        6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252,
-        77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252,
-    ]);
+/// How many minor units (the raw integer the token program operates on) to
+/// mint or transfer.
+#[derive(InstructionData)]
+pub struct Amount {
+    pub amount: u64,
 }
 
 /// Demonstrates Token Extensions basics: minting tokens and transferring (checked)
@@ -32,20 +22,16 @@ mod quasar_token_2022_basics {
     use super::*;
 
     /// Mint tokens to a recipient's token account.
-    #[instruction(discriminator = 0)]
-    pub fn mint_token(
-        ctx: Ctx<MintTokenAccountConstraints>,
-        amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn mint_token(mut ctx: Ctx<MintTokenAccountConstraints, Amount>) -> Result<()> {
+        let amount = ctx.data.amount;
         handle_mint_token(&mut ctx.accounts, amount)
     }
 
     /// Transfer tokens using transfer_checked (required for Token Extensions).
-    #[instruction(discriminator = 1)]
-    pub fn transfer_token(
-        ctx: Ctx<TransferTokenAccountConstraints>,
-        amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(1)]
+    pub fn transfer_token(mut ctx: Ctx<TransferTokenAccountConstraints, Amount>) -> Result<()> {
+        let amount = ctx.data.amount;
         handle_transfer_token(&mut ctx.accounts, amount)
     }
 }
@@ -59,27 +45,19 @@ pub struct MintTokenAccountConstraints {
     pub mint: UncheckedAccount,
     #[account(mut)]
     pub receiver: UncheckedAccount,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
 }
 
 #[inline(always)]
-fn handle_mint_token(
-    accounts: &mut MintTokenAccountConstraints,
-    amount: u64,
-) -> Result<(), ProgramError> {
+fn handle_mint_token(accounts: &mut MintTokenAccountConstraints, amount: u64) -> Result<()> {
     // SPL Token MintTo instruction: opcode 7, amount as u64 LE.
     let data = build_u64_data(7, amount);
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
+    Cpi::new(
+        &accounts.token_program,
         [
-            InstructionAccount::writable(accounts.mint.to_account_view().address()),
-            InstructionAccount::writable(accounts.receiver.to_account_view().address()),
-            InstructionAccount::readonly_signer(accounts.authority.to_account_view().address()),
-        ],
-        [
-            accounts.mint.to_account_view(),
-            accounts.receiver.to_account_view(),
-            accounts.authority.to_account_view(),
+            CpiAccount::writable(&mut accounts.mint),
+            CpiAccount::writable(&mut accounts.receiver),
+            CpiAccount::readonly(&accounts.authority).signer(),
         ],
         data,
     )
@@ -96,29 +74,23 @@ pub struct TransferTokenAccountConstraints {
     pub mint: UncheckedAccount,
     #[account(mut)]
     pub to: UncheckedAccount,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
 }
 
 #[inline(always)]
 fn handle_transfer_token(
     accounts: &mut TransferTokenAccountConstraints,
     amount: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // SPL Token TransferChecked instruction: opcode 12, amount as u64 LE, decimals as u8.
     let data = build_transfer_checked_data(amount, 6);
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
+    Cpi::new(
+        &accounts.token_program,
         [
-            InstructionAccount::writable(accounts.from.to_account_view().address()),
-            InstructionAccount::readonly(accounts.mint.to_account_view().address()),
-            InstructionAccount::writable(accounts.to.to_account_view().address()),
-            InstructionAccount::readonly_signer(accounts.sender.to_account_view().address()),
-        ],
-        [
-            accounts.from.to_account_view(),
-            accounts.mint.to_account_view(),
-            accounts.to.to_account_view(),
-            accounts.sender.to_account_view(),
+            CpiAccount::writable(&mut accounts.from),
+            CpiAccount::readonly(&accounts.mint),
+            CpiAccount::writable(&mut accounts.to),
+            CpiAccount::readonly(&accounts.sender).signer(),
         ],
         data,
     )

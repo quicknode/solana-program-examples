@@ -11,7 +11,7 @@ use quasar_lang::prelude::*;
 /// The market account is also the token authority of both vaults: it signs
 /// their outgoing transfers with its own seeds, so `bump` is stored to avoid
 /// re-deriving it on every CPI.
-#[account(discriminator = 100, set_inner)]
+#[account(discriminator = 100)]
 #[seeds(b"market", base_mint: Address, quote_mint: Address)]
 pub struct Market {
     pub operator: Address,

@@ -21,13 +21,17 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+Tests run the built program under [Mollusk](https://github.com/anza-xyz/mollusk) with the
+`quasar-test` harness, so build it first:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
-Tests invoke instruction handlers and assert onchain state. No local validator.
+The tests in `tests/` send instructions to `target/deploy/*.so` and assert onchain state. The
+`mint_nft` test loads the Metaplex Token Metadata program from the fixture shared with the Anchor
+version (`../anchor/tests/fixtures/mpl_token_metadata.so`). No local validator.
 
 ## Usage
 

@@ -1,20 +1,38 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
-use quasar_lang::{cpi::Seed, prelude::*};
-
-#[cfg(test)]
-mod tests;
+use {
+    quasar_lang::{prelude::*, sysvar::RentSource, wrapper::ProgramId},
+    quasar_spl::prelude::Token2022,
+    solana_msg::sol_log,
+};
 
 declare_id!("1qahDxKHeCLZhbBU2NyMU6vQCQmEUmdeSEBrG5drffK");
 
 /// SPL Transfer Hook Interface discriminators (SHA-256 prefix).
 /// Execute: sha256("spl-transfer-hook-interface:execute")[:8]
-#[allow(dead_code)]
 const EXECUTE_DISCRIMINATOR: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
+
+/// The ExtraAccountMetaList PDA of a mint: ["extra-account-metas", mint].
+#[derive(Seeds)]
+#[seeds(b"extra-account-metas", mint: Address)]
+pub struct ExtraAccountMetas;
+
+/// The counter PDA of a token: ["counter", mint].
+#[derive(Seeds)]
+#[seeds(b"counter", mint: Address)]
+pub struct CounterPda;
+
+/// The data of the transfer hook interface's Execute instruction: the amount
+/// being transferred.
+#[derive(InstructionData)]
+pub struct ExecuteArgs {
+    pub amount: u64,
+}
 
 /// Transfer hook that counts how many times a token has been transferred.
 /// Each token has its own counter, in a PDA seeded by ["counter", mint].
+///
+/// Every discriminator is 8 bytes wide, as the transfer hook interface's are.
 #[program]
 mod quasar_transfer_hook_counter {
     use super::*;
@@ -22,20 +40,17 @@ mod quasar_transfer_hook_counter {
     /// Create the ExtraAccountMetaList PDA (with 1 extra account: the counter PDA)
     /// and the counter PDA itself.
     /// Discriminator = sha256("spl-transfer-hook-interface:initialize-extra-account-metas")[:8]
-    #[instruction(discriminator = [43, 34, 13, 49, 167, 88, 235, 235])]
+    #[instruction([43, 34, 13, 49, 167, 88, 235, 235])]
     pub fn initialize_extra_account_meta_list(
-        ctx: Ctx<InitializeExtraAccountMetaListAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<InitializeExtraAccountMetaListAccountConstraints>,
+    ) -> Result<()> {
         handle_initialize_extra_account_meta_list(&mut ctx.accounts)
     }
 
     /// Transfer hook handler - increments the counter on each transfer.
     /// Discriminator = sha256("spl-transfer-hook-interface:execute")[:8]
-    #[instruction(discriminator = [105, 37, 101, 197, 75, 251, 102, 26])]
-    pub fn transfer_hook(
-        ctx: Ctx<TransferHookAccountConstraints>,
-        _amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction([105, 37, 101, 197, 75, 251, 102, 26])]
+    pub fn transfer_hook(mut ctx: Ctx<TransferHookAccountConstraints, ExecuteArgs>) -> Result<()> {
         handle_transfer_hook(&mut ctx.accounts)
     }
 }
@@ -49,64 +64,44 @@ pub struct InitializeExtraAccountMetaListAccountConstraints {
     #[account(mut)]
     pub payer: Signer,
     /// ExtraAccountMetaList PDA: ["extra-account-metas", mint]
-    #[account(mut)]
-    pub extra_account_meta_list: UncheckedAccount,
+    #[account(mut, seeds(mint))]
+    pub extra_account_meta_list: Pda<UncheckedAccount, ExtraAccountMetas>,
     pub mint: UncheckedAccount,
     /// Counter PDA: ["counter", mint]. Each token has its own counter.
-    #[account(mut)]
-    pub counter_account: UncheckedAccount,
+    #[account(mut, seeds(mint))]
+    pub counter_account: Pda<UncheckedAccount, CounterPda>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
 fn handle_initialize_extra_account_meta_list(
     accounts: &mut InitializeExtraAccountMetaListAccountConstraints,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // ExtraAccountMetaList with 1 extra account:
     //   [8 bytes: Execute discriminator]
     //   [4 bytes: data length]
     //   [4 bytes: PodSlice count = 1]
     //   [35 bytes: ExtraAccountMeta entry for the counter PDA]
     // Total = 8 + 4 + 4 + 35 = 51 bytes
-    let meta_list_size: u64 = 51;
-    let lamports = Rent::get()?.try_minimum_balance(meta_list_size as usize)?;
+    let meta_list_size = 51;
+    let rent = RentSource::new(None);
 
-    // Derive ExtraAccountMetaList PDA
-    let mint_address = accounts.mint.to_account_view().address();
-    let (expected_pda, bump) = quasar_lang::pda::try_find_program_address(
-        &[b"extra-account-metas", mint_address.as_ref()],
+    // Create the list, rent exempt and owned by this program. The PDA signs
+    // for its own creation.
+    let signer =
+        ExtraAccountMetas::seeds(&accounts.mint).with_bump(accounts.extra_account_meta_list.bump());
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.extra_account_meta_list,
+        meta_list_size,
         &crate::ID,
+        Some(&signer),
+        &rent,
     )?;
 
-    let meta_list_address = accounts.extra_account_meta_list.to_account_view().address();
-    if meta_list_address != &expected_pda {
-        return Err(ProgramError::InvalidSeeds);
-    }
-
-    // Create ExtraAccountMetaList PDA
-    let bump_bytes = [bump];
-    let seeds = [
-        Seed::from(b"extra-account-metas" as &[u8]),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(&bump_bytes as &[u8]),
-    ];
-
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.extra_account_meta_list,
-            lamports,
-            meta_list_size,
-            &crate::ID,
-        )
-        .invoke_signed(&seeds)?;
-
     // Write TLV data with the counter PDA as an extra account
-    let view = unsafe {
-        &mut *(&mut accounts.extra_account_meta_list as *mut UncheckedAccount as *mut AccountView)
-    };
-    let mut data = view.try_borrow_mut()?;
+    let data = accounts.extra_account_meta_list.data_mut();
 
     // Execute discriminator (TLV type tag)
     data[0..8].copy_from_slice(&EXECUTE_DISCRIMINATOR);
@@ -130,38 +125,20 @@ fn handle_initialize_extra_account_meta_list(
     data[50] = 1; // is_writable = true
 
     // Also create the counter PDA (8 bytes for u64 counter + 8 bytes discriminator)
-    let counter_size: u64 = 16;
-    let counter_lamports = Rent::get()?.try_minimum_balance(counter_size as usize)?;
-
-    let (counter_pda, counter_bump) = quasar_lang::pda::try_find_program_address(
-        &[b"counter", mint_address.as_ref()],
+    let counter_size = 16;
+    let counter_signer =
+        CounterPda::seeds(&accounts.mint).with_bump(accounts.counter_account.bump());
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.counter_account,
+        counter_size,
         &crate::ID,
+        Some(&counter_signer),
+        &rent,
     )?;
 
-    let counter_address = accounts.counter_account.to_account_view().address();
-    if counter_address != &counter_pda {
-        return Err(ProgramError::InvalidSeeds);
-    }
-
-    let counter_bump_bytes = [counter_bump];
-    let counter_seeds = [
-        Seed::from(b"counter" as &[u8]),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(&counter_bump_bytes as &[u8]),
-    ];
-
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.counter_account,
-            counter_lamports,
-            counter_size,
-            &crate::ID,
-        )
-        .invoke_signed(&counter_seeds)?;
-
-    log("Extra account meta list and counter initialized");
+    sol_log("Extra account meta list and counter initialized");
     Ok(())
 }
 
@@ -187,39 +164,30 @@ pub struct TransferHookAccountConstraints {
 }
 
 #[inline(always)]
-fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result<(), ProgramError> {
+fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result<()> {
     // Fail unless the Token Extensions program is running this hook for a
     // transfer out of `source_token`.
     check_is_transferring(
-        accounts.source_token.to_account_view(),
-        accounts.mint.to_account_view().address(),
-        accounts.owner.to_account_view().address(),
+        &accounts.source_token,
+        accounts.mint.address(),
+        accounts.owner.address(),
     )?;
 
-    // Read the current counter from the account data
     // The counter is this token's `counter` account. The hook writes to it,
     // so any other account of this program passed here, such as a mint's
-    // ExtraAccountMetaList, would have its bytes overwritten.
-    let mint_address = accounts.mint.to_account_view().address();
-    let (counter_pda, _) = quasar_lang::pda::try_find_program_address(
-        &[b"counter", mint_address.as_ref()],
-        &crate::ID,
-    )?;
-    let counter_view = accounts.counter_account.to_account_view();
-    if counter_view.address() != &counter_pda {
+    // ExtraAccountMetaList, would have its bytes overwritten. The seeds are checked here, after the transfer check, so
+    // a call outside a transfer fails with that error first.
+    let (counter_pda, _) = CounterPda::seeds(&accounts.mint).canonical(&crate::ID)?;
+    if accounts.counter_account.address() != &counter_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !counter_view.owned_by(&crate::ID) {
+    if accounts.counter_account.owner() != &crate::ID {
         return Err(ProgramError::IllegalOwner);
     }
 
-    let view = unsafe {
-        &mut *(&mut accounts.counter_account as *mut UncheckedAccount as *mut AccountView)
-    };
-    let mut data = view.try_borrow_mut()?;
+    let data = accounts.counter_account.data_mut();
 
-    // Counter is at offset 8 (after 8-byte Anchor-style discriminator)
-    // In our case we just use the first 8 bytes as the counter
+    // The count is the u64 at offset 8, after an 8-byte header.
     if data.len() < 16 {
         return Err(ProgramError::AccountDataTooSmall);
     }
@@ -234,7 +202,7 @@ fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result
 
     data[8..16].copy_from_slice(&new_counter.to_le_bytes());
 
-    log("Transfer hook: counter incremented");
+    sol_log("Transfer hook: counter incremented");
     Ok(())
 }
 
@@ -242,17 +210,16 @@ fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result
 // Only the Token Extensions program, during a transfer, may run the hook
 // ---------------------------------------------------------------------------
 
-/// Errors with the same codes as the Anchor versions of this program.
+/// Errors with the same codes as the Anchor versions of this program, which
+/// number their variants from 6000.
 #[error_code]
 pub enum TransferError {
-    /// The source token account is not in the middle of a transfer.
-    IsNotCurrentlyTransferring = 6001,
+    /// The amount is too big. Unused here; it keeps the codes below the same
+    /// as the Anchor versions'.
+    AmountTooBig,
+    /// The source token account is not in the middle of a transfer (6001).
+    IsNotCurrentlyTransferring,
 }
-
-/// The Token Extensions program, which owns every token account it runs this
-/// hook for.
-const TOKEN_EXTENSIONS_PROGRAM_ID: Address =
-    address!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 
 /// Layout of a Token Extensions token account: the mint's address, the
 /// owner's address, and the rest of the 165 base bytes; one byte saying the
@@ -274,14 +241,14 @@ const TRANSFER_HOOK_ACCOUNT_EXTENSION: u16 = 15;
 /// Anyone can send this program a transfer hook instruction. Without this
 /// check a direct call would be counted as a transfer that never happened.
 fn check_is_transferring(
-    source_token: &AccountView,
+    source_token: &UncheckedAccount,
     mint: &Address,
     owner: &Address,
-) -> Result<(), ProgramError> {
-    if !source_token.owned_by(&TOKEN_EXTENSIONS_PROGRAM_ID) {
+) -> Result<()> {
+    if source_token.owner() != &Token2022::ID {
         return Err(ProgramError::IllegalOwner);
     }
-    let data = source_token.try_borrow()?;
+    let data = source_token.data();
     if data.len() <= TOKEN_ACCOUNT_BASE_LENGTH
         || data[TOKEN_ACCOUNT_BASE_LENGTH] != ACCOUNT_TYPE_TOKEN_ACCOUNT
         || &data[..TOKEN_ACCOUNT_MINT_END] != mint.as_ref()

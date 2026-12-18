@@ -1,13 +1,20 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, zeropod::ArrayString};
 
 pub mod instructions;
-use instructions::*;
-#[cfg(test)]
-mod tests;
+pub use instructions::CreateSystemAccountAccountConstraints;
 
 declare_id!("ED6f4gweAE7hWPQPXMt4kWxzDJne8VQEm9zkb1tMpFNB");
+
+/// The address data the new account is sized for, as the Anchor version's
+/// `AddressData`. Instruction data has one size in Quasar 0.2, so each string
+/// is a `u32` length followed by all 50 bytes of room.
+#[derive(InstructionData)]
+pub struct AddressData {
+    pub name: ArrayString<50>,
+    pub address: ArrayString<50>,
+}
 
 #[program]
 mod quasar_rent {
@@ -15,16 +22,11 @@ mod quasar_rent {
 
     /// Create a system account with enough lamports for rent exemption,
     /// sized to hold the given address data (name + address strings).
-    ///
-    /// The Anchor version takes an `AddressData` struct, but Quasar doesn't
-    /// yet support custom struct instruction args in client codegen
-    /// (blueshift-gg/quasar#126). We pass the fields individually instead.
-    #[instruction(discriminator = 0)]
+    #[instruction(0)]
     pub fn create_system_account(
-        ctx: Ctx<CreateSystemAccountAccountConstraints>,
-        name: String<50>,
-        address: String<50>,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_create_system_account(&mut ctx.accounts, name, address)
+        mut ctx: Ctx<CreateSystemAccountAccountConstraints, AddressData>,
+    ) -> Result<()> {
+        let AddressData { name, address } = ctx.data;
+        instructions::handle_create_system_account(&mut ctx.accounts, &name, &address)
     }
 }

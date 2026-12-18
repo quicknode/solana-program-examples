@@ -1,9 +1,10 @@
-use quasar_lang::cpi::CpiDynamic;
+use quasar_lang::cpi::{Cpi, CpiAccount};
 use quasar_lang::prelude::*;
-use quasar_lang::sysvars::Sysvar;
+use quasar_lang::sysvar::RentSource;
+use quasar_spl::prelude::Token2022;
+use solana_msg::sol_log;
 
 use crate::constants::MAX_META_IX;
-use crate::instructions::init_mint::Token2022;
 use crate::state::mode_to_metadata_value;
 
 #[derive(Accounts)]
@@ -21,14 +22,11 @@ pub fn handle_change_mode(
     accounts: &mut ChangeModeAccountConstraints,
     mode: u8,
     threshold: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     let mode_value = mode_to_metadata_value(mode);
-    let token_prog = accounts.token_program.to_account_view().address();
-    let mint_key = accounts.mint.to_account_view().address();
-    let auth_key = accounts.authority.to_account_view().address();
 
     // Update "AB" metadata field
-    emit_update_field(token_prog, mint_key, auth_key, accounts, b"AB", mode_value)?;
+    emit_update_field(accounts, b"AB", mode_value)?;
 
     // If Mixed mode or if metadata already has a threshold key, update/set threshold
     let is_mixed = mode == 2;
@@ -38,42 +36,31 @@ pub fn handle_change_mode(
         let actual_threshold = if is_mixed { threshold } else { 0 };
         let mut threshold_buf = [0u8; 20];
         let threshold_len = write_u64_to_buf(actual_threshold, &mut threshold_buf);
-        emit_update_field(
-            token_prog,
-            mint_key,
-            auth_key,
-            accounts,
-            b"threshold",
-            &threshold_buf[..threshold_len],
-        )?;
+        emit_update_field(accounts, b"threshold", &threshold_buf[..threshold_len])?;
     }
 
     // Top up mint rent if metadata grew
-    let mint_view = accounts.mint.to_account_view();
-    let data_len = mint_view.data_len();
-    let min_balance = Rent::get()?.try_minimum_balance(data_len)?;
-    let current_lamports = mint_view.lamports();
+    let data_len = accounts.mint.data().len();
+    let min_balance = RentSource::new(None).get()?.minimum_balance(data_len);
+    let current_lamports = accounts.mint.lamports();
     if min_balance > current_lamports {
         let diff = min_balance - current_lamports;
         accounts
             .system_program
-            .transfer(&accounts.authority, &accounts.mint, diff)
+            .transfer(&mut accounts.authority, &mut accounts.mint, diff)
             .invoke()?;
     }
 
-    log("Mode changed");
+    sol_log("Mode changed");
     Ok(())
 }
 
 /// Emit a TokenMetadataUpdateField CPI (opcode 44, sub-opcode 1).
 fn emit_update_field(
-    token_prog: &Address,
-    mint_key: &Address,
-    auth_key: &Address,
-    ctx: &ChangeModeAccountConstraints,
+    ctx: &mut ChangeModeAccountConstraints,
     key: &[u8],
     value: &[u8],
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     let mut buf = [0u8; MAX_META_IX];
     let mut pos = 0;
     buf[pos] = 44;
@@ -91,20 +78,20 @@ fn emit_update_field(
     buf[pos..pos + value.len()].copy_from_slice(value);
     pos += value.len();
 
-    let _ = (mint_key, auth_key);
-    let mut cpi = CpiDynamic::<2, MAX_META_IX>::new(token_prog);
-    // mint: writable, not signer
-    cpi.push_account(ctx.mint.to_account_view(), false, true)?;
-    // authority: signer, not writable
-    cpi.push_account(ctx.authority.to_account_view(), true, false)?;
-    cpi.set_data(&buf[..pos])?;
-    cpi.invoke()
+    let accounts = [
+        // mint: writable, not signer
+        CpiAccount::writable(&mut ctx.mint),
+        // authority: signer, not writable
+        CpiAccount::readonly(&ctx.authority).signer(),
+    ];
+    Cpi::new(&ctx.token_program, accounts, buf)
+        .with_data_len(pos)?
+        .invoke()
 }
 
 /// Check if the mint's metadata already contains a "threshold" key.
-fn has_threshold_in_metadata(ctx: &ChangeModeAccountConstraints) -> Result<bool, ProgramError> {
-    let mint_view = ctx.mint.to_account_view();
-    let data = mint_view.try_borrow()?;
+fn has_threshold_in_metadata(ctx: &ChangeModeAccountConstraints) -> Result<bool> {
+    let data = ctx.mint.data();
 
     // Skip base mint (82) + padding (82) + account type (1) = 165
     let tlv_start = 165;

@@ -1,16 +1,15 @@
-use {
-    crate::state::{Favorites, FavoritesInner},
-    quasar_lang::{prelude::*, sysvars::Sysvar},
-};
+use {crate::state::Favorites, quasar_lang::prelude::*};
 
-/// Accounts for setting user favourites. Uses `init_if_needed` so the same
-/// instruction can create or update the favourites PDA.
+/// Accounts for setting user favourites. Uses an idempotent `init` so the
+/// same instruction can create or update the favourites PDA. Its payer also
+/// keeps the account's length and rent-exempt balance in step with the
+/// color's length after each write.
 #[derive(Accounts)]
 pub struct SetFavoritesAccountConstraints {
     #[account(mut)]
     pub user: Signer,
-    #[account(mut, init(idempotent), payer = user, address = Favorites::seeds(user.address()))]
-    pub favorites: Account<Favorites>,
+    #[account(init(payer = user, idempotent), seeds(user))]
+    pub favorites: Pda<Account<Favorites>>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -19,12 +18,8 @@ pub fn handle_set_favorites(
     accounts: &mut SetFavoritesAccountConstraints,
     number: u64,
     color: &str,
-) -> Result<(), ProgramError> {
-    let rent = Rent::get()?;
-    accounts.favorites.set_inner(
-        FavoritesInner { number, color },
-        accounts.user.to_account_view(),
-        rent.lamports_per_byte(),
-        rent.exemption_threshold_raw(),
-    )
+) -> Result<()> {
+    accounts.favorites.set_number(number)?;
+    accounts.favorites.set_color(color)?;
+    Ok(())
 }

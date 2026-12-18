@@ -14,9 +14,9 @@ pub struct TransferSolWithCpiAccountConstraints {
 pub fn handle_transfer_sol_with_cpi(
     accounts: &mut TransferSolWithCpiAccountConstraints,
     amount: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     accounts
         .system_program
-        .transfer(&accounts.payer, &accounts.recipient, amount)
+        .transfer(&mut accounts.payer, &mut accounts.recipient, amount)
         .invoke()
 }

@@ -1,49 +1,52 @@
 use {
     crate::{
-        constants::{MINT_SPACE, TOKEN_ACCOUNT_SPACE},
+        InitializeLendingMarketArgs,
+        constants::{FIXED_POINT_SCALE, MINT_SPACE, TOKEN_ACCOUNT_SPACE},
         error::LendingError,
-        instructions::supply::reserve_seeds,
         logic::{accrue, now, snapshot_reserve},
         math::validate_config,
-        state::{
-            LendingMarket, LendingMarketInner, LiquidityVaultPda, PriceFeed, PriceFeedInner,
-            Reserve, ReserveInner, ShareMintPda,
-        },
+        state::{LendingMarket, LiquidityVaultPda, PriceFeed, Reserve, ShareMintPda},
+        token_calls::{initialize_account3, initialize_mint2, transfer_checked},
     },
-    quasar_lang::{cpi::Seed, prelude::*, sysvars::Sysvar},
+    quasar_lang::{error::Error, prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
     quasar_spl::prelude::*,
 };
+
+// Mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL build
+// cannot describe the classic layout's `COption` fields. `Program<Token>`
+// still limits every call to classic SPL Token.
+//
+// `LendingMarket` stores an `owner` field, and `has_one(owner)` would compare
+// the program that owns the account instead (a wrapper's `owner()` wins), so
+// the market owner is checked with `check(LendingMarket::owner_of(..) ..)`,
+// failing with the `HasOne` error `has_one` reports.
 
 // ---------------------------------------------------------------------------
 // initialize_lending_market
 // ---------------------------------------------------------------------------
 
 #[derive(Accounts)]
-#[instruction(market_id: u64)]
+#[data(InitializeLendingMarketArgs)]
 pub struct InitializeLendingMarket {
     #[account(mut)]
     pub owner: Signer,
     // Seeded by `market_id` alone — owner is stored for auth, not in the address.
-    #[account(init, payer = owner, address = LendingMarket::seeds(market_id))]
-    pub lending_market: Account<LendingMarket>,
-    pub quote_mint: Account<Mint>,
+    #[account(init(payer = owner), seeds(data.market_id))]
+    pub lending_market: Pda<Account<LendingMarket>>,
+    pub quote_mint: InterfaceAccount<Mint>,
     pub system_program: Program<SystemProgram>,
 }
 
 impl InitializeLendingMarket {
     #[inline(always)]
-    pub fn run(
-        &mut self,
-        market_id: u64,
-        bumps: &InitializeLendingMarketBumps,
-    ) -> Result<(), ProgramError> {
-        self.lending_market.set_inner(LendingMarketInner {
+    pub fn run(&mut self, market_id: u64) -> Result<()> {
+        let bump = self.lending_market.bump();
+        self.lending_market.set_inner(&LendingMarket {
             owner: *self.owner.address(),
             market_id,
             quote_mint: *self.quote_mint.address(),
-            bump: bumps.lending_market,
-        });
-        Ok(())
+            bump,
+        })
     }
 }
 
@@ -55,21 +58,21 @@ impl InitializeLendingMarket {
 pub struct InitializeReserve {
     #[account(mut)]
     pub owner: Signer,
-    #[account(has_one(owner))]
+    #[account(check(LendingMarket::owner_of(&lending_market) == owner.address() @ Error::HasOne))]
     pub lending_market: Account<LendingMarket>,
-    #[account(init, payer = owner, address = Reserve::seeds(lending_market.address(), liquidity_mint.address()))]
-    pub reserve: Account<Reserve>,
-    pub liquidity_mint: Account<Mint>,
+    #[account(init(payer = owner), seeds(lending_market, liquidity_mint))]
+    pub reserve: Pda<Account<Reserve>>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     /// Created and initialized as a token account (authority = reserve) in the handler.
-    #[account(mut, address = LiquidityVaultPda::seeds(reserve.address()))]
-    pub liquidity_vault: UncheckedAccount,
+    #[account(mut, seeds(reserve))]
+    pub liquidity_vault: Pda<UncheckedAccount, LiquidityVaultPda>,
     /// Created and initialized as a share-token mint (authority = reserve) in the handler.
-    #[account(mut, address = ShareMintPda::seeds(reserve.address()))]
-    pub share_mint: UncheckedAccount,
+    #[account(mut, seeds(reserve))]
+    pub share_mint: Pda<UncheckedAccount, ShareMintPda>,
     // Bound to this market's feed for this mint (seeds: market + mint).
-    #[account(address = PriceFeed::seeds(lending_market.address(), liquidity_mint.address()))]
-    pub price_feed: Account<PriceFeed>,
-    pub token_program: Program<TokenProgram>,
+    #[account(seeds(lending_market, liquidity_mint, bump = price_feed.bump()))]
+    pub price_feed: Pda<Account<PriceFeed>>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -88,8 +91,7 @@ impl InitializeReserve {
         optimal_borrow_rate_bps: u16,
         max_borrow_rate_bps: u16,
         max_confidence_bps: u16,
-        bumps: &InitializeReserveBumps,
-    ) -> Result<(), ProgramError> {
+    ) -> Result<()> {
         validate_config(
             loan_to_value_bps,
             liquidation_threshold_bps,
@@ -104,56 +106,54 @@ impl InitializeReserve {
         )?;
 
         let reserve_address = *self.reserve.address();
-        let decimals = self.liquidity_mint.decimals;
-        let rent = Rent::get()?;
+        let decimals = self.liquidity_mint.decimals();
+        // No `Sysvar<Rent>` account is passed, so the rent is read with the
+        // syscall.
+        let rent = RentSource::new(None);
 
         // Create the program-owned liquidity vault PDA, then initialize it as a
         // token account whose authority is the reserve PDA.
-        let vault_bump = [bumps.liquidity_vault];
-        let vault_seeds = [
-            Seed::from(crate::constants::LIQUIDITY_VAULT_SEED),
-            Seed::from(reserve_address.as_ref()),
-            Seed::from(vault_bump.as_ref()),
-        ];
-        self.system_program
-            .create_account(
-                &self.owner,
-                &self.liquidity_vault,
-                rent.minimum_balance_unchecked(TOKEN_ACCOUNT_SPACE as usize),
-                TOKEN_ACCOUNT_SPACE,
-                self.token_program.address(),
-            )
-            .invoke_signed(&vault_seeds)?;
-        self.token_program
-            .initialize_account3(
-                &self.liquidity_vault,
-                &self.liquidity_mint,
-                &reserve_address,
-            )
-            .invoke()?;
+        let vault_signer =
+            LiquidityVaultPda::seeds(&reserve_address).with_bump(self.liquidity_vault.bump());
+        system::create(
+            &self.system_program,
+            &self.owner,
+            &mut self.liquidity_vault,
+            TOKEN_ACCOUNT_SPACE as usize,
+            &Token::ID,
+            Some(&vault_signer),
+            &rent,
+        )?;
+        initialize_account3(
+            &self.token_program,
+            &mut self.liquidity_vault,
+            &self.liquidity_mint,
+            &reserve_address,
+        )
+        .invoke()?;
 
         // Create the share-token mint PDA (authority = reserve, same decimals).
-        let mint_bump = [bumps.share_mint];
-        let mint_seeds = [
-            Seed::from(crate::constants::SHARE_MINT_SEED),
-            Seed::from(reserve_address.as_ref()),
-            Seed::from(mint_bump.as_ref()),
-        ];
-        self.system_program
-            .create_account(
-                &self.owner,
-                &self.share_mint,
-                rent.minimum_balance_unchecked(MINT_SPACE as usize),
-                MINT_SPACE,
-                self.token_program.address(),
-            )
-            .invoke_signed(&mint_seeds)?;
-        self.token_program
-            .initialize_mint2(&self.share_mint, decimals, &reserve_address, None)
-            .invoke()?;
+        let mint_signer = ShareMintPda::seeds(&reserve_address).with_bump(self.share_mint.bump());
+        system::create(
+            &self.system_program,
+            &self.owner,
+            &mut self.share_mint,
+            MINT_SPACE as usize,
+            &Token::ID,
+            Some(&mint_signer),
+            &rent,
+        )?;
+        initialize_mint2(
+            &self.token_program,
+            &mut self.share_mint,
+            decimals,
+            &reserve_address,
+        )
+        .invoke()?;
 
         let (slot, timestamp) = now()?;
-        self.reserve.set_inner(ReserveInner {
+        let bump = self.reserve.bump();
+        self.reserve.set_inner(&Reserve {
             lending_market: *self.lending_market.address(),
             liquidity_mint: *self.liquidity_mint.address(),
             liquidity_vault: *self.liquidity_vault.address(),
@@ -163,7 +163,7 @@ impl InitializeReserve {
             share_mint_supply: 0,
             accumulated_program_fees: 0,
             borrowed_principal: 0,
-            borrow_accumulation_factor: crate::constants::FIXED_POINT_SCALE,
+            borrow_accumulation_factor: FIXED_POINT_SCALE,
             last_update_slot: slot,
             last_accrual_timestamp: timestamp,
             liquidity_decimals: decimals,
@@ -177,9 +177,8 @@ impl InitializeReserve {
             optimal_borrow_rate_bps,
             max_borrow_rate_bps,
             max_confidence_bps,
-            bump: bumps.reserve,
-        });
-        Ok(())
+            bump,
+        })
     }
 }
 
@@ -192,36 +191,30 @@ pub struct SetPrice {
     #[account(mut)]
     pub owner: Signer,
     // Only the market's owner may publish its prices.
-    #[account(has_one(owner))]
+    #[account(check(LendingMarket::owner_of(&lending_market) == owner.address() @ Error::HasOne))]
     pub lending_market: Account<LendingMarket>,
     // Seeded by (market, mint) — scoped to the market, not to any individual.
-    #[account(init(idempotent), payer = owner, address = PriceFeed::seeds(lending_market.address(), mint.address()))]
-    pub price_feed: Account<PriceFeed>,
-    pub mint: Account<Mint>,
+    #[account(init(payer = owner, idempotent), seeds(lending_market, mint))]
+    pub price_feed: Pda<Account<PriceFeed>>,
+    pub mint: InterfaceAccount<Mint>,
     pub system_program: Program<SystemProgram>,
 }
 
 impl SetPrice {
     #[inline(always)]
-    pub fn run(
-        &mut self,
-        price_mantissa: i128,
-        exponent: i32,
-        confidence: u64,
-        bumps: &SetPriceBumps,
-    ) -> Result<(), ProgramError> {
+    pub fn run(&mut self, price_mantissa: i128, exponent: i32, confidence: u64) -> Result<()> {
         // Prices are stamped with the slot: freshness is counted in slots.
         let (slot, _) = now()?;
-        self.price_feed.set_inner(PriceFeedInner {
+        let bump = self.price_feed.bump();
+        self.price_feed.set_inner(&PriceFeed {
             market: *self.lending_market.address(),
             mint: *self.mint.address(),
             price_mantissa,
             exponent,
             confidence,
             last_updated_slot: slot,
-            bump: bumps.price_feed,
-        });
-        Ok(())
+            bump,
+        })
     }
 }
 
@@ -233,7 +226,7 @@ impl SetPrice {
 pub struct CollectProgramFees {
     #[account(mut)]
     pub owner: Signer,
-    #[account(has_one(owner))]
+    #[account(check(LendingMarket::owner_of(&lending_market) == owner.address() @ Error::HasOne))]
     pub lending_market: Account<LendingMarket>,
     #[account(
         mut,
@@ -242,12 +235,12 @@ pub struct CollectProgramFees {
         has_one(liquidity_vault)
     )]
     pub reserve: Account<Reserve>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub owner_liquidity: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub owner_liquidity: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl CollectProgramFees {
@@ -256,9 +249,9 @@ impl CollectProgramFees {
     /// aside in `accumulated_program_fees`, and this withdraws it — capped by
     /// the liquidity currently sitting in the vault.
     #[inline(always)]
-    pub fn run(&mut self) -> Result<(), ProgramError> {
+    pub fn run(&mut self) -> Result<()> {
         let (slot, timestamp) = now()?;
-        let mut reserve = snapshot_reserve(&self.reserve);
+        let mut reserve = snapshot_reserve(&self.reserve)?;
         accrue(&mut reserve, slot, timestamp)?;
 
         let amount = reserve
@@ -275,21 +268,19 @@ impl CollectProgramFees {
             .ok_or(LendingError::MathOverflow)?;
 
         let decimals = reserve.liquidity_decimals;
-        let bump = [reserve.bump];
-        let lending_market = reserve.lending_market;
-        let liquidity_mint = reserve.liquidity_mint;
-        self.reserve.set_inner(reserve);
+        let seeds = Reserve::seeds(&reserve.lending_market, &reserve.liquidity_mint)
+            .with_bump(reserve.bump);
+        self.reserve.set_inner(&reserve)?;
 
-        let seeds = reserve_seeds!(lending_market, liquidity_mint, bump);
-        self.token_program
-            .transfer_checked(
-                &self.liquidity_vault,
-                &self.liquidity_mint,
-                &self.owner_liquidity,
-                &self.reserve,
-                amount,
-                decimals,
-            )
-            .invoke_signed(&seeds)
+        transfer_checked(
+            &self.token_program,
+            &mut self.liquidity_vault,
+            &self.liquidity_mint,
+            &mut self.owner_liquidity,
+            &self.reserve,
+            amount,
+            decimals,
+        )
+        .invoke_signed(&seeds)
     }
 }

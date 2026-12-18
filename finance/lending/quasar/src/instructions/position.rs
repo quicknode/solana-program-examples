@@ -1,34 +1,27 @@
 use {
     crate::{
-        constants::BPS_DENOMINATOR,
+        constants::{BPS_DENOMINATOR, TOKEN_ACCOUNT_SPACE},
         error::LendingError,
-        instructions::supply::reserve_seeds,
-        logic::{accrue, now, price_scaled, snapshot_obligation, snapshot_reserve, SCALE},
+        logic::{SCALE, accrue, now, price_scaled, snapshot_obligation, snapshot_reserve},
         math::{
-            current_debt, market_value, mul_div_ceil, mul_div_floor, net_total_liquidity,
-            total_shares, value_to_amount, Rounding,
+            Rounding, current_debt, market_value, mul_div_ceil, mul_div_floor, net_total_liquidity,
+            total_shares, value_to_amount,
         },
-        state::{
-            LendingMarket, Obligation, ObligationInner, ObligationVaultPda, PriceFeed, Reserve,
-            ReserveInner,
-        },
+        state::{LendingMarket, Obligation, ObligationVaultPda, PriceFeed, Reserve},
+        token_calls::{close_account_to_authority, initialize_account3, transfer_checked},
     },
-    quasar_lang::{cpi::Seed, prelude::*},
-    quasar_spl::prelude::*,
+    quasar_lang::{error::Error, prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
+    quasar_spl::{prelude::*, token},
 };
 
-/// Obligation PDA signer seeds, used to authorize transfers out of the
-/// obligation's collateral vault.
-macro_rules! obligation_seeds {
-    ($lending_market:expr, $owner:expr, $bump:expr) => {
-        [
-            Seed::from(crate::constants::OBLIGATION_SEED),
-            Seed::from($lending_market.as_ref()),
-            Seed::from($owner.as_ref()),
-            Seed::from($bump.as_ref()),
-        ]
-    };
-}
+// Mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL build
+// cannot describe the classic layout's `COption` fields. `Program<Token>`
+// still limits every call to classic SPL Token.
+//
+// `Obligation` stores an `owner` field, and `has_one(owner)` would compare the
+// program that owns the account instead (a wrapper's `owner()` wins), so the
+// obligation's owner is checked with `check(Obligation::owner_of(..) ..)`,
+// failing with the `HasOne` error `has_one` reports.
 
 // ---------------------------------------------------------------------------
 // initialize_obligation
@@ -39,24 +32,24 @@ pub struct InitializeObligation {
     #[account(mut)]
     pub owner: Signer,
     pub lending_market: Account<LendingMarket>,
-    #[account(init, payer = owner, address = Obligation::seeds(lending_market.address(), owner.address()))]
-    pub obligation: Account<Obligation>,
+    #[account(init(payer = owner), seeds(lending_market, owner))]
+    pub obligation: Pda<Account<Obligation>>,
     pub system_program: Program<SystemProgram>,
 }
 
 impl InitializeObligation {
     #[inline(always)]
-    pub fn run(&mut self, bumps: &InitializeObligationBumps) -> Result<(), ProgramError> {
-        self.obligation.set_inner(ObligationInner {
+    pub fn run(&mut self) -> Result<()> {
+        let bump = self.obligation.bump();
+        self.obligation.set_inner(&Obligation {
             lending_market: *self.lending_market.address(),
             owner: *self.owner.address(),
             collateral_reserve: Address::default(),
             deposited_shares: 0,
             borrow_reserve: Address::default(),
             borrowed_principal: 0,
-            bump: bumps.obligation,
-        });
-        Ok(())
+            bump,
+        })
     }
 }
 
@@ -69,38 +62,42 @@ pub struct DepositObligationCollateral {
     #[account(mut)]
     pub owner: Signer,
     pub lending_market: Account<LendingMarket>,
-    #[account(mut, has_one(owner), has_one(lending_market), address = Obligation::seeds(lending_market.address(), owner.address()))]
-    pub obligation: Account<Obligation>,
+    #[account(
+        mut,
+        seeds(lending_market, owner, bump = obligation.bump()),
+        check(Obligation::owner_of(&obligation) == owner.address() @ Error::HasOne),
+        has_one(lending_market)
+    )]
+    pub obligation: Pda<Account<Obligation>>,
     #[account(has_one(share_mint), has_one(lending_market))]
     pub reserve: Account<Reserve>,
-    pub share_mint: Account<Mint>,
-    #[account(
-        init(idempotent),
-        payer = owner,
-        token(mint = share_mint, authority = obligation, token_program = token_program),
-        address = ObligationVaultPda::seeds(reserve.address(), obligation.address())
-    )]
-    pub obligation_vault: InterfaceAccount<Token>,
+    pub share_mint: InterfaceAccount<Mint>,
+    // The obligation's collateral vault, a token account of the share mint
+    // owned by the obligation. Quasar 0.2.0's `init(..), token(..)` takes no
+    // `seeds`, so `seeds(..)` only checks the address here, and the handler
+    // creates the vault when it does not exist and checks it when it does,
+    // as `init(idempotent)` with `token(..)` would.
+    #[account(mut, seeds(reserve, obligation))]
+    pub obligation_vault: Pda<UncheckedAccount, ObligationVaultPda>,
     #[account(mut)]
-    pub owner_share: Account<Token>,
+    pub owner_share: InterfaceAccount<TokenAccount>,
     pub rent: Sysvar<Rent>,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
 impl DepositObligationCollateral {
     #[inline(always)]
-    pub fn run(&mut self, shares: u64) -> Result<(), ProgramError> {
+    pub fn run(&mut self, shares: u64) -> Result<()> {
         require!(shares > 0, LendingError::ZeroAmount);
         let reserve_address = *self.reserve.address();
 
-        let mut obligation = snapshot_obligation(&self.obligation);
+        let mut obligation = snapshot_obligation(&self.obligation)?;
         if obligation.collateral_reserve == Address::default() {
             obligation.collateral_reserve = reserve_address;
         } else {
-            require_keys_eq!(
-                obligation.collateral_reserve,
-                reserve_address,
+            require!(
+                obligation.collateral_reserve == reserve_address,
                 LendingError::WrongReserve
             );
         }
@@ -108,19 +105,60 @@ impl DepositObligationCollateral {
             .deposited_shares
             .checked_add(shares)
             .ok_or(LendingError::MathOverflow)?;
-        let decimals = self.share_mint.decimals;
-        self.obligation.set_inner(obligation);
+        let decimals = self.share_mint.decimals();
+        self.obligation.set_inner(&obligation)?;
 
-        self.token_program
-            .transfer_checked(
-                &self.owner_share,
-                &self.share_mint,
-                &self.obligation_vault,
-                &self.owner,
-                shares,
-                decimals,
-            )
-            .invoke()
+        self.open_vault(&reserve_address)?;
+
+        transfer_checked(
+            &self.token_program,
+            &mut self.owner_share,
+            &self.share_mint,
+            &mut self.obligation_vault,
+            &self.owner,
+            shares,
+            decimals,
+        )
+        .invoke()
+    }
+
+    /// Create the collateral vault if it does not exist, or check the one that
+    /// does: it must hold the share mint and belong to the obligation. A token
+    /// account starts with its mint, then its owner.
+    #[inline(always)]
+    fn open_vault(&mut self, reserve_address: &Address) -> Result<()> {
+        let obligation_address = *self.obligation.address();
+        let share_mint = *self.share_mint.address();
+        let vault = &mut self.obligation_vault;
+        if *vault.owner() == Token::ID && vault.data().len() == TOKEN_ACCOUNT_SPACE as usize {
+            let data = vault.data();
+            if data[..32] != *share_mint.as_ref() {
+                return Err(quasar_spl::token::Error::Mint.into());
+            }
+            if data[32..64] != *obligation_address.as_ref() {
+                return Err(quasar_spl::token::Error::Authority.into());
+            }
+            return Ok(());
+        }
+
+        let signer =
+            ObligationVaultPda::seeds(reserve_address, &obligation_address).with_bump(vault.bump());
+        system::create(
+            &self.system_program,
+            &self.owner,
+            vault,
+            TOKEN_ACCOUNT_SPACE as usize,
+            &Token::ID,
+            Some(&signer),
+            &RentSource::new(Some(self.rent.entry())),
+        )?;
+        initialize_account3(
+            &self.token_program,
+            vault,
+            &self.share_mint,
+            &obligation_address,
+        )
+        .invoke()
     }
 }
 
@@ -133,8 +171,13 @@ pub struct BorrowObligationLiquidity {
     #[account(mut)]
     pub owner: Signer,
     pub lending_market: Account<LendingMarket>,
-    #[account(mut, has_one(owner), has_one(lending_market), address = Obligation::seeds(lending_market.address(), owner.address()))]
-    pub obligation: Account<Obligation>,
+    #[account(
+        mut,
+        seeds(lending_market, owner, bump = obligation.bump()),
+        check(Obligation::owner_of(&obligation) == owner.address() @ Error::HasOne),
+        has_one(lending_market)
+    )]
+    pub obligation: Pda<Account<Obligation>>,
     #[account(mut, has_one(lending_market))]
     pub collateral_reserve: Account<Reserve>,
     pub collateral_price: Account<PriceFeed>,
@@ -146,45 +189,41 @@ pub struct BorrowObligationLiquidity {
     )]
     pub borrow_reserve: Account<Reserve>,
     pub borrow_price: Account<PriceFeed>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub owner_liquidity: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub owner_liquidity: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl BorrowObligationLiquidity {
     #[inline(always)]
-    pub fn run(&mut self, amount: u64) -> Result<(), ProgramError> {
+    pub fn run(&mut self, amount: u64) -> Result<()> {
         require!(amount > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        require_keys_eq!(
-            self.obligation.collateral_reserve,
-            *self.collateral_reserve.address(),
+        require!(
+            *self.obligation.collateral_reserve() == *self.collateral_reserve.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.collateral_reserve.price_feed,
-            *self.collateral_price.address(),
+        require!(
+            *self.collateral_reserve.price_feed() == *self.collateral_price.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.borrow_reserve.price_feed,
-            *self.borrow_price.address(),
+        require!(
+            *self.borrow_reserve.price_feed() == *self.borrow_price.address(),
             LendingError::WrongReserve
         );
 
-        let mut collateral = snapshot_reserve(&self.collateral_reserve);
+        let mut collateral = snapshot_reserve(&self.collateral_reserve)?;
         accrue(&mut collateral, slot, timestamp)?;
-        let mut borrow = snapshot_reserve(&self.borrow_reserve);
+        let mut borrow = snapshot_reserve(&self.borrow_reserve)?;
         accrue(&mut borrow, slot, timestamp)?;
-        let mut obligation = snapshot_obligation(&self.obligation);
+        let mut obligation = snapshot_obligation(&self.obligation)?;
         if obligation.borrow_reserve != Address::default() {
-            require_keys_eq!(
-                obligation.borrow_reserve,
-                *self.borrow_reserve.address(),
+            require!(
+                obligation.borrow_reserve == *self.borrow_reserve.address(),
                 LendingError::WrongReserve
             );
         }
@@ -255,25 +294,23 @@ impl BorrowObligationLiquidity {
             .checked_add(scaled_added)
             .ok_or(LendingError::MathOverflow)?;
 
-        let bump = [borrow.bump];
-        let lending_market = borrow.lending_market;
-        let liquidity_mint = borrow.liquidity_mint;
+        let seeds =
+            Reserve::seeds(&borrow.lending_market, &borrow.liquidity_mint).with_bump(borrow.bump);
         let decimals = borrow.liquidity_decimals;
-        self.collateral_reserve.set_inner(collateral);
-        self.borrow_reserve.set_inner(borrow);
-        self.obligation.set_inner(obligation);
+        self.collateral_reserve.set_inner(&collateral)?;
+        self.borrow_reserve.set_inner(&borrow)?;
+        self.obligation.set_inner(&obligation)?;
 
-        let seeds = reserve_seeds!(lending_market, liquidity_mint, bump);
-        self.token_program
-            .transfer_checked(
-                &self.liquidity_vault,
-                &self.liquidity_mint,
-                &self.owner_liquidity,
-                &self.borrow_reserve,
-                amount,
-                decimals,
-            )
-            .invoke_signed(&seeds)
+        transfer_checked(
+            &self.token_program,
+            &mut self.liquidity_vault,
+            &self.liquidity_mint,
+            &mut self.owner_liquidity,
+            &self.borrow_reserve,
+            amount,
+            decimals,
+        )
+        .invoke_signed(&seeds)
     }
 }
 
@@ -289,29 +326,28 @@ pub struct RepayObligationLiquidity {
     pub obligation: Account<Obligation>,
     #[account(mut, has_one(liquidity_mint), has_one(liquidity_vault))]
     pub borrow_reserve: Account<Reserve>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub repayer_liquidity: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub repayer_liquidity: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl RepayObligationLiquidity {
     #[inline(always)]
-    pub fn run(&mut self, amount: u64) -> Result<(), ProgramError> {
+    pub fn run(&mut self, amount: u64) -> Result<()> {
         require!(amount > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        require_keys_eq!(
-            self.obligation.borrow_reserve,
-            *self.borrow_reserve.address(),
+        require!(
+            *self.obligation.borrow_reserve() == *self.borrow_reserve.address(),
             LendingError::WrongReserve
         );
 
-        let mut borrow = snapshot_reserve(&self.borrow_reserve);
+        let mut borrow = snapshot_reserve(&self.borrow_reserve)?;
         accrue(&mut borrow, slot, timestamp)?;
-        let mut obligation = snapshot_obligation(&self.obligation);
+        let mut obligation = snapshot_obligation(&self.obligation)?;
 
         let debt = current_debt(
             obligation.borrowed_principal,
@@ -337,19 +373,19 @@ impl RepayObligationLiquidity {
             .ok_or(LendingError::MathOverflow)?;
 
         let decimals = borrow.liquidity_decimals;
-        self.borrow_reserve.set_inner(borrow);
-        self.obligation.set_inner(obligation);
+        self.borrow_reserve.set_inner(&borrow)?;
+        self.obligation.set_inner(&obligation)?;
 
-        self.token_program
-            .transfer_checked(
-                &self.repayer_liquidity,
-                &self.liquidity_mint,
-                &self.liquidity_vault,
-                &self.repayer,
-                repay,
-                decimals,
-            )
-            .invoke()
+        transfer_checked(
+            &self.token_program,
+            &mut self.repayer_liquidity,
+            &self.liquidity_mint,
+            &mut self.liquidity_vault,
+            &self.repayer,
+            repay,
+            decimals,
+        )
+        .invoke()
     }
 }
 
@@ -370,8 +406,8 @@ impl RepayObligationLiquidity {
 ///
 /// A withdrawal that takes the last share closes the collateral vault and
 /// returns its rent to the owner, who paid it when
-/// `deposit_obligation_collateral` created the vault (`init(idempotent)`
-/// creates it again on a later deposit). The whole vault balance goes to the
+/// `deposit_obligation_collateral` created the vault (a later deposit
+/// creates it again). The whole vault balance goes to the
 /// owner first, so share tokens someone sent straight to the vault cannot keep
 /// it open or block the withdrawal.
 #[derive(Accounts)]
@@ -379,44 +415,47 @@ pub struct WithdrawObligationCollateral {
     #[account(mut)]
     pub owner: Signer,
     pub lending_market: Account<LendingMarket>,
-    #[account(mut, has_one(owner), has_one(lending_market), address = Obligation::seeds(lending_market.address(), owner.address()))]
-    pub obligation: Account<Obligation>,
+    #[account(
+        mut,
+        seeds(lending_market, owner, bump = obligation.bump()),
+        check(Obligation::owner_of(&obligation) == owner.address() @ Error::HasOne),
+        has_one(lending_market)
+    )]
+    pub obligation: Pda<Account<Obligation>>,
     #[account(mut, has_one(lending_market), has_one(share_mint))]
     pub collateral_reserve: Account<Reserve>,
     /// Read only when the obligation has debt.
     pub collateral_price: Account<PriceFeed>,
-    pub share_mint: Account<Mint>,
+    pub share_mint: InterfaceAccount<Mint>,
     /// Pass the borrow reserve + price when the obligation has debt; ignored when
     /// `borrowed_principal == 0` (nothing to value).
     pub borrow_reserve: Account<Reserve>,
     pub borrow_price: Account<PriceFeed>,
-    #[account(mut, address = ObligationVaultPda::seeds(collateral_reserve.address(), obligation.address()))]
-    pub obligation_vault: InterfaceAccount<Token>,
+    #[account(mut, seeds(collateral_reserve, obligation))]
+    pub obligation_vault: Pda<InterfaceAccount<TokenAccount>, ObligationVaultPda>,
     #[account(mut)]
-    pub owner_share: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub owner_share: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl WithdrawObligationCollateral {
     #[inline(always)]
-    pub fn run(&mut self, shares: u64) -> Result<(), ProgramError> {
+    pub fn run(mut self, shares: u64) -> Result<()> {
         require!(shares > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        require_keys_eq!(
-            self.obligation.collateral_reserve,
-            *self.collateral_reserve.address(),
+        require!(
+            *self.obligation.collateral_reserve() == *self.collateral_reserve.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.collateral_reserve.price_feed,
-            *self.collateral_price.address(),
+        require!(
+            *self.collateral_reserve.price_feed() == *self.collateral_price.address(),
             LendingError::WrongReserve
         );
 
-        let mut collateral = snapshot_reserve(&self.collateral_reserve);
+        let mut collateral = snapshot_reserve(&self.collateral_reserve)?;
         accrue(&mut collateral, slot, timestamp)?;
-        let mut obligation = snapshot_obligation(&self.obligation);
+        let mut obligation = snapshot_obligation(&self.obligation)?;
         require!(
             obligation.deposited_shares >= shares,
             LendingError::WithdrawTooLarge
@@ -439,27 +478,35 @@ impl WithdrawObligationCollateral {
             shares
         };
 
-        let decimals = self.share_mint.decimals;
-        let lending_market = obligation.lending_market;
-        let owner = obligation.owner;
-        let bump = [obligation.bump];
-        self.collateral_reserve.set_inner(collateral);
-        self.obligation.set_inner(obligation);
+        let decimals = self.share_mint.decimals();
+        let seeds = Obligation::seeds(&obligation.lending_market, &obligation.owner)
+            .with_bump(obligation.bump);
+        self.collateral_reserve.set_inner(&collateral)?;
+        self.obligation.set_inner(&obligation)?;
 
-        let seeds = obligation_seeds!(lending_market, owner, bump);
-        self.token_program
-            .transfer_checked(
-                &self.obligation_vault,
-                &self.share_mint,
-                &self.owner_share,
-                &self.obligation,
-                transfer_amount,
-                decimals,
-            )
-            .invoke_signed(&seeds)?;
+        transfer_checked(
+            &self.token_program,
+            &mut self.obligation_vault,
+            &self.share_mint,
+            &mut self.owner_share,
+            &self.obligation,
+            transfer_amount,
+            decimals,
+        )
+        .invoke_signed(&seeds)?;
         if empties_vault {
-            self.token_program
-                .close_account(&self.obligation_vault, &self.owner, &self.obligation)
+            // Closing takes the vault by value, which is why this handler
+            // takes the accounts by value. The transfer above left the vault
+            // unusable until it is reloaded.
+            self.obligation_vault.reload()?;
+            let Self {
+                mut owner,
+                obligation,
+                obligation_vault,
+                token_program,
+                ..
+            } = self;
+            token::close_account(&token_program, obligation_vault, &mut owner, &obligation)
                 .invoke_signed(&seeds)?;
         }
         Ok(())
@@ -472,12 +519,12 @@ impl WithdrawObligationCollateral {
     #[inline(always)]
     fn require_debt_covered_by(
         &self,
-        collateral: &ReserveInner,
+        collateral: &Reserve,
         remaining_shares: u64,
         slot: u64,
         timestamp: i64,
-    ) -> Result<(), ProgramError> {
-        let obligation = snapshot_obligation(&self.obligation);
+    ) -> Result<()> {
+        let obligation = snapshot_obligation(&self.obligation)?;
         let collateral_total = net_total_liquidity(
             collateral.available_liquidity,
             collateral.borrowed_principal,
@@ -501,17 +548,15 @@ impl WithdrawObligationCollateral {
             BPS_DENOMINATOR,
         )?;
 
-        require_keys_eq!(
-            obligation.borrow_reserve,
-            *self.borrow_reserve.address(),
+        require!(
+            obligation.borrow_reserve == *self.borrow_reserve.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.borrow_reserve.price_feed,
-            *self.borrow_price.address(),
+        require!(
+            *self.borrow_reserve.price_feed() == *self.borrow_price.address(),
             LendingError::WrongReserve
         );
-        let mut borrow = snapshot_reserve(&self.borrow_reserve);
+        let mut borrow = snapshot_reserve(&self.borrow_reserve)?;
         accrue(&mut borrow, slot, timestamp)?;
         let debt = current_debt(
             obligation.borrowed_principal,
@@ -539,10 +584,10 @@ impl WithdrawObligationCollateral {
 /// zeroes the deposit, so both being zero means the position is fully
 /// unwound. Closing one that still holds either would strand the collateral
 /// in its vault, or forgive the debt, so the handler refuses with
-/// `ObligationNotEmpty`. Only the owner may close it (`has_one(owner)`), since
+/// `ObligationNotEmpty`. Only the owner may close it (the `owner_of` check), since
 /// the rent is theirs and a stranger could otherwise close a position its
 /// owner means to use again. The account itself closes through the
-/// `close(dest = owner)` constraint once the handler returns, which hands the
+/// `close(to = owner)` constraint once the handler returns, which hands the
 /// owner every lamport it holds: its own rent, plus the rent of a collateral
 /// vault a liquidation emptied and closed into it.
 #[derive(Accounts)]
@@ -552,18 +597,18 @@ pub struct CloseObligation {
     pub lending_market: Account<LendingMarket>,
     #[account(
         mut,
-        close(dest = owner),
-        has_one(owner),
-        has_one(lending_market),
-        address = Obligation::seeds(lending_market.address(), owner.address())
+        close(to = owner),
+        seeds(lending_market, owner, bump = obligation.bump()),
+        check(Obligation::owner_of(&obligation) == owner.address() @ Error::HasOne),
+        has_one(lending_market)
     )]
-    pub obligation: Account<Obligation>,
+    pub obligation: Pda<Account<Obligation>>,
 }
 
 impl CloseObligation {
     #[inline(always)]
-    pub fn run(&mut self) -> Result<(), ProgramError> {
-        let obligation = snapshot_obligation(&self.obligation);
+    pub fn run(&mut self) -> Result<()> {
+        let obligation = snapshot_obligation(&self.obligation)?;
         require!(
             obligation.deposited_shares == 0 && obligation.borrowed_principal == 0,
             LendingError::ObligationNotEmpty
@@ -594,11 +639,11 @@ pub struct LiquidateObligation {
     #[account(mut, has_one(lending_market), has_one(share_mint))]
     pub collateral_reserve: Account<Reserve>,
     pub collateral_price: Account<PriceFeed>,
-    pub share_mint: Account<Mint>,
-    #[account(mut, address = ObligationVaultPda::seeds(collateral_reserve.address(), obligation.address()))]
-    pub obligation_vault: InterfaceAccount<Token>,
+    pub share_mint: InterfaceAccount<Mint>,
+    #[account(mut, seeds(collateral_reserve, obligation))]
+    pub obligation_vault: Pda<InterfaceAccount<TokenAccount>, ObligationVaultPda>,
     #[account(mut)]
-    pub liquidator_collateral: Account<Token>,
+    pub liquidator_collateral: InterfaceAccount<TokenAccount>,
     #[account(
         mut,
         has_one(lending_market),
@@ -607,46 +652,42 @@ pub struct LiquidateObligation {
     )]
     pub borrow_reserve: Account<Reserve>,
     pub borrow_price: Account<PriceFeed>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub liquidator_liquidity: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub liquidator_liquidity: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl LiquidateObligation {
     #[inline(always)]
-    pub fn run(&mut self, amount: u64) -> Result<(), ProgramError> {
+    pub fn run(mut self, amount: u64) -> Result<()> {
         require!(amount > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        require_keys_eq!(
-            self.obligation.collateral_reserve,
-            *self.collateral_reserve.address(),
+        require!(
+            *self.obligation.collateral_reserve() == *self.collateral_reserve.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.obligation.borrow_reserve,
-            *self.borrow_reserve.address(),
+        require!(
+            *self.obligation.borrow_reserve() == *self.borrow_reserve.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.collateral_reserve.price_feed,
-            *self.collateral_price.address(),
+        require!(
+            *self.collateral_reserve.price_feed() == *self.collateral_price.address(),
             LendingError::WrongReserve
         );
-        require_keys_eq!(
-            self.borrow_reserve.price_feed,
-            *self.borrow_price.address(),
+        require!(
+            *self.borrow_reserve.price_feed() == *self.borrow_price.address(),
             LendingError::WrongReserve
         );
 
-        let mut collateral = snapshot_reserve(&self.collateral_reserve);
+        let mut collateral = snapshot_reserve(&self.collateral_reserve)?;
         accrue(&mut collateral, slot, timestamp)?;
-        let mut borrow = snapshot_reserve(&self.borrow_reserve);
+        let mut borrow = snapshot_reserve(&self.borrow_reserve)?;
         accrue(&mut borrow, slot, timestamp)?;
-        let mut obligation = snapshot_obligation(&self.obligation);
+        let mut obligation = snapshot_obligation(&self.obligation)?;
 
         let collateral_price =
             price_scaled(&self.collateral_price, slot, collateral.max_confidence_bps)?;
@@ -759,42 +800,50 @@ impl LiquidateObligation {
             seize_shares
         };
 
-        let share_decimals = self.share_mint.decimals;
+        let share_decimals = self.share_mint.decimals();
         let borrow_decimals = borrow.liquidity_decimals;
-        let lending_market = obligation.lending_market;
-        let owner = obligation.owner;
-        let bump = [obligation.bump];
-        self.collateral_reserve.set_inner(collateral);
-        self.borrow_reserve.set_inner(borrow);
-        self.obligation.set_inner(obligation);
+        let seeds = Obligation::seeds(&obligation.lending_market, &obligation.owner)
+            .with_bump(obligation.bump);
+        self.collateral_reserve.set_inner(&collateral)?;
+        self.borrow_reserve.set_inner(&borrow)?;
+        self.obligation.set_inner(&obligation)?;
 
         // Liquidator repays the debt token...
-        self.token_program
-            .transfer_checked(
-                &self.liquidator_liquidity,
-                &self.liquidity_mint,
-                &self.liquidity_vault,
-                &self.liquidator,
-                repay,
-                borrow_decimals,
-            )
-            .invoke()?;
+        transfer_checked(
+            &self.token_program,
+            &mut self.liquidator_liquidity,
+            &self.liquidity_mint,
+            &mut self.liquidity_vault,
+            &self.liquidator,
+            repay,
+            borrow_decimals,
+        )
+        .invoke()?;
 
         // ...and receives the seized collateral share tokens (obligation PDA signs).
-        let seeds = obligation_seeds!(lending_market, owner, bump);
-        self.token_program
-            .transfer_checked(
-                &self.obligation_vault,
-                &self.share_mint,
-                &self.liquidator_collateral,
-                &self.obligation,
-                seize_transfer,
-                share_decimals,
-            )
-            .invoke_signed(&seeds)?;
+        transfer_checked(
+            &self.token_program,
+            &mut self.obligation_vault,
+            &self.share_mint,
+            &mut self.liquidator_collateral,
+            &self.obligation,
+            seize_transfer,
+            share_decimals,
+        )
+        .invoke_signed(&seeds)?;
         if empties_vault {
-            self.token_program
-                .close_account(&self.obligation_vault, &self.obligation, &self.obligation)
+            // Closing takes the vault by value, which is why this handler
+            // takes the accounts by value. The transfer above left the vault
+            // unusable until it is reloaded. The vault's rent goes to the
+            // obligation, which is also the authority that signs.
+            self.obligation_vault.reload()?;
+            let Self {
+                obligation,
+                obligation_vault,
+                token_program,
+                ..
+            } = self;
+            close_account_to_authority(&token_program, obligation_vault, &obligation)
                 .invoke_signed(&seeds)?;
         }
         Ok(())

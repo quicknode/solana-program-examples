@@ -1,4 +1,4 @@
-use quasar_lang::{prelude::*, sysvars::Sysvar};
+use quasar_lang::prelude::*;
 
 use crate::{errors::FundError, last_restart::LastRestartSlot};
 
@@ -35,16 +35,8 @@ const MAX_CONFIDENCE_BPS: u128 = 100;
 const TOKEN_MINT_OFFSET: usize = 0; // mint: Pubkey [0..32]
 const TOKEN_OWNER_OFFSET: usize = 32; // owner: Pubkey [32..64]
 const TOKEN_AMOUNT_OFFSET: usize = 64; // amount: u64 [64..72]
-                                       // Mint layout: mint_authority option(36) + supply(8) = 44.
+// Mint layout: mint_authority option(36) + supply(8) = 44.
 const MINT_DECIMALS_OFFSET: usize = 44;
-
-/// Borrow an account's raw data as a slice. Read-only; used for accounts that
-/// are not deserialized into a Quasar wrapper (Pyth feeds, foreign token/mints).
-fn account_data(view: &AccountView) -> &[u8] {
-    // SAFETY: read-only view of the account's bytes, same pattern as the pyth
-    // basics example. No mutable alias is taken.
-    unsafe { core::slice::from_raw_parts(view.data_ptr(), view.data_len()) }
-}
 
 fn read_i64(data: &[u8], offset: usize) -> Result<i64, ProgramError> {
     let bytes: [u8; 8] = data
@@ -85,15 +77,15 @@ pub struct OraclePrice {
 /// A price posted at or before the last cluster restart is rejected too, and
 /// so is an update a quorum of Pyth's signers did not fully verify.
 pub fn load_price(
-    price_feed: &AccountView,
+    price_feed: &impl Wrapper,
     expected_key: &Address,
     now: i64,
-) -> Result<OraclePrice, ProgramError> {
+) -> Result<OraclePrice> {
     if price_feed.address() != expected_key {
         return Err(FundError::InvalidPriceFeed.into());
     }
 
-    let data = account_data(price_feed);
+    let data = price_feed.data();
     if data.len() < PYTH_POSTED_SLOT_OFFSET + 8 {
         return Err(FundError::InvalidPriceFeed.into());
     }
@@ -137,7 +129,7 @@ pub fn load_price(
     // Reject any price posted at or before the restart slot; deposits and
     // rebalances then pause until Pyth posts again, rather than valuing the
     // vault at a pre-halt price. Zero means the cluster has never restarted.
-    let last_restart = u64::from(LastRestartSlot::get()?.last_restart_slot);
+    let last_restart = LastRestartSlot::get()?.last_restart_slot;
     require!(
         last_restart == 0 || posted_slot > last_restart,
         FundError::PricePredatesRestart
@@ -150,8 +142,8 @@ pub fn load_price(
 }
 
 /// Read the `amount` field of a token account from its raw data.
-pub fn read_token_amount(account: &AccountView) -> Result<u64, ProgramError> {
-    let data = account_data(account);
+pub fn read_token_amount(account: &impl Wrapper) -> Result<u64, ProgramError> {
+    let data = account.data();
     let bytes: [u8; 8] = data
         .get(TOKEN_AMOUNT_OFFSET..TOKEN_AMOUNT_OFFSET + 8)
         .and_then(|slice| slice.try_into().ok())
@@ -160,8 +152,8 @@ pub fn read_token_amount(account: &AccountView) -> Result<u64, ProgramError> {
 }
 
 /// Read the `decimals` byte of a mint account.
-pub fn read_mint_decimals(account: &AccountView) -> Result<u8, ProgramError> {
-    let data = account_data(account);
+pub fn read_mint_decimals(account: &impl Wrapper) -> Result<u8, ProgramError> {
+    let data = account.data();
     data.get(MINT_DECIMALS_OFFSET)
         .copied()
         .ok_or_else(|| FundError::InvalidVaultAccount.into())
@@ -169,9 +161,9 @@ pub fn read_mint_decimals(account: &AccountView) -> Result<u8, ProgramError> {
 
 /// Read the `mint` and `owner` addresses of a token account from its raw data.
 pub fn read_token_mint_and_owner(
-    account: &AccountView,
+    account: &impl Wrapper,
 ) -> Result<(Address, Address), ProgramError> {
-    let data = account_data(account);
+    let data = account.data();
     if data.len() < TOKEN_OWNER_OFFSET + 32 {
         return Err(FundError::InvalidVaultAccount.into());
     }

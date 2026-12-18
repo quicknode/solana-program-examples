@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Ported the program to Quasar 0.2.0 (rev `5d6adbb`). Instructions,
+  discriminators, account order, account layouts, seeds, custom error codes
+  and the program ID are unchanged, and each instruction's data has the same
+  bytes. The tests moved to `tests/lending.rs` and run on `quasar-test`. The
+  clock-warp scenarios that used `quasar-svm` now set `quasar-test`'s
+  runtime sysvars directly.
+- Clients now pass every account, PDAs included, in field order: the 0.2.0
+  generated client derives none of them.
+- `LendingMarket` and `Obligation` store an `owner` field, which Quasar
+  0.2.0's `has_one(owner)` would compare against the program that owns the
+  account. The market and obligation owners are now checked with
+  `check(..)` against the stored field, failing with `HasOne` (3004).
+  `only_the_market_owner_sets_prices` is new and shows a stranger cannot
+  publish a market's prices.
+- A wrong market, reserve, vault, share mint, price feed or obligation
+  address now fails with Quasar's `InvalidSeeds` rather than `InvalidPda`
+  (`non_owner_cannot_close_obligation`).
+- The liquidity vaults, share mints and obligation collateral vaults are
+  created by hand at their PDAs, since 0.2.0's `init(..)` with `token(..)` or
+  `mint(..)` takes no seeds. A later deposit checks an existing collateral
+  vault's mint and authority (`Mint` 3100 and `Authority` 3101 from
+  quasar-spl). Creating any of them tops up an address that already holds
+  lamports instead of failing.
+- Quasar 0.2.0 refuses any account passed twice in one instruction, with
+  `DuplicateAccount` (3000), so `borrow_from_the_collateral_reserve_is_refused`
+  now fails there, before the handler. It asserts the same outcome.
+
 ## Unreleased (2026-12-16)
 
 `borrow_from_the_collateral_reserve_is_refused` checks that an obligation

@@ -12,7 +12,7 @@ Three handlers:
 
 - `initialize_vault` - creates the vault PDA and stores the withdraw authority. Only the program's upgrade authority can call it.
 - `withdraw_cnft` - withdraws one cNFT to a recipient chosen by the authority.
-- `withdraw_two_cnfts` - withdraws two cNFTs (possibly from different trees) in a single transaction. The client passes `proof_1_length` and `proof_2_length` to split the proof accounts between the two Bubblegum transfers; the handler rejects lengths that do not add up to the supplied proof accounts with `VaultError::ProofLengthMismatch`.
+- `withdraw_two_cnfts` - withdraws two cNFTs (possibly from different trees) in a single transaction. The client passes `proof_1_length` and `proof_2_length` to split the proof accounts between the two Bubblegum transfers; the handler rejects lengths that do not add up to the supplied proof accounts with `VaultError::ProofLengthMismatch`. Quasar 0.2 rejects an account that appears twice in an instruction, so when the second cNFT shares its tree or its recipient with the first, the client passes the program's own address in place of `tree_authority2`, `merkle_tree2` or `new_leaf_owner2` (the generated client's `None`) to mean "the same as for the first cNFT".
 
 The vault is global to the program deployment: there is one vault PDA with one authority, so anyone who deposits a cNFT is entrusting it to that authority.
 
@@ -28,7 +28,7 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-A QuasarSVM integration suite lives in `src/tests.rs`. It loads the same mainnet-dumped fixture binaries as the Anchor twin (Bubblegum, SPL Account Compression, SPL Noop, from `../anchor/tests/fixtures/`), creates a Bubblegum tree, mints cNFTs to the vault PDA, and exercises the withdraw handlers end to end. The suite covers authority withdraws (single and two-cNFT), rejection of non-authority signers, stale-root replays, and out-of-range proof lengths.
+An integration suite on the `quasar-test` harness (Mollusk) lives in `tests/cnft_vault.rs`. It loads the same mainnet-dumped fixture binaries as the Anchor twin (Bubblegum, SPL Account Compression, SPL Noop, from `../anchor/tests/fixtures/`), creates Bubblegum trees, fills them with cNFTs owned by the vault PDA, and exercises the withdraw handlers end to end. The suite covers authority withdraws (single and two-cNFT), rejection of non-authority signers, stale-root replays, and out-of-range proof lengths.
 
 ```bash
 quasar build

@@ -1,7 +1,7 @@
 use quasar_lang::prelude::*;
 
 use crate::errors;
-use crate::state::{read_wallet_allowed, AB_WALLET_SIZE, MODE_ALLOW, MODE_BLOCK, MODE_MIXED};
+use crate::state::{AB_WALLET_SIZE, MODE_ALLOW, MODE_BLOCK, MODE_MIXED, read_wallet_allowed};
 
 /// Transfer hook handler. Called by Token Extensions during transfers.
 ///
@@ -23,14 +23,10 @@ pub struct TxHookAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_tx_hook(
-    accounts: &mut TxHookAccountConstraints,
-    amount: u64,
-) -> Result<(), ProgramError> {
-    let mint_view = accounts.mint.to_account_view();
-    let mint_data = mint_view.try_borrow()?;
+pub fn handle_tx_hook(accounts: &mut TxHookAccountConstraints, amount: u64) -> Result<()> {
+    let mint_data = accounts.mint.data();
 
-    let decoded_mode = decode_mint_mode(&mint_data)?;
+    let decoded_mode = decode_mint_mode(mint_data)?;
     let decoded_wallet = decode_wallet_mode(accounts)?;
 
     match (decoded_mode, decoded_wallet) {
@@ -52,21 +48,18 @@ pub fn handle_tx_hook(
     }
 }
 
-fn decode_wallet_mode(
-    accounts: &TxHookAccountConstraints,
-) -> Result<DecodedWalletMode, ProgramError> {
-    let wallet_view = accounts.ab_wallet.to_account_view();
-    if wallet_view.data_len() == 0 {
+fn decode_wallet_mode(accounts: &TxHookAccountConstraints) -> Result<DecodedWalletMode> {
+    let data = accounts.ab_wallet.data();
+    if data.is_empty() {
         return Ok(DecodedWalletMode::None);
     }
 
     // ABWallet onchain: [32 bytes wallet] [1 byte allowed]
-    let data = wallet_view.try_borrow()?;
     if data.len() < AB_WALLET_SIZE as usize {
         return Ok(DecodedWalletMode::None);
     }
 
-    if read_wallet_allowed(&data) {
+    if read_wallet_allowed(data) {
         Ok(DecodedWalletMode::Allow)
     } else {
         Ok(DecodedWalletMode::Block)
@@ -99,7 +92,7 @@ enum DecodedWalletMode {
 ///
 /// We look for type 18 (TokenMetadata) and parse the additional_metadata
 /// key-value pairs.
-fn decode_mint_mode(data: &[u8]) -> Result<DecodedMintMode, ProgramError> {
+fn decode_mint_mode(data: &[u8]) -> Result<DecodedMintMode> {
     // Skip base mint (82) + padding (82) + account type (1) = 165
     let tlv_start = 165;
     if data.len() < tlv_start + 4 {

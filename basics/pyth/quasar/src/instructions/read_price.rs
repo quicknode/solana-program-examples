@@ -1,9 +1,9 @@
-use quasar_lang::{prelude::*, sysvars::Sysvar};
+use {quasar_lang::prelude::*, solana_msg::sol_log};
 
 /// The Pyth Receiver program that owns `PriceUpdateV2` accounts on
 /// devnet/mainnet (same constant as the Anchor twin).
 pub const PYTH_RECEIVER_PROGRAM_ID: Address =
-    address!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
+    Address::from_str_const("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 
 /// Maximum allowed age of a price update before it is rejected as stale.
 /// Pyth's `publish_time` is a unix timestamp in seconds, so the age check
@@ -12,22 +12,27 @@ pub const PYTH_RECEIVER_PROGRAM_ID: Address =
 /// `pyth-solana-receiver-sdk`'s `get_price_no_older_than`).
 pub const MAXIMUM_PRICE_AGE_SECONDS: i64 = 60;
 
-/// Errors for reading Pyth price updates. Codes start at 6000, the same
-/// offset Anchor uses for custom errors.
+/// Errors for reading Pyth price updates. Quasar 0.2's `#[error_code]`
+/// numbers variants from 6000, the same offset Anchor uses for custom errors.
 #[error_code]
 pub enum PythExampleError {
     /// The price update account is not owned by the Pyth Receiver program,
     /// so its bytes cannot be trusted as a `PriceUpdateV2`.
-    PriceUpdateNotOwnedByPythReceiver = 6000,
+    #[msg("the price update is not owned by the Pyth Receiver program")]
+    PriceUpdateNotOwnedByPythReceiver,
     /// The price update is older than `MAXIMUM_PRICE_AGE_SECONDS`.
+    #[msg("the price update is too old")]
     PriceTooOld,
     /// Computing the price update's age overflowed an i64.
+    #[msg("computing the price update's age overflowed")]
     MathOverflow,
     /// The account does not start with the `PriceUpdateV2` discriminator, so
     /// it is some other account of the Pyth Receiver program.
+    #[msg("the account is not a PriceUpdateV2")]
     NotAPriceUpdateAccount,
     /// The price update was not verified against a quorum of the guardian
     /// set.
+    #[msg("the price update is not fully verified")]
     PriceUpdateNotFullyVerified,
 }
 
@@ -58,23 +63,22 @@ const MIN_DATA_LEN: usize = 101;
 
 /// Accounts for reading a Pyth PriceUpdateV2 account.
 /// Uses `UncheckedAccount` because Quasar does not have a built-in Pyth
-/// account type; the `constraints(...)` check below enforces that the
+/// account type; the `check(...)` constraint below enforces that the
 /// account is owned by the Pyth Receiver program, so an attacker cannot
 /// substitute an arbitrary account with plausible bytes.
 #[derive(Accounts)]
 pub struct ReadPriceAccountConstraints {
     /// The Pyth PriceUpdateV2 price update account.
-    #[account(
-        constraints(price_update.to_account_view().owner() == &PYTH_RECEIVER_PROGRAM_ID)
+    #[account(check(
+        price_update.owner() == &PYTH_RECEIVER_PROGRAM_ID
             @ PythExampleError::PriceUpdateNotOwnedByPythReceiver
-    )]
+    ))]
     pub price_update: UncheckedAccount,
 }
 
 #[inline(always)]
-pub fn handle_read_price(accounts: &mut ReadPriceAccountConstraints) -> Result<(), ProgramError> {
-    let view = accounts.price_update.to_account_view();
-    let data = unsafe { core::slice::from_raw_parts(view.data_ptr(), view.data_len()) };
+pub fn handle_read_price(accounts: &mut ReadPriceAccountConstraints) -> Result<()> {
+    let data = accounts.price_update.data();
 
     if data.len() < MIN_DATA_LEN {
         return Err(ProgramError::InvalidAccountData);
@@ -116,7 +120,7 @@ pub fn handle_read_price(accounts: &mut ReadPriceAccountConstraints) -> Result<(
     );
 
     // Reject stale prices: a price that stopped updating is wrong.
-    let now: i64 = Clock::get()?.unix_timestamp.into();
+    let now = Clock::get()?.unix_timestamp;
     let price_age_seconds = now
         .checked_sub(publish_time)
         .ok_or(PythExampleError::MathOverflow)?;
@@ -124,7 +128,7 @@ pub fn handle_read_price(accounts: &mut ReadPriceAccountConstraints) -> Result<(
         return Err(PythExampleError::PriceTooOld.into());
     }
 
-    log("Pyth price feed data read successfully.");
+    sol_log("Pyth price feed data read successfully.");
 
     Ok(())
 }

@@ -1,9 +1,12 @@
-use crate::state::{Vault, VaultInner};
-use quasar_lang::prelude::*;
+use {
+    crate::state::Vault,
+    quasar_lang::{pda::Seeds, prelude::*},
+};
 
 /// The loader that owns every upgradeable program and its `ProgramData`
 /// account.
-const UPGRADEABLE_LOADER_ID: Address = address!("BPFLoaderUpgradeab1e11111111111111111111111");
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 
 /// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
 /// last deploy, a 1-byte flag saying whether there is an upgrade authority,
@@ -18,8 +21,8 @@ pub struct InitializeVaultAccountConstraints {
     #[account(mut)]
     pub authority: Signer,
 
-    #[account(mut, init, payer = authority, address = Vault::seeds())]
-    pub vault: Account<Vault>,
+    #[account(init(payer = authority), seeds())]
+    pub vault: Pda<Account<Vault>>,
 
     /// This program's `ProgramData` account, which the loader keeps at the
     /// address derived from the program's address. It stores the program's
@@ -29,39 +32,35 @@ pub struct InitializeVaultAccountConstraints {
     pub system_program: Program<SystemProgram>,
 }
 
-pub fn handle_initialize_vault(
-    accounts: &mut InitializeVaultAccountConstraints,
-    bump: u8,
-) -> Result<(), ProgramError> {
+pub fn handle_initialize_vault(accounts: &mut InitializeVaultAccountConstraints) -> Result<()> {
     // The vault's authority can withdraw every cNFT the vault holds, and the
     // vault can only be created once. Only the wallet that can upgrade the
     // program may create it: that wallet already controls the program's code,
     // so this trusts nobody new. Without this check the first wallet to call
     // would become the authority.
     let (program_data_pda, _) =
-        quasar_lang::pda::try_find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID)?;
-    let program_data_view = accounts.program_data.to_account_view();
-    if program_data_view.address() != &program_data_pda {
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    let program_data = &accounts.program_data;
+    if program_data.address() != &program_data_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !program_data_view.owned_by(&UPGRADEABLE_LOADER_ID) {
+    if program_data.owner() != &UPGRADEABLE_LOADER_ID {
         return Err(ProgramError::IllegalOwner);
     }
-    let program_data = program_data_view.try_borrow()?;
-    let authority_address = accounts.authority.to_account_view().address();
-    if program_data.len() < UPGRADE_AUTHORITY_END
-        || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
-        || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
-        || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
-            != authority_address.as_ref()
+    let data = program_data.data();
+    let authority_address = accounts.authority.address();
+    if data.len() < UPGRADE_AUTHORITY_END
+        || data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
+        || data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
+        || &data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END] != authority_address.as_ref()
     {
         return Err(crate::error::VaultError::NotUpgradeAuthority.into());
     }
-    drop(program_data);
 
-    accounts.vault.set_inner(VaultInner {
+    let vault = &mut accounts.vault;
+    vault.set_inner(&Vault {
         authority: *accounts.authority.address(),
-        bump,
-    });
+        bump: vault.bump(),
+    })?;
     Ok(())
 }

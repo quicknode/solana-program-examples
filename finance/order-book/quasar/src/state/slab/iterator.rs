@@ -11,9 +11,9 @@
 // down strictly increases the shared-prefix length, which is < 128), so the
 // stack can never overflow.
 
+use super::LeafNode;
 use super::nodes::{NodeHandle, NodeRef};
 use super::ordertree::{OrderTreeNodes, OrderTreeRoot, OrderTreeType};
-use super::LeafNode;
 
 /// Upper bound on critbit-tree depth: one inner node per meaningful key bit.
 const MAX_ITER_DEPTH: usize = 128;

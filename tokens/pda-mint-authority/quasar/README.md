@@ -26,13 +26,14 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+Tests in `tests/` run the built program under [Mollusk](https://github.com/anza-xyz/mollusk) through `quasar-test`, with classic SPL Token (`Test::spl_token_elf()`) loaded alongside it. Build first, so the tests find `target/deploy/`:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
-Tests invoke instruction handlers and assert onchain state. No local validator.
+Tests send instructions to the program and assert onchain state. No local validator.
 
 ## Usage
 

@@ -1,11 +1,9 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 use quasar_lang::prelude::*;
 
 pub mod instructions;
-use instructions::*;
-#[cfg(test)]
-mod tests;
+pub use instructions::CreateSystemAccountAccountConstraints;
 
 declare_id!("ARVNCsYKDQsCLHbwUTJLpFXVrJdjhWZStyzvxmKe2xHi");
 
@@ -14,10 +12,10 @@ mod quasar_create_account {
     use super::*;
 
     /// Create a new system-owned account via CPI to the system program.
-    #[instruction(discriminator = 0)]
+    #[instruction(0)]
     pub fn create_system_account(
-        ctx: Ctx<CreateSystemAccountAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<CreateSystemAccountAccountConstraints>,
+    ) -> Result<()> {
         instructions::handle_create_system_account(&mut ctx.accounts)
     }
 }

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-18
+
+Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds
+SBPFv3 with Solana CLI 4.x and Rust 1.100. The instructions, discriminators
+(0 to 5), account order, instruction data bytes, seeds, `Market` layout and
+the program's own error codes (0 to 15) are unchanged. The arguments are now
+instruction-data structs: `InitializeMarketArgs`, `InventoryArgs` (deposit and
+withdraw), `SetQuoteArgs` and `SwapArgs`.
+
+- The market is a `Pda<Account<Market>>` checked with
+  `seeds(base_mint, quote_mint, bump = market.bump())` in place of
+  `address = Market::seeds(..)`, and signs with `market.signer()`.
+- The mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL
+  build cannot describe the classic layouts' `COption` fields.
+  `Program<Token>` still limits every call to classic SPL Token.
+- Quasar 0.2.0's `quasar-spl` has no `transfer_checked`, and its
+  `init(..), token(..)` takes no `seeds`, so `src/token_calls.rs` builds
+  `TransferChecked` and `InitializeAccount3` by hand, and `initialize_market`
+  creates both vaults at their PDAs with `system::create`. The vaults are no
+  longer `init(idempotent)`: the market's own `init` already fails on a second
+  `initialize_market`, so a vault that already exists cannot be reached.
+- `LastRestartSlot` implements Quasar's `SysvarData` (a `ZeroPod` layout and
+  the sysvar's address) instead of a hand-written syscall wrapper.
+- Framework error codes a client sees changed: an imposter operator is now
+  `Error::HasOne` (3004, was `HasOneMismatch`, 3005), and a swap against a
+  closed market fails with `Error::DataLength` (3002, was the runtime's
+  `IllegalOwner`), because Quasar 0.2.0 checks an account's length before its
+  owner.
+- Tests moved from `src/tests.rs` to `tests/prop_amm.rs` on the 0.2.0
+  `quasar-test` harness (Mollusk), with token state packed through
+  `spl-token-interface`. All 31 tests kept.
+
 ## Unreleased, 2026-12-22
 
 `initialize_market` requires `operator` to be the program's upgrade authority,

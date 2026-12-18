@@ -20,27 +20,27 @@ pub struct CloseOrderAccountConstraints {
     // rather than a seeds mismatch.
     #[account(
         mut,
-        close(dest = owner),
-        address = Order::seeds(market.address(), order.order_id.into())
+        close(to = owner),
+        seeds(market, order.order_id(), bump = order.bump())
     )]
-    pub order: Account<Order>,
+    pub order: Pda<Account<Order>>,
 
     #[account(mut)]
     pub owner: Signer,
 }
 
 #[inline(always)]
-pub fn handle_close_order(accounts: &mut CloseOrderAccountConstraints) -> Result<(), ProgramError> {
+pub fn handle_close_order(accounts: &mut CloseOrderAccountConstraints) -> Result<()> {
     let order = &accounts.order;
 
-    require_keys_eq!(
-        order.owner,
-        *accounts.owner.address(),
+    require!(
+        Order::owner_of(order) == accounts.owner.address(),
         OrderBookError::Unauthorized
     );
 
+    let status = order.status();
     require!(
-        order.status == OrderStatus::Filled as u8 || order.status == OrderStatus::Cancelled as u8,
+        status == OrderStatus::Filled as u8 || status == OrderStatus::Cancelled as u8,
         OrderBookError::OrderNotClosable
     );
 

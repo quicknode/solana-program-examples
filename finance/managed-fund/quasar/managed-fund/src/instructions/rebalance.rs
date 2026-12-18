@@ -1,24 +1,23 @@
-use quasar_lang::cpi::Seed;
-use quasar_lang::prelude::*;
-use quasar_lang::remaining::RemainingAccounts;
-use quasar_lang::sysvars::Sysvar as _;
+use quasar_lang::{
+    cpi::{Cpi, CpiAccount},
+    prelude::*,
+};
 use quasar_spl::prelude::*;
 
+use crate::basket::{BasketAccounts, present};
 use crate::errors::FundError;
-use crate::instructions::deposit::get_view;
 use crate::oracle::{
-    asset_value_in_usdc, asset_value_share_in_usdc_rounded_up, load_price, read_token_amount,
-    usdc_to_asset_amount, OraclePrice,
+    OraclePrice, asset_value_in_usdc, asset_value_share_in_usdc_rounded_up, load_price,
+    read_token_amount, usdc_to_asset_amount,
 };
+use crate::router::{RouterProgram, swap_data};
 use crate::state::{
-    load_asset_config, read_asset_holdings, snapshot_fund, write_asset_holdings, AssetConfigView,
-    Fund, UsdcVaultPda, FUND_SEED, MAX_ASSETS,
+    AssetConfig, Fund, MAX_ASSETS, UsdcVaultPda, load_asset_config, read_asset_holdings,
+    write_asset_holdings,
 };
 
 const ROUTER_SWAP_USDC_FOR_ASSET: u8 = 2;
 const ROUTER_SWAP_ASSET_FOR_USDC: u8 = 3;
-const SWAP_ACCOUNTS: usize = 9;
-const SWAP_DATA_LEN: usize = 17;
 /// remaining_accounts arrive as, per asset index 0..asset_count:
 ///   [asset_config, vault, asset_mint, asset_rate, price_feed]
 const ACCOUNTS_PER_ASSET: usize = 5;
@@ -32,29 +31,35 @@ pub struct RebalanceAccountConstraints {
 
     #[account(
         mut,
-        address = Fund::seeds(fund.index.into()),
-        has_one(usdc_mint) @ FundError::InvalidUsdcMint,
+        seeds(fund.index(), bump = fund.bump()),
+        has_one(usdc_mint @ FundError::InvalidUsdcMint),
     )]
-    pub fund: Account<Fund>,
+    pub fund: Pda<Account<Fund>>,
 
-    pub usdc_mint: Account<Mint>,
+    // Mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL
+    // build cannot describe the classic layout's `COption` fields.
+    pub usdc_mint: InterfaceAccount<Mint>,
 
-    #[account(mut, address = UsdcVaultPda::seeds(fund.address()))]
-    pub vault_usdc: InterfaceAccount<Token>,
+    #[account(mut, seeds(fund))]
+    pub vault_usdc: Pda<InterfaceAccount<TokenAccount>, UsdcVaultPda>,
 
     /// Router config PDA; it owns the treasury and signs the router's token CPIs.
     #[account(mut)]
     pub router_config: UncheckedAccount,
     #[account(mut)]
     pub router_usdc_treasury: UncheckedAccount,
-    pub swap_router_program: UncheckedAccount,
+    /// The swap router program, verified against the fund's stored router.
+    pub swap_router_program: RouterProgram,
 
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
-    // remaining_accounts: for each asset index 0..asset_count, in order:
-    //   [asset_config, vault, asset_mint, asset_rate, price_feed]
-    // the same layout as deposit. Every asset is valued, so the targets are
-    // shares of the whole fund.
+
+    /// For each asset index 0..asset_count, in order: asset_config, vault,
+    /// asset_mint, asset_rate, price_feed, the same layout as deposit. Every
+    /// asset is valued, so the targets are shares of the whole fund. The
+    /// client marks each vault and asset mint writable; the generated client
+    /// passes remaining accounts read-only.
+    pub basket: Remaining<UncheckedAccount>,
 }
 
 /// Restore one pair of assets toward their target weights. The asset at
@@ -68,29 +73,26 @@ pub struct RebalanceAccountConstraints {
 #[inline(always)]
 pub fn handle_rebalance(
     accounts: &mut RebalanceAccountConstraints,
-    remaining: RemainingAccounts<'_>,
     sell_index: u8,
     buy_index: u8,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(sell_index != buy_index, FundError::SameMint);
 
     let fund_key = *accounts.fund.address();
-    let fund_index = u64::from(accounts.fund.index);
-    let fund_bump = accounts.fund.bump;
-    let slip = (10_000 - u16::from(accounts.fund.max_slippage_bps)) as u128;
-    let threshold_bps = u16::from(accounts.fund.rebalance_threshold_bps) as u128;
-    let usdc_decimals = accounts.fund.usdc_decimals;
-    let asset_count = accounts.fund.asset_count as usize;
-    let router_program_addr = *accounts.swap_router_program.to_account_view().address();
-    require_keys_eq!(
-        router_program_addr,
-        accounts.fund.swap_router,
+    let fund_index = accounts.fund.index();
+    let fund_bump = accounts.fund.bump();
+    let slip = (10_000 - accounts.fund.max_slippage_bps()) as u128;
+    let threshold_bps = accounts.fund.rebalance_threshold_bps() as u128;
+    let usdc_decimals = accounts.fund.usdc_decimals();
+    let asset_count = accounts.fund.asset_count() as usize;
+    require!(
+        accounts.swap_router_program.address() == accounts.fund.swap_router(),
         FundError::InvalidSwapRouter
     );
     // Recorded holdings, never vault balances: tokens donated into a vault
     // cannot make an asset look over its target and force a trade.
-    let mut fund = snapshot_fund(&accounts.fund);
-    let mut asset_holdings = read_asset_holdings(&fund.asset_holdings);
+    let mut usdc_holdings = accounts.fund.usdc_holdings();
+    let mut asset_holdings = read_asset_holdings(accounts.fund.asset_holdings());
 
     let sell = sell_index as usize;
     let buy = buy_index as usize;
@@ -101,45 +103,41 @@ pub fn handle_rebalance(
 
     // Exactly five accounts per asset - no more, no less - so no asset can be
     // omitted from the valuation.
+    let mut basket =
+        BasketAccounts::<ACCOUNTS_PER_ASSET>::collect(&mut accounts.basket, asset_count)?;
     require!(
-        remaining
-            .get(asset_count * ACCOUNTS_PER_ASSET - 1)?
-            .is_some()
-            && remaining.get(asset_count * ACCOUNTS_PER_ASSET)?.is_none(),
+        basket.is_complete(asset_count),
         FundError::IncompleteAssetAccounts
     );
 
-    let now = i64::from(Clock::get()?.unix_timestamp);
+    let now = Clock::get()?.unix_timestamp;
 
     // Value every asset, exactly as deposit does.
-    let mut nav: u128 = fund.usdc_holdings as u128;
+    let mut nav: u128 = usdc_holdings as u128;
     let mut values = [0u128; MAX_ASSETS as usize];
-    let mut sell_asset: Option<(AssetConfigView, OraclePrice)> = None;
-    let mut buy_asset: Option<(AssetConfigView, OraclePrice)> = None;
+    let mut sell_asset: Option<(AssetConfig, OraclePrice)> = None;
+    let mut buy_asset: Option<(AssetConfig, OraclePrice)> = None;
     for (index, value) in values.iter_mut().enumerate().take(asset_count) {
-        let config_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET)?;
-        let vault_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 1)?;
-        let mint_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 2)?;
-        let feed_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 4)?;
-
-        let config = load_asset_config(&config_view)?;
-        require_keys_eq!(config.fund, fund_key, FundError::InvalidAssetAccount);
+        let [config, vault, mint, _, feed] = basket.asset(index)?;
+        let config = load_asset_config(present(config)?)?;
+        let vault = present(vault)?;
+        let mint = present(mint)?;
+        let feed = present(feed)?;
+        require!(config.fund == fund_key, FundError::InvalidAssetAccount);
         require!(
             config.index as usize == index,
             FundError::InvalidAssetAccount
         );
-        require_keys_eq!(
-            *vault_view.address(),
-            config.vault,
+        require!(
+            *vault.address() == config.vault,
             FundError::InvalidAssetAccount
         );
-        require_keys_eq!(
-            *mint_view.address(),
-            config.mint,
+        require!(
+            *mint.address() == config.mint,
             FundError::InvalidAssetAccount
         );
 
-        let price = load_price(&feed_view, &config.price_feed, now)?;
+        let price = load_price(feed, &config.price_feed, now)?;
         *value = asset_value_in_usdc(
             asset_holdings[index] as u128,
             price,
@@ -157,7 +155,7 @@ pub fn handle_rebalance(
     let (sell_config, sell_price) = sell_asset.ok_or(FundError::InvalidAssetAccount)?;
     let (buy_config, buy_price) = buy_asset.ok_or(FundError::InvalidAssetAccount)?;
 
-    let target = |weight_bps: u16| -> Result<u128, ProgramError> {
+    let target = |weight_bps: u16| -> Result<u128> {
         nav.checked_mul(weight_bps as u128)
             .ok_or(FundError::MathOverflow)?
             .checked_div(10_000)
@@ -207,57 +205,52 @@ pub fn handle_rebalance(
     .try_into()
     .map_err(|_| FundError::MathOverflow)?;
 
-    let index_bytes = fund_index.to_le_bytes();
-    let bump = [fund_bump];
-    let seeds = [
-        Seed::from(FUND_SEED),
-        Seed::from(index_bytes.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
-
-    let vault_sell = get_view(&remaining, sell * ACCOUNTS_PER_ASSET + 1)?;
-    let mint_sell = get_view(&remaining, sell * ACCOUNTS_PER_ASSET + 2)?;
-    let rate_sell = get_view(&remaining, sell * ACCOUNTS_PER_ASSET + 3)?;
-    let vault_buy = get_view(&remaining, buy * ACCOUNTS_PER_ASSET + 1)?;
-    let mint_buy = get_view(&remaining, buy * ACCOUNTS_PER_ASSET + 2)?;
-    let rate_buy = get_view(&remaining, buy * ACCOUNTS_PER_ASSET + 3)?;
+    let seeds = Fund::seeds(&fund_index).with_bump(fund_bump);
 
     // Step 1: sell the over-weight asset for USDC. Router `swap_asset_for_usdc`
     // order: caller, router_config, asset_rate, usdc_mint, asset_mint,
     // caller_asset_account, caller_usdc_account, router_usdc_treasury,
     // token_program.
-    let mut sell_data = [0u8; SWAP_DATA_LEN];
-    sell_data[0] = ROUTER_SWAP_ASSET_FOR_USDC;
-    sell_data[1..9].copy_from_slice(&sell_amount.to_le_bytes());
-    sell_data[9..17].copy_from_slice(&minimum_usdc_from_sell.to_le_bytes());
-    let mut sell_cpi = CpiDynamic::<SWAP_ACCOUNTS, SWAP_DATA_LEN>::new(&router_program_addr);
-    sell_cpi.push_account(accounts.fund.to_account_view(), true, false)?;
-    sell_cpi.push_account(accounts.router_config.to_account_view(), false, false)?;
-    sell_cpi.push_account(&rate_sell, false, false)?;
-    sell_cpi.push_account(accounts.usdc_mint.to_account_view(), false, false)?;
-    sell_cpi.push_account(&mint_sell, false, true)?;
-    sell_cpi.push_account(&vault_sell, false, true)?;
-    sell_cpi.push_account(accounts.vault_usdc.to_account_view(), false, true)?;
-    sell_cpi.push_account(accounts.router_usdc_treasury.to_account_view(), false, true)?;
-    sell_cpi.push_account(accounts.token_program.to_account_view(), false, false)?;
-    sell_cpi.set_data(&sell_data)?;
-    let sell_before = read_token_amount(&vault_sell)?;
-    let usdc_before_sell = read_token_amount(accounts.vault_usdc.to_account_view())?;
-    sell_cpi.invoke_signed(&seeds)?;
+    let [_, vault_sell, mint_sell, rate_sell, _] = basket.asset(sell)?;
+    let vault_sell = present(vault_sell)?;
+    let mint_sell = present(mint_sell)?;
+    let rate_sell = present(rate_sell)?;
+    let sell_before = read_token_amount(vault_sell)?;
+    let usdc_before_sell = accounts.vault_usdc.amount();
+    Cpi::new(
+        &accounts.swap_router_program,
+        [
+            CpiAccount::readonly(&accounts.fund).signer(),
+            CpiAccount::readonly(&accounts.router_config),
+            CpiAccount::readonly(rate_sell),
+            CpiAccount::readonly(&accounts.usdc_mint),
+            CpiAccount::writable(mint_sell),
+            CpiAccount::writable(vault_sell),
+            CpiAccount::writable(&mut accounts.vault_usdc),
+            CpiAccount::writable(&mut accounts.router_usdc_treasury),
+            CpiAccount::readonly(&accounts.token_program),
+        ],
+        swap_data(
+            ROUTER_SWAP_ASSET_FOR_USDC,
+            sell_amount,
+            minimum_usdc_from_sell,
+        ),
+    )
+    .invoke_signed(&seeds)?;
+    accounts.vault_usdc.reload()?;
 
     // Record what the swap actually moved, measured on the vaults.
     let sold = sell_before
-        .checked_sub(read_token_amount(&vault_sell)?)
+        .checked_sub(read_token_amount(vault_sell)?)
         .ok_or(FundError::MathOverflow)?;
-    let usdc_after_sell = read_token_amount(accounts.vault_usdc.to_account_view())?;
+    let usdc_after_sell = accounts.vault_usdc.amount();
     let usdc_received = usdc_after_sell
         .checked_sub(usdc_before_sell)
         .ok_or(FundError::MathOverflow)?;
     asset_holdings[sell] = asset_holdings[sell]
         .checked_sub(sold)
         .ok_or(FundError::InsufficientHoldings)?;
-    fund.usdc_holdings = fund
-        .usdc_holdings
+    usdc_holdings = usdc_holdings
         .checked_add(usdc_received)
         .ok_or(FundError::MathOverflow)?;
 
@@ -281,39 +274,49 @@ pub fn handle_rebalance(
     // Router `swap_usdc_for_asset` order: caller, router_config, asset_rate,
     // usdc_mint, asset_mint, caller_usdc_account, caller_asset_account,
     // router_usdc_treasury, token_program.
-    let mut buy_data = [0u8; SWAP_DATA_LEN];
-    buy_data[0] = ROUTER_SWAP_USDC_FOR_ASSET;
-    buy_data[1..9].copy_from_slice(&usdc_to_invest.to_le_bytes());
-    buy_data[9..17].copy_from_slice(&minimum_buy_amount.to_le_bytes());
-    let mut buy_cpi = CpiDynamic::<SWAP_ACCOUNTS, SWAP_DATA_LEN>::new(&router_program_addr);
-    buy_cpi.push_account(accounts.fund.to_account_view(), true, false)?;
-    buy_cpi.push_account(accounts.router_config.to_account_view(), false, false)?;
-    buy_cpi.push_account(&rate_buy, false, false)?;
-    buy_cpi.push_account(accounts.usdc_mint.to_account_view(), false, false)?;
-    buy_cpi.push_account(&mint_buy, false, true)?;
-    buy_cpi.push_account(accounts.vault_usdc.to_account_view(), false, true)?;
-    buy_cpi.push_account(&vault_buy, false, true)?;
-    buy_cpi.push_account(accounts.router_usdc_treasury.to_account_view(), false, true)?;
-    buy_cpi.push_account(accounts.token_program.to_account_view(), false, false)?;
-    buy_cpi.set_data(&buy_data)?;
-    let buy_before = read_token_amount(&vault_buy)?;
-    buy_cpi.invoke_signed(&seeds)?;
+    let [_, vault_buy, mint_buy, rate_buy, _] = basket.asset(buy)?;
+    let vault_buy = present(vault_buy)?;
+    let mint_buy = present(mint_buy)?;
+    let rate_buy = present(rate_buy)?;
+    let buy_before = read_token_amount(vault_buy)?;
+    Cpi::new(
+        &accounts.swap_router_program,
+        [
+            CpiAccount::readonly(&accounts.fund).signer(),
+            CpiAccount::readonly(&accounts.router_config),
+            CpiAccount::readonly(rate_buy),
+            CpiAccount::readonly(&accounts.usdc_mint),
+            CpiAccount::writable(mint_buy),
+            CpiAccount::writable(&mut accounts.vault_usdc),
+            CpiAccount::writable(vault_buy),
+            CpiAccount::writable(&mut accounts.router_usdc_treasury),
+            CpiAccount::readonly(&accounts.token_program),
+        ],
+        swap_data(
+            ROUTER_SWAP_USDC_FOR_ASSET,
+            usdc_to_invest,
+            minimum_buy_amount,
+        ),
+    )
+    .invoke_signed(&seeds)?;
+    accounts.vault_usdc.reload()?;
 
-    let bought = read_token_amount(&vault_buy)?
+    let bought = read_token_amount(vault_buy)?
         .checked_sub(buy_before)
         .ok_or(FundError::MathOverflow)?;
     let usdc_spent = usdc_after_sell
-        .checked_sub(read_token_amount(accounts.vault_usdc.to_account_view())?)
+        .checked_sub(accounts.vault_usdc.amount())
         .ok_or(FundError::MathOverflow)?;
     asset_holdings[buy] = asset_holdings[buy]
         .checked_add(bought)
         .ok_or(FundError::MathOverflow)?;
-    fund.usdc_holdings = fund
-        .usdc_holdings
+    usdc_holdings = usdc_holdings
         .checked_sub(usdc_spent)
         .ok_or(FundError::InsufficientHoldings)?;
-    fund.asset_holdings = write_asset_holdings(&asset_holdings);
-    accounts.fund.set_inner(fund);
+    accounts.fund.set_usdc_holdings(usdc_holdings)?;
+    accounts
+        .fund
+        .set_asset_holdings(&write_asset_holdings(&asset_holdings))?;
 
     Ok(())
 }

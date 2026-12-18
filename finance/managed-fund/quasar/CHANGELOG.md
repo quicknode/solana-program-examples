@@ -23,6 +23,39 @@
 
 ## 2026-12-18
 
+### Changed
+
+- Ported both programs to Quasar 0.2.0 (rev `5d6adbb`). Instructions,
+  discriminators, account order, account layouts, seeds, custom error codes
+  and program IDs are unchanged, and each instruction's data has the same
+  bytes. The tests moved to `managed-fund/tests/managed_fund.rs` and
+  `mock-swap-router/tests/mock_swap_router.rs` and run on `quasar-test`.
+- Clients now pass every account, PDAs included, in field order: the 0.2.0
+  generated client derives none of them. It passes remaining accounts
+  read-only, so a client marks each vault, asset mint and withdrawal
+  recipient writable itself.
+- Quasar 0.2.0 refuses any account passed twice in one instruction, with
+  `DuplicateAccount` (3000). `test_wrong_price_feed_rejected` now passes a copy
+  of TSLAx's feed at its own address in NVDAx's place, and
+  `test_withdraw_rejects_recipient_for_another_mint` a second NVDAx account,
+  since TSLAx's feed and Alice's NVDAx account were already in the list. Both
+  still assert the same errors.
+- A wrong fund, share mint, vault, registry, approved asset, asset config,
+  router config or treasury address now fails with Quasar's `InvalidSeeds`
+  rather than an address mismatch, and `has_one` failures without a custom
+  error report Quasar 0.2.0's `HasOne` (3004).
+- The share mint and the USDC and asset vaults are created by hand at their
+  PDAs, and the router creates its treasury by hand on the first `set_rate`
+  and checks its mint and authority on later calls (`Mint` 3100 and
+  `Authority` 3101 from quasar-spl). Creating any of them tops up an address
+  that already holds lamports instead of failing.
+- Mints and token accounts are declared as `InterfaceAccount`s: the 0.2.0 IDL
+  cannot describe the classic layout's `COption` fields. `Program<Token>`
+  still limits every call to classic SPL Token.
+- The `LastRestartSlot` sysvar is declared with quasar-lang's `SysvarData`, so
+  the program no longer depends on `solana-address`, `solana-program-error`
+  or `solana-define-syscall`, and the oracle reads accounts without `unsafe`.
+
 ### Fixed
 
 - A depositor's slippage was shared with every holder. `deposit` fixed the

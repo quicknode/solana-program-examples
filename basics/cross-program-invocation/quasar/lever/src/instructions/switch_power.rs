@@ -1,4 +1,4 @@
-use {crate::state::PowerStatus, quasar_lang::prelude::*};
+use {crate::state::PowerStatus, quasar_lang::prelude::*, solana_msg::sol_log};
 
 /// Accounts for toggling the power switch.
 #[derive(Accounts)]
@@ -8,26 +8,20 @@ pub struct SwitchPowerAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_switch_power(
-    accounts: &mut SwitchPowerAccountConstraints,
-    name: &str,
-) -> Result<(), ProgramError> {
-    let current: bool = accounts.power.is_on.into();
-    let new_state = !current;
-    accounts.power.is_on = PodBool::from(new_state);
+pub fn handle_switch_power(accounts: &mut SwitchPowerAccountConstraints, name: &str) -> Result<()> {
+    let new_state = !accounts.power.is_on();
+    accounts.power.set_is_on(new_state)?;
 
-    // Quasar's log() takes &str - no format! in no_std.
-    // Logging the name verifies the wire format end-to-end: a stale u32
-    // length prefix would surface here as a corrupted name (e.g. the
-    // first three bytes parsed as zeros, leaving "\0\0\0Al" instead of
-    // "Alice").
-    log("Someone is pulling the power switch!");
-    log(name);
+    // `sol_log` takes a `&str`, so the name is logged on its own line.
+    // Logging it verifies the wire format end-to-end: a caller that encodes
+    // the name wrongly would surface here as a corrupted or rejected name.
+    sol_log("Someone is pulling the power switch!");
+    sol_log(name);
 
     if new_state {
-        log("The power is now on.");
+        sol_log("The power is now on.");
     } else {
-        log("The power is now off!");
+        sol_log("The power is now off!");
     }
 
     Ok(())

@@ -1,23 +1,15 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
 use quasar_lang::{
-    cpi::{CpiCall, InstructionAccount},
+    cpi::{Cpi, CpiAccount},
+    pda::SignerSeeds,
     prelude::*,
+    sysvar::RentSource,
+    wrapper::ProgramId,
 };
-
-#[cfg(test)]
-mod tests;
+use quasar_spl::prelude::Token2022;
 
 declare_id!("4XCDGMD8fsdjUzmYj6d9if8twFt1f23Ym52iDmWK8fFs");
-
-pub struct Token2022Program;
-impl Id for Token2022Program {
-    const ID: Address = Address::new_from_array([
-        6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252,
-        77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252,
-    ]);
-}
 
 /// Creates a mint with the GroupPointer extension.
 ///
@@ -29,10 +21,8 @@ impl Id for Token2022Program {
 mod quasar_group {
     use super::*;
 
-    #[instruction(discriminator = 0)]
-    pub fn initialize_group(
-        ctx: Ctx<InitializeGroupAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn initialize_group(mut ctx: Ctx<InitializeGroupAccountConstraints>) -> Result<()> {
         handle_initialize_group(&mut ctx.accounts)
     }
 }
@@ -43,29 +33,25 @@ pub struct InitializeGroupAccountConstraints {
     pub payer: Signer,
     #[account(mut)]
     pub mint_account: Signer,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-fn handle_initialize_group(
-    accounts: &mut InitializeGroupAccountConstraints,
-) -> Result<(), ProgramError> {
+fn handle_initialize_group(accounts: &mut InitializeGroupAccountConstraints) -> Result<()> {
     // Mint + GroupPointer extension = 234 bytes
     // (base mint padded to 165 + account_type byte + GroupPointer TLV [2 type + 2 len + 64 data])
-    let mint_size: u64 = 234;
-    let lamports = Rent::get()?.try_minimum_balance(mint_size as usize)?;
+    let mint_size = 234;
 
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.mint_account,
-            lamports,
-            mint_size,
-            accounts.token_program.to_account_view().address(),
-        )
-        .invoke()?;
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.mint_account,
+        mint_size,
+        &Token2022::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
 
     // InitializeGroupPointer: opcode 40, sub-opcode 0
     // (opcode 41 is GroupMemberPointer, not GroupPointer)
@@ -74,16 +60,13 @@ fn handle_initialize_group(
     ext_data[0] = 40;
     ext_data[1] = 0;
     // authority = mint itself (self-referential PDA pattern)
-    ext_data[2..34].copy_from_slice(accounts.mint_account.to_account_view().address().as_ref());
+    ext_data[2..34].copy_from_slice(accounts.mint_account.address().as_ref());
     // group_address = mint itself
-    ext_data[34..66].copy_from_slice(accounts.mint_account.to_account_view().address().as_ref());
+    ext_data[34..66].copy_from_slice(accounts.mint_account.address().as_ref());
 
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
-        [InstructionAccount::writable(
-            accounts.mint_account.to_account_view().address(),
-        )],
-        [accounts.mint_account.to_account_view()],
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.mint_account)],
         ext_data,
     )
     .invoke()?;
@@ -92,16 +75,13 @@ fn handle_initialize_group(
     let mut mint_data = [0u8; 67];
     mint_data[0] = 20;
     mint_data[1] = 2;
-    mint_data[2..34].copy_from_slice(accounts.mint_account.to_account_view().address().as_ref());
+    mint_data[2..34].copy_from_slice(accounts.mint_account.address().as_ref());
     mint_data[34] = 1;
-    mint_data[35..67].copy_from_slice(accounts.mint_account.to_account_view().address().as_ref());
+    mint_data[35..67].copy_from_slice(accounts.mint_account.address().as_ref());
 
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
-        [InstructionAccount::writable(
-            accounts.mint_account.to_account_view().address(),
-        )],
-        [accounts.mint_account.to_account_view()],
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.mint_account)],
         mint_data,
     )
     .invoke()

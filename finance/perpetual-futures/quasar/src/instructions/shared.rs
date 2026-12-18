@@ -2,7 +2,7 @@
 //! All integer, all `checked_*`, multiply-before-divide, rounding toward the
 //! program. Errors are `ProgramError::Custom(code)`; the codes are listed here.
 
-use quasar_lang::{prelude::*, sysvars::Sysvar};
+use quasar_lang::prelude::*;
 
 use crate::last_restart::LastRestartSlot;
 
@@ -122,7 +122,7 @@ pub fn read_oracle_price(
     // market-wide equity error, so reject any price stamped at or before the
     // restart slot; the pool pauses valuation until the publisher posts
     // again. Zero means the cluster has never restarted.
-    let last_restart = u64::from(LastRestartSlot::get()?.last_restart_slot);
+    let last_restart = LastRestartSlot::get()?.last_restart_slot;
     if last_restart != 0 && last_update_slot <= last_restart {
         return Err(err(error::PRICE_PREDATES_RESTART));
     }
@@ -156,7 +156,7 @@ pub fn accrue_funding(
     pool: &mut Account<Pool>,
     current_timestamp: i64,
 ) -> Result<(), ProgramError> {
-    let last_funding_timestamp = pool.last_funding_timestamp.get();
+    let last_funding_timestamp = pool.last_funding_timestamp();
     if current_timestamp <= last_funding_timestamp {
         return Ok(());
     }
@@ -164,10 +164,10 @@ pub fn accrue_funding(
         .checked_sub(last_funding_timestamp)
         .ok_or_else(overflow)?;
 
-    let long_size = pool.long_size.get();
-    let short_size = pool.short_size.get();
+    let long_size = pool.long_size();
+    let short_size = pool.short_size();
     if long_size != 0 || short_size != 0 {
-        let magnitude = (pool.funding_rate_per_second.get() as i128)
+        let magnitude = (pool.funding_rate_per_second() as i128)
             .checked_mul(elapsed as i128)
             .ok_or_else(overflow)?;
         let delta = if long_size >= short_size {
@@ -176,14 +176,13 @@ pub fn accrue_funding(
             -magnitude
         };
         let new_funding = pool
-            .cumulative_funding
-            .get()
+            .cumulative_funding()
             .checked_add(delta)
             .ok_or_else(overflow)?;
-        pool.cumulative_funding.set(new_funding);
+        pool.set_cumulative_funding(new_funding)?;
     }
 
-    pool.last_funding_timestamp.set(current_timestamp);
+    pool.set_last_funding_timestamp(current_timestamp)?;
     Ok(())
 }
 
@@ -319,10 +318,10 @@ pub fn haircut_ratio(
     closing_claim: i128,
 ) -> Result<u128, ProgramError> {
     let traders = traders_unrealized_pnl(
-        pool.long_size.get(),
-        pool.long_size_scaled.get(),
-        pool.short_size.get(),
-        pool.short_size_scaled.get(),
+        pool.long_size(),
+        pool.long_size_scaled(),
+        pool.short_size(),
+        pool.short_size_scaled(),
         price,
         // Rounded up, so a fraction of a minor unit counts as owed and can
         // only lower `h`.
@@ -332,8 +331,8 @@ pub fn haircut_ratio(
     if liability == 0 {
         return Ok(HAIRCUT_PRECISION);
     }
-    let backing = (pool.liquidity.get() as u128)
-        .checked_add(pool.insurance_fund.get() as u128)
+    let backing = (pool.liquidity() as u128)
+        .checked_add(pool.insurance_fund() as u128)
         .ok_or_else(overflow)?;
     if backing >= liability {
         return Ok(HAIRCUT_PRECISION);
@@ -370,19 +369,17 @@ pub fn split_fee(fee: u64, insurance_fee_bps: u16) -> Result<(u64, u64), Program
 /// Credit an open or close fee: `insurance_fee_bps` of it to the insurance
 /// fund and the rest to program fees.
 pub fn credit_fee(pool: &mut Account<Pool>, fee: u64) -> Result<(), ProgramError> {
-    let (insurance_cut, program_cut) = split_fee(fee, pool.insurance_fee_bps.get())?;
+    let (insurance_cut, program_cut) = split_fee(fee, pool.insurance_fee_bps())?;
     let insurance_fund = pool
-        .insurance_fund
-        .get()
+        .insurance_fund()
         .checked_add(insurance_cut)
         .ok_or_else(overflow)?;
-    pool.insurance_fund.set(insurance_fund);
+    pool.set_insurance_fund(insurance_fund)?;
     let program_fees = pool
-        .program_fees
-        .get()
+        .program_fees()
         .checked_add(program_cut)
         .ok_or_else(overflow)?;
-    pool.program_fees.set(program_fees);
+    pool.set_program_fees(program_fees)?;
     Ok(())
 }
 
@@ -510,9 +507,9 @@ pub fn fold_price_into_average(
     price: u64,
     current_timestamp: i64,
 ) -> Result<(), ProgramError> {
-    let average_price_timestamp = pool.average_price_timestamp.get();
+    let average_price_timestamp = pool.average_price_timestamp();
     if current_timestamp <= average_price_timestamp {
-        pool.last_oracle_price.set(price);
+        pool.set_last_oracle_price(price)?;
         return Ok(());
     }
     let elapsed = current_timestamp
@@ -520,10 +517,10 @@ pub fn fold_price_into_average(
         .ok_or_else(overflow)?;
     let weight = elapsed.min(PRICE_AVERAGE_WINDOW_SECONDS);
 
-    let average = pool.average_price.get() as i128;
+    let average = pool.average_price() as i128;
     // Multiply before dividing; the gap is signed, so the average moves down
     // as readily as up.
-    let movement = (pool.last_oracle_price.get() as i128)
+    let movement = (pool.last_oracle_price() as i128)
         .checked_sub(average)
         .ok_or_else(overflow)?
         .checked_mul(weight as i128)
@@ -531,10 +528,9 @@ pub fn fold_price_into_average(
         .checked_div(PRICE_AVERAGE_WINDOW_SECONDS as i128)
         .ok_or_else(overflow)?;
     let new_average = average.checked_add(movement).ok_or_else(overflow)?;
-    pool.average_price
-        .set(u64::try_from(new_average).map_err(|_| overflow())?);
-    pool.last_oracle_price.set(price);
-    pool.average_price_timestamp.set(current_timestamp);
+    pool.set_average_price(u64::try_from(new_average).map_err(|_| overflow())?)?;
+    pool.set_last_oracle_price(price)?;
+    pool.set_average_price_timestamp(current_timestamp)?;
     Ok(())
 }
 
@@ -542,12 +538,12 @@ pub fn fold_price_into_average(
 /// pool's stored `average_price`:
 /// `|price - average_price| * 10_000 <= average_price * max_price_deviation_bps`.
 pub fn require_price_within_band(pool: &Account<Pool>, price: u64) -> Result<(), ProgramError> {
-    let average_price = pool.average_price.get();
+    let average_price = pool.average_price();
     let deviation_scaled = (price.abs_diff(average_price) as u128)
         .checked_mul(BASIS_POINTS_DENOMINATOR as u128)
         .ok_or_else(overflow)?;
     let band_scaled = (average_price as u128)
-        .checked_mul(pool.max_price_deviation_bps.get() as u128)
+        .checked_mul(pool.max_price_deviation_bps() as u128)
         .ok_or_else(overflow)?;
     if deviation_scaled > band_scaled {
         return Err(err(error::PRICE_OUTSIDE_BAND));
@@ -565,14 +561,10 @@ pub fn read_feed_price(
     slot: u64,
     max_confidence_bps: u16,
 ) -> Result<u64, ProgramError> {
-    let view = oracle_feed.to_account_view();
-    if view.owner() != oracle_program {
+    if oracle_feed.owner() != oracle_program {
         return Err(err(error::PRICE_FEED_NOT_FROM_ORACLE));
     }
-    let data = view
-        .try_borrow()
-        .map_err(|_| err(error::ORACLE_DATA_TOO_SHORT))?;
-    read_oracle_price(&data, expected_scale, slot, max_confidence_bps)
+    read_oracle_price(oracle_feed.data(), expected_scale, slot, max_confidence_bps)
 }
 
 /// The preamble `liquidate_position` and `update_price_average` run: read a
@@ -623,9 +615,9 @@ fn read_pool_oracle_price(
 ) -> Result<u64, ProgramError> {
     read_feed_price(
         oracle_feed,
-        &pool.price_feed_program,
-        pool.oracle_scale.get(),
+        pool.price_feed_program(),
+        pool.oracle_scale(),
         slot,
-        pool.max_confidence_bps.get(),
+        pool.max_confidence_bps(),
     )
 }

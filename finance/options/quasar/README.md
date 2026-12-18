@@ -23,8 +23,9 @@ differs in the Quasar version.
 - **The writer's underlying account is created if needed; every other token
   account must already exist.** `write_option`, `cancel_option`,
   `reclaim_collateral` and `collect_proceeds` take the writer's underlying
-  account as their associated token account, created with
-  `init(idempotent)` at the writer's expense, so a put writer who has never
+  account as their associated token account, created if needed at the
+  writer's expense by a call to the Associated Token Account program's
+  `CreateIdempotent`, so a put writer who has never
   held the underlying can write, cancel, reclaim and collect
   (`put_writer_without_an_underlying_account_writes_and_reclaims`,
   `put_writer_without_an_underlying_account_writes_and_cancels`). The Anchor
@@ -43,34 +44,24 @@ differs in the Quasar version.
   destination resolve to the same associated token account. Here the writer's
   address would sit in the `buyer` and `writer` slots at once, so the runtime
   hands the program the second as a duplicate of the first, and Quasar's
-  account parsing refuses it with `AccountBorrowFailed` before the handler
+  account parsing refuses it with `DuplicateAccount` before the handler
   runs, whichever of the writer's token accounts the premium would come from
   (`writer_cannot_buy_their_own_option`). The same check is what refuses one
   mint on both sides of `initialize_market`.
-- **`ProgramData` is checked in the handler.** As in the Anchor version, only
-  the program's upgrade authority can create a market: there is one market
-  per pair of tokens and it can only be created once, so otherwise the first
-  wallet to call would fix the admin and the fee for the pair, and the upgrade
-  authority already controls the program's code, so this trusts nobody new.
-  `initialize_market` takes the program's `ProgramData` account after
-  `quote_vault`. The Anchor version pins its address with a `seeds`
-  constraint; here the handler derives the address, checks the owner and
-  reads the upgrade authority, and fails with `NotUpgradeAuthority` unless
-  `admin` is that wallet
-  (`only_the_upgrade_authority_can_create_a_market`). The error has the same
-  code, 6012, as in the Anchor version, where 6011 is
-  `TransferFeeNotSupported`, an error this version does not have.
-- **State writes** use Quasar's zero-copy field accessors (`field.get()` /
-  `field.set()`) and `set_inner`, rather than Anchor's account mutation.
+- **State reads and writes** use Quasar's generated getters and setters
+  (`option.status()`, `option.set_status(..)?`) and `set_inner`, rather than
+  Anchor's account mutation.
 
 ## Testing
 
 ```bash
 quasar build
-cargo test
+quasar test
 ```
 
-Tests run in-process with [`quasar-test`](https://github.com/blueshift-gg/quasar).
+The tests in `tests/options.rs` run in-process with
+[`quasar-test`](https://github.com/blueshift-gg/quasar), with classic SPL
+Token and the Associated Token Account program loaded beside the program.
 They set up both mints, a venue at a 1% fee, and the five characters with
 their token accounts, warp the clock to a fixed start time so the week-long
 expiry is deterministic, then walk the call from write to collected strike
@@ -89,5 +80,4 @@ buy whose terms the writer switched by cancelling and rewriting the option,
 a writer buying their own option, a premium account the writer does not own,
 exercise by a non-holder, collection by a non-writer or before exercise,
 reclaim after exercise, fee collection by a non-admin, a second sweep with
-nothing owed, market creation by a wallet that is not the program's upgrade
-authority, and the parameter checks at market and write time.
+nothing owed, and the parameter checks at market and write time.

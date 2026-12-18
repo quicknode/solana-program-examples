@@ -22,10 +22,10 @@ pub struct CloseContributionAccountConstraints {
 
     #[account(
         mut,
-        close(dest = contributor),
-        address = Contribution::seeds(fundraiser.address(), contributor.address()),
+        seeds(fundraiser, contributor, bump = contribution.bump()),
+        close(to = contributor)
     )]
-    pub contribution: Account<Contribution>,
+    pub contribution: Pda<Account<Contribution>>,
 }
 
 /// Closes a contribution account once its fundraiser has been claimed,
@@ -37,20 +37,18 @@ pub struct CloseContributionAccountConstraints {
 /// closed. While the fundraiser is unclaimed the contribution can still be
 /// refunded, so this handler refuses with `FundraiserNotClaimed`.
 #[inline(always)]
-pub fn handle_close_contribution(
-    accounts: &mut CloseContributionAccountConstraints,
-) -> Result<(), ProgramError> {
+pub fn handle_close_contribution(accounts: &mut CloseContributionAccountConstraints) -> Result<()> {
     require!(
-        bool::from(accounts.fundraiser.claimed),
+        accounts.fundraiser.claimed(),
         FundraiserError::FundraiserNotClaimed
     );
 
-    let open_contributions: u32 = accounts.fundraiser.open_contributions.into();
-    accounts.fundraiser.open_contributions = PodU32::from(
+    let open_contributions = accounts.fundraiser.open_contributions();
+    accounts.fundraiser.set_open_contributions(
         open_contributions
             .checked_sub(1)
             .ok_or(FundraiserError::MathOverflow)?,
-    );
+    )?;
 
     Ok(())
 }

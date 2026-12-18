@@ -1,7 +1,7 @@
 use quasar_lang::prelude::*;
 
 use crate::errors::BettingError;
-use crate::state::{snapshot_event, Config, Event, EventStatus};
+use crate::state::{Config, Event, EventStatus};
 
 // Abandon an event that can't be resolved (e.g. the real-world result is void).
 // Bettors then reclaim their exact stakes via `claim_refund`; no fee is taken.
@@ -9,26 +9,22 @@ use crate::state::{snapshot_event, Config, Event, EventStatus};
 pub struct CancelEventAccountConstraints {
     pub admin: Signer,
 
-    #[account(address = Config::seeds(), has_one(admin) @ BettingError::Unauthorized)]
-    pub config: Account<Config>,
+    #[account(seeds(), has_one(admin @ BettingError::Unauthorized))]
+    pub config: Pda<Account<Config>>,
 
-    #[account(mut, address = Event::seeds(event.event_id.into()))]
-    pub event: Account<Event>,
+    #[account(mut, seeds(event.event_id(), bump = event.bump()))]
+    pub event: Pda<Account<Event>>,
 }
 
 #[inline(always)]
-pub fn handle_cancel_event(
-    accounts: &mut CancelEventAccountConstraints,
-) -> Result<(), ProgramError> {
+pub fn handle_cancel_event(accounts: &mut CancelEventAccountConstraints) -> Result<()> {
     // A draft or open event can be cancelled; a settled or cancelled one has
     // already taken its exit.
+    let status = accounts.event.status();
     require!(
-        accounts.event.status == EventStatus::Draft as u8
-            || accounts.event.status == EventStatus::Open as u8,
+        status == EventStatus::Draft as u8 || status == EventStatus::Open as u8,
         BettingError::EventNotOpen
     );
-    let mut event = snapshot_event(&accounts.event);
-    event.status = EventStatus::Cancelled as u8;
-    accounts.event.set_inner(event);
+    accounts.event.set_status(EventStatus::Cancelled as u8)?;
     Ok(())
 }

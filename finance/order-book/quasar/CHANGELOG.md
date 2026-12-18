@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with Solana CLI
+  4.x and Rust 1.100. Instructions, discriminators, account order, account layouts, seeds, error codes and
+  the program ID are unchanged; each instruction's arguments are now an instruction-data struct
+  (`InitializeMarketArgs`, `PlaceOrderArgs`) with the same bytes on the wire.
+- `cancel_order` and `close_order` find the order's PDA from the order's stored `order_id`, so a client
+  passes only the order's address (the 0.1.0 client also took the id as a seed argument).
+- Quasar 0.2.0 refuses an account that appears twice in one instruction. `place_order` can therefore cross
+  at most one resting order per maker (each maker's `MarketUser` would appear once per pair), and a taker
+  cannot cross their own resting order (their `MarketUser` is already the instruction's `market_user`).
+  0.1.0 accepted both.
+- `initialize_market` creates the three vaults by hand at their PDAs (`system::create`, then a hand-built
+  `InitializeAccount3`), because Quasar 0.2.0's `token(..)` init cannot create a token account at a PDA.
+  `system::create` tops up an address that already holds lamports, where 0.1.0's `init` failed.
+- Framework errors are 0.2.0's: a wrong PDA is `InvalidSeeds`, and `has_one` errors keep this program's
+  own codes.
+- The mints and token accounts are `InterfaceAccount`s (Quasar 0.2.0's IDL build cannot describe the
+  classic layouts' `COption` fields); `Program<Token>` still limits every call to classic SPL Token.
+- Tests moved from `src/tests.rs` to `tests/order_book.rs` on the 0.2.0 `quasar-test` harness (Mollusk),
+  with token state packed through `spl-token-interface`. The test that ran a cancel and a settlement in
+  one transaction runs them as two instructions, back to back.
+
 ## 2026-12-22
 
 - `initialize_market` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`, appended to the error enum so existing codes keep their numbers). Any wallet could call it before. A market's address comes from its two tokens, so the first caller chose the fee, the lot sizes and the market authority for that pair for good. The instruction takes a new read-only account, `program_data`, after `fee_vault` and before `rent`; clients must pass the program's `ProgramData` address. New test: `only_the_upgrade_authority_can_create_a_market`.

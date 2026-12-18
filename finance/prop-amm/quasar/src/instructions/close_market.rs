@@ -3,7 +3,6 @@ use {
         instructions::shared::{err, error},
         state::Market,
     },
-    quasar_lang::cpi::Seed,
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
@@ -14,20 +13,20 @@ pub struct CloseMarket {
     pub operator: Signer,
     #[account(
         mut,
-        address = Market::seeds(base_mint.address(), quote_mint.address()),
+        seeds(base_mint, quote_mint, bump = market.bump()),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),
-        close(dest = operator),
+        close(to = operator),
     )]
-    pub market: Account<Market>,
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub market: Pda<Account<Market>>,
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub base_vault: Account<Token>,
+    pub base_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 /// The operator shuts the market down and takes back the rent it paid for the
@@ -40,33 +39,30 @@ pub struct CloseMarket {
 /// `INVENTORY_NOT_EMPTY` and the operator withdraws first. That includes any
 /// tokens someone transferred straight into a vault; they are inventory like
 /// the rest, and `withdraw_inventory` pays them out. The market account then
-/// closes through its `close(dest = operator)` constraint, so all three rents
+/// closes through its `close(to = operator)` constraint, so all three rents
 /// go back to the operator.
 #[inline(always)]
-pub fn handle_close_market(accounts: &mut CloseMarket) -> Result<(), ProgramError> {
+pub fn handle_close_market(mut accounts: CloseMarket) -> Result<()> {
     if accounts.base_vault.amount() != 0 || accounts.quote_vault.amount() != 0 {
         return Err(err(error::INVENTORY_NOT_EMPTY));
     }
 
     // The market owns both vaults and signs their closure with its own seeds.
-    let bump = [accounts.market.bump];
-    let base_mint = *accounts.base_mint.address();
-    let quote_mint = *accounts.quote_mint.address();
-    let seeds: &[Seed] = &[
-        Seed::from(b"market".as_ref()),
-        Seed::from(base_mint.as_ref()),
-        Seed::from(quote_mint.as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-
-    accounts
-        .token_program
-        .close_account(&accounts.base_vault, &accounts.operator, &accounts.market)
-        .invoke_signed(seeds)?;
-    accounts
-        .token_program
-        .close_account(&accounts.quote_vault, &accounts.operator, &accounts.market)
-        .invoke_signed(seeds)?;
+    let signer = accounts.market.signer();
+    token::close_account(
+        &accounts.token_program,
+        accounts.base_vault,
+        &mut accounts.operator,
+        &accounts.market,
+    )
+    .invoke_signed(&signer)?;
+    token::close_account(
+        &accounts.token_program,
+        accounts.quote_vault,
+        &mut accounts.operator,
+        &accounts.market,
+    )
+    .invoke_signed(&signer)?;
 
     Ok(())
 }

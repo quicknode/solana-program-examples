@@ -1,13 +1,12 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 use quasar_lang::prelude::*;
 
 mod error;
 pub mod instructions;
-use instructions::*;
+pub use instructions::{CreatePageVisitsAccountConstraints, IncrementPageVisitsAccountConstraints};
 pub mod state;
-#[cfg(test)]
-mod tests;
+pub use state::*;
 
 declare_id!("oCCQRZyAbVxujyd8m57MPmDzZDmy2FoKW4ULS7KofCE");
 
@@ -16,18 +15,16 @@ mod quasar_program_derived_addresses {
     use super::*;
 
     /// Create a PDA-based page visits counter for the payer.
-    #[instruction(discriminator = 0)]
-    pub fn create_page_visits(
-        ctx: Ctx<CreatePageVisitsAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn create_page_visits(mut ctx: Ctx<CreatePageVisitsAccountConstraints>) -> Result<()> {
         instructions::handle_create_page_visits(&mut ctx.accounts)
     }
 
     /// Increment the page visits counter.
-    #[instruction(discriminator = 1)]
+    #[instruction(1)]
     pub fn increment_page_visits(
-        ctx: Ctx<IncrementPageVisitsAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<IncrementPageVisitsAccountConstraints>,
+    ) -> Result<()> {
         instructions::handle_increment_page_visits(&mut ctx.accounts)
     }
 }

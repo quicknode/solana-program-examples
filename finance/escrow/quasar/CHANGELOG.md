@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The instructions, discriminators (0, 1, 2), account order,
+  instruction data bytes, offer seeds and `Offer` layout are unchanged. The arguments are now
+  the `MakeOfferArgs` and `TakeOfferArgs` instruction-data structs.
+- The offer is a `Pda<Account<Offer>>` checked with `seeds(maker, offer.id(), bump = offer.bump())`
+  (the stored bump) in place of `address = Offer::seeds(..)`.
+- The mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL build cannot describe
+  the classic layouts' `COption` fields. `Program<Token>` still limits every call to classic SPL
+  Token; the program still takes Classic Token Program tokens only.
+- Quasar 0.2.0's `quasar-spl` has no `transfer_checked`, so `src/transfer_checked.rs` builds SPL
+  Token's `TransferChecked` call by hand (same instruction as before). The vault is checked again
+  (`reload()`) after that call, before it is closed.
+- Framework error codes a client sees changed: a mismatched `has_one` is now `Error::HasOne`
+  (3004, was `HasOneMismatch`, 3005); an offer not at its seeds' address is now
+  `ProgramError::InvalidSeeds` (was `InvalidPda`, 3002); the same mint passed as both tokens is now
+  `Error::DuplicateAccount` (3000, was the runtime's `AccountBorrowFailed`); a failed
+  `check(offer.receive() > 0)` is now `Error::Constraint` (3005, was `ConstraintViolation`, 3004).
+  `ZeroAmount` (6000) and `OfferTermsChanged` (6001) are unchanged.
+- Tests moved from `src/tests.rs` to `tests/escrow.rs` on the 0.2.0 `quasar-test` harness
+  (Mollusk), with token state packed through `spl-token-interface`. All 14 tests kept.
+
 ## Unreleased (2026-11-10)
 
 ### Added

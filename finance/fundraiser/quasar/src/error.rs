@@ -3,10 +3,9 @@ use quasar_lang::prelude::*;
 #[error_code]
 pub enum FundraiserError {
     /// The target amount has not been raised, so the maker cannot withdraw.
-    // 6000 is the conventional Anchor-compatible starting offset for
-    // program-specific error codes (Quasar's #[error_code] starts at 0
-    // unless told otherwise; framework errors occupy 3000+).
-    TargetNotMet = 6000,
+    // Quasar 0.2's #[error_code] numbers variants from 6000, the
+    // conventional Anchor-compatible offset, so this is error 6000.
+    TargetNotMet,
     /// The target amount was raised, so contributors cannot claim refunds.
     TargetMet,
     /// The fundraising window has closed, so contributions are rejected.

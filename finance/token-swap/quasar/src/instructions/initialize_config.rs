@@ -1,15 +1,12 @@
 use {
-    crate::{
-        error::AmmError,
-        state::{Config, ConfigInner},
-        ConfigPda, BASIS_POINTS_DIVISOR,
-    },
-    quasar_lang::prelude::*,
+    crate::{BASIS_POINTS_DIVISOR, ConfigPda, error::AmmError, state::Config},
+    quasar_lang::{pda::Seeds, prelude::*},
 };
 
 /// The loader that owns every upgradeable program and its `ProgramData`
 /// account.
-const UPGRADEABLE_LOADER_ID: Address = address!("BPFLoaderUpgradeab1e11111111111111111111111");
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 
 /// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
 /// last deploy, a 1-byte flag saying whether there is an upgrade authority,
@@ -24,8 +21,8 @@ const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
 /// twice for the same program will fail because the account already exists.
 #[derive(Accounts)]
 pub struct InitializeConfigAccountConstraints {
-    #[account(mut, init, payer = payer, address = ConfigPda::seeds())]
-    pub config: Account<Config>,
+    #[account(init(payer = payer), seeds())]
+    pub config: Pda<Account<Config>, ConfigPda>,
     /// Admin authority for the AMM. The upgrade authority names it.
     pub admin: UncheckedAccount,
     /// Pays the rent and must be the program's upgrade authority.
@@ -43,7 +40,7 @@ pub fn handle_initialize_config(
     accounts: &mut InitializeConfigAccountConstraints,
     fee: u16,
     admin_share_bps: u16,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // The config can only be created once. It names the admin, who collects
     // a share of every trading fee, and fixes the fee for every pool. Only
     // the wallet that can upgrade the program may create it: that wallet
@@ -51,16 +48,15 @@ pub fn handle_initialize_config(
     // Without this check the first wallet to call would choose the admin and
     // the fees.
     let (program_data_pda, _) =
-        quasar_lang::pda::try_find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID)?;
-    let program_data_view = accounts.program_data.to_account_view();
-    if program_data_view.address() != &program_data_pda {
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    if accounts.program_data.address() != &program_data_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !program_data_view.owned_by(&UPGRADEABLE_LOADER_ID) {
+    if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
         return Err(ProgramError::IllegalOwner);
     }
-    let program_data = program_data_view.try_borrow()?;
-    let payer_address = accounts.payer.to_account_view().address();
+    let program_data = accounts.program_data.data();
+    let payer_address = accounts.payer.address();
     if program_data.len() < UPGRADE_AUTHORITY_END
         || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
         || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
@@ -68,7 +64,6 @@ pub fn handle_initialize_config(
     {
         return Err(AmmError::NotUpgradeAuthority.into());
     }
-    drop(program_data);
 
     require!((fee as u64) < BASIS_POINTS_DIVISOR, AmmError::InvalidFee);
     // `admin_share_bps` is the basis-points slice of the trading fee that
@@ -78,10 +73,10 @@ pub fn handle_initialize_config(
         (admin_share_bps as u64) < BASIS_POINTS_DIVISOR,
         AmmError::AdminShareTooHigh
     );
-    accounts.config.set_inner(ConfigInner {
+    accounts.config.set_inner(&Config {
         admin: *accounts.admin.address(),
         fee,
         admin_share_bps,
-    });
+    })?;
     Ok(())
 }

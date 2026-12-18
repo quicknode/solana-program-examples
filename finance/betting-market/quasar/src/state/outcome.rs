@@ -13,7 +13,7 @@ pub const MAX_LABEL_LEN: usize = 64;
 /// `open_bets` is the count that does fall).
 ///
 /// PDA: `["outcome", event, index]`.
-#[account(discriminator = 3, set_inner)]
+#[account(discriminator = 3)]
 #[seeds(b"outcome", event: Address, index: u8)]
 pub struct Outcome {
     pub event: Address,
@@ -22,17 +22,9 @@ pub struct Outcome {
     pub bet_count: u64,
     pub bump: u8,
     pub label_len: u8,
-    pub label: [u8; MAX_LABEL_LEN],
+    // The IDL build takes only a literal array length: this is
+    // `MAX_LABEL_LEN`, which the assertion below holds to 64.
+    pub label: [u8; 64],
 }
 
-pub fn snapshot_outcome(outcome: &Account<Outcome>) -> OutcomeInner {
-    OutcomeInner {
-        event: outcome.event,
-        index: outcome.index,
-        total_amount: u64::from(outcome.total_amount),
-        bet_count: u64::from(outcome.bet_count),
-        bump: outcome.bump,
-        label_len: outcome.label_len,
-        label: outcome.label,
-    }
-}
+const _: () = assert!(MAX_LABEL_LEN == 64);

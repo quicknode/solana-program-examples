@@ -1,6 +1,6 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-//! Quasar port of the prop-amm example. The design, math, and behaviour match
+//! Quasar port of the prop-amm example. The design, math, and behavior match
 //! the Anchor sibling at `finance/prop-amm/anchor`; see its README for the
 //! full walkthrough. This file wires up the program; the per-instruction logic
 //! lives in `instructions/`.
@@ -11,10 +11,11 @@ mod constants;
 pub mod instructions;
 mod last_restart;
 pub mod state;
-#[cfg(test)]
-mod tests;
+mod token_calls;
 
-use instructions::*;
+use instructions::{
+    CloseMarket, DepositInventory, InitializeMarket, SetQuote, Swap, WithdrawInventory,
+};
 
 declare_id!("FPTx81bSwghfrwzaQpgmKPw1TnajK66wif1cQyev4GdD");
 
@@ -28,63 +29,96 @@ pub struct BaseVaultPda;
 #[seeds(b"quote_vault", market: Address)]
 pub struct QuoteVaultPda;
 
+/// The `initialize_market` instruction's data.
+#[derive(InstructionData)]
+pub struct InitializeMarketArgs {
+    pub oracle_scale: u32,
+    pub spread_bps: u16,
+    pub max_confidence_bps: u16,
+}
+
+/// The `deposit_inventory` and `withdraw_inventory` instruction's data: how
+/// many minor units of each token move.
+#[derive(InstructionData)]
+pub struct InventoryArgs {
+    pub base_amount: u64,
+    pub quote_amount: u64,
+}
+
+/// The `set_quote` instruction's data.
+#[derive(InstructionData)]
+pub struct SetQuoteArgs {
+    pub spread_bps: u16,
+    pub paused: u8,
+}
+
+/// The `swap` instruction's data. `direction` is `DIRECTION_BUY_BASE` (0) or
+/// `DIRECTION_SELL_BASE` (1).
+#[derive(InstructionData)]
+pub struct SwapArgs {
+    pub direction: u8,
+    pub amount_in: u64,
+    pub minimum_amount_out: u64,
+}
+
 #[program]
 mod quasar_prop_amm {
     use super::*;
 
-    #[instruction(discriminator = 0)]
-    pub fn initialize_market(
-        ctx: Ctx<InitializeMarket>,
-        oracle_scale: u32,
-        spread_bps: u16,
-        max_confidence_bps: u16,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn initialize_market(mut ctx: Ctx<InitializeMarket, InitializeMarketArgs>) -> Result<()> {
+        let InitializeMarketArgs {
+            oracle_scale,
+            spread_bps,
+            max_confidence_bps,
+        } = ctx.data;
         instructions::handle_initialize_market(
             &mut ctx.accounts,
             oracle_scale,
             spread_bps,
             max_confidence_bps,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 1)]
-    pub fn deposit_inventory(
-        ctx: Ctx<DepositInventory>,
-        base_amount: u64,
-        quote_amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(1)]
+    pub fn deposit_inventory(mut ctx: Ctx<DepositInventory, InventoryArgs>) -> Result<()> {
+        let InventoryArgs {
+            base_amount,
+            quote_amount,
+        } = ctx.data;
         instructions::handle_deposit_inventory(&mut ctx.accounts, base_amount, quote_amount)
     }
 
-    #[instruction(discriminator = 2)]
-    pub fn withdraw_inventory(
-        ctx: Ctx<WithdrawInventory>,
-        base_amount: u64,
-        quote_amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(2)]
+    pub fn withdraw_inventory(mut ctx: Ctx<WithdrawInventory, InventoryArgs>) -> Result<()> {
+        let InventoryArgs {
+            base_amount,
+            quote_amount,
+        } = ctx.data;
         instructions::handle_withdraw_inventory(&mut ctx.accounts, base_amount, quote_amount)
     }
 
-    #[instruction(discriminator = 3)]
-    pub fn set_quote(ctx: Ctx<SetQuote>, spread_bps: u16, paused: u8) -> Result<(), ProgramError> {
+    #[instruction(3)]
+    pub fn set_quote(mut ctx: Ctx<SetQuote, SetQuoteArgs>) -> Result<()> {
+        let SetQuoteArgs { spread_bps, paused } = ctx.data;
         instructions::handle_set_quote(&mut ctx.accounts, spread_bps, paused)
     }
 
-    #[instruction(discriminator = 4)]
-    pub fn swap(
-        ctx: Ctx<Swap>,
-        direction: u8,
-        amount_in: u64,
-        minimum_amount_out: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(4)]
+    pub fn swap(mut ctx: Ctx<Swap, SwapArgs>) -> Result<()> {
+        let SwapArgs {
+            direction,
+            amount_in,
+            minimum_amount_out,
+        } = ctx.data;
         instructions::handle_swap(&mut ctx.accounts, direction, amount_in, minimum_amount_out)
     }
 
     /// Operator closes the market and both vaults, recovering all three
-    /// rents. Refused while either vault holds tokens.
-    #[instruction(discriminator = 5)]
-    pub fn close_market(ctx: Ctx<CloseMarket>) -> Result<(), ProgramError> {
-        instructions::handle_close_market(&mut ctx.accounts)
+    /// rents. Refused while either vault holds tokens. Takes the accounts by
+    /// value: closing a vault consumes its wrapper.
+    #[instruction(5)]
+    pub fn close_market(ctx: Ctx<CloseMarket>) -> Result<()> {
+        instructions::handle_close_market(ctx.accounts)
     }
 }

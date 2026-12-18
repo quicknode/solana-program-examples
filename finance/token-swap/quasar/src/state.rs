@@ -7,7 +7,7 @@ use quasar_lang::prelude::*;
 /// practice (e.g. Phoenix and Raydium ship one program per market/AMM, so the
 /// program-level config is global by construction). Every `PoolConfig`
 /// references this `Config` for fee/admin parameters.
-#[account(discriminator = 100, set_inner)]
+#[account(discriminator = 100)]
 pub struct Config {
     /// Admin authority.
     pub admin: Address,
@@ -38,7 +38,7 @@ pub struct Config {
 /// *virtual* obligation against those balances. LP-facing math (deposit,
 /// withdraw, swap curve) uses `pool_X.amount() - admin_fees_owed_X` so the
 /// admin's owed slice is not counted toward LP yield.
-#[account(discriminator = 101, set_inner)]
+#[account(discriminator = 101)]
 pub struct PoolConfig {
     /// Address of the parent `Config` account this pool belongs to.
     pub config: Address,

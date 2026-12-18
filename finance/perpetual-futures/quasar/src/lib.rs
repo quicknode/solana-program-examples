@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 //! Quasar port of the perpetual-futures example. The design, math, and
 //! behaviour match the Anchor sibling at `finance/perpetual-futures/anchor`; see
@@ -7,14 +7,16 @@
 
 use quasar_lang::prelude::*;
 
-mod constants;
+pub mod constants;
 pub mod instructions;
 mod last_restart;
 pub mod state;
-#[cfg(test)]
-mod tests;
+mod token_calls;
 
-use instructions::*;
+use instructions::{
+    AddLiquidity, ClosePosition, CollectFees, InitializePool, LiquidatePosition, OpenPosition,
+    RemoveLiquidity, UpdatePriceAverage,
+};
 
 declare_id!("GaxH8967GVLxtst2SHCtXxqKQqGxgHyxqYvr9WGe1fmC");
 
@@ -28,26 +30,72 @@ pub struct LpMintPda;
 #[seeds(b"vault", pool: Address)]
 pub struct VaultPda;
 
+/// The `initialize_pool` instruction's data. See `state::Pool` for what each
+/// parameter means.
+#[derive(InstructionData)]
+pub struct InitializePoolArgs {
+    pub oracle_scale: u32,
+    pub funding_rate_per_second: u64,
+    pub open_fee_bps: u16,
+    pub close_fee_bps: u16,
+    pub initial_margin_bps: u16,
+    pub maintenance_margin_bps: u16,
+    pub liquidation_fee_bps: u16,
+    pub max_confidence_bps: u16,
+    pub max_price_deviation_bps: u16,
+    pub insurance_fee_bps: u16,
+    pub profit_warmup_slots: u64,
+}
+
+/// The `add_liquidity` instruction's data.
+#[derive(InstructionData)]
+pub struct AddLiquidityArgs {
+    pub amount: u64,
+    pub minimum_shares_out: u64,
+}
+
+/// The `remove_liquidity` instruction's data.
+#[derive(InstructionData)]
+pub struct RemoveLiquidityArgs {
+    pub shares: u64,
+    pub minimum_amount_out: u64,
+}
+
+/// The `open_position` instruction's data. `side` is `SIDE_LONG` (0) or
+/// `SIDE_SHORT` (1).
+#[derive(InstructionData)]
+pub struct OpenPositionArgs {
+    pub side: u8,
+    pub collateral_amount: u64,
+    pub size: u64,
+    pub acceptable_price: u64,
+}
+
+/// The `close_position` instruction's data.
+#[derive(InstructionData)]
+pub struct ClosePositionArgs {
+    pub minimum_payout: u64,
+}
+
 #[program]
 mod quasar_perpetual_futures {
     use super::*;
 
-    #[instruction(discriminator = 0)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn initialize_pool(
-        ctx: Ctx<InitializePool>,
-        oracle_scale: u32,
-        funding_rate_per_second: u64,
-        open_fee_bps: u16,
-        close_fee_bps: u16,
-        initial_margin_bps: u16,
-        maintenance_margin_bps: u16,
-        liquidation_fee_bps: u16,
-        max_confidence_bps: u16,
-        max_price_deviation_bps: u16,
-        insurance_fee_bps: u16,
-        profit_warmup_slots: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn initialize_pool(mut ctx: Ctx<InitializePool, InitializePoolArgs>) -> Result<()> {
+        let InitializePoolArgs {
+            oracle_scale,
+            funding_rate_per_second,
+            open_fee_bps,
+            close_fee_bps,
+            initial_margin_bps,
+            maintenance_margin_bps,
+            liquidation_fee_bps,
+            max_confidence_bps,
+            max_price_deviation_bps,
+            insurance_fee_bps,
+            profit_warmup_slots,
+        } = ctx.data;
         instructions::handle_initialize_pool(
             &mut ctx.accounts,
             oracle_scale,
@@ -61,72 +109,58 @@ mod quasar_perpetual_futures {
             max_price_deviation_bps,
             insurance_fee_bps,
             profit_warmup_slots,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 1)]
-    pub fn add_liquidity(
-        ctx: Ctx<AddLiquidity>,
-        amount: u64,
-        minimum_shares_out: u64,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_add_liquidity(
-            &mut ctx.accounts,
+    #[instruction(1)]
+    pub fn add_liquidity(mut ctx: Ctx<AddLiquidity, AddLiquidityArgs>) -> Result<()> {
+        let AddLiquidityArgs {
             amount,
             minimum_shares_out,
-            &ctx.bumps,
-        )
+        } = ctx.data;
+        instructions::handle_add_liquidity(&mut ctx.accounts, amount, minimum_shares_out)
     }
 
-    #[instruction(discriminator = 2)]
-    pub fn remove_liquidity(
-        ctx: Ctx<RemoveLiquidity>,
-        shares: u64,
-        minimum_amount_out: u64,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_remove_liquidity(
-            &mut ctx.accounts,
+    #[instruction(2)]
+    pub fn remove_liquidity(mut ctx: Ctx<RemoveLiquidity, RemoveLiquidityArgs>) -> Result<()> {
+        let RemoveLiquidityArgs {
             shares,
             minimum_amount_out,
-            &ctx.bumps,
-        )
+        } = ctx.data;
+        instructions::handle_remove_liquidity(&mut ctx.accounts, shares, minimum_amount_out)
     }
 
-    #[instruction(discriminator = 3)]
-    pub fn open_position(
-        ctx: Ctx<OpenPosition>,
-        side: u8,
-        collateral_amount: u64,
-        size: u64,
-        acceptable_price: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(3)]
+    pub fn open_position(mut ctx: Ctx<OpenPosition, OpenPositionArgs>) -> Result<()> {
+        let OpenPositionArgs {
+            side,
+            collateral_amount,
+            size,
+            acceptable_price,
+        } = ctx.data;
         instructions::handle_open_position(
             &mut ctx.accounts,
             side,
             collateral_amount,
             size,
             acceptable_price,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 4)]
-    pub fn close_position(
-        ctx: Ctx<ClosePosition>,
-        minimum_payout: u64,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_close_position(&mut ctx.accounts, minimum_payout, &ctx.bumps)
+    #[instruction(4)]
+    pub fn close_position(mut ctx: Ctx<ClosePosition, ClosePositionArgs>) -> Result<()> {
+        let ClosePositionArgs { minimum_payout } = ctx.data;
+        instructions::handle_close_position(&mut ctx.accounts, minimum_payout)
     }
 
-    #[instruction(discriminator = 5)]
-    pub fn liquidate_position(ctx: Ctx<LiquidatePosition>) -> Result<(), ProgramError> {
-        instructions::handle_liquidate_position(&mut ctx.accounts, &ctx.bumps)
+    #[instruction(5)]
+    pub fn liquidate_position(mut ctx: Ctx<LiquidatePosition>) -> Result<()> {
+        instructions::handle_liquidate_position(&mut ctx.accounts)
     }
 
-    #[instruction(discriminator = 6)]
-    pub fn collect_fees(ctx: Ctx<CollectFees>) -> Result<(), ProgramError> {
-        instructions::handle_collect_fees(&mut ctx.accounts, &ctx.bumps)
+    #[instruction(6)]
+    pub fn collect_fees(mut ctx: Ctx<CollectFees>) -> Result<()> {
+        instructions::handle_collect_fees(&mut ctx.accounts)
     }
 
     /// Read the oracle, credit the seconds since the previous read to the
@@ -135,8 +169,8 @@ mod quasar_perpetual_futures {
     /// takes the oracle outside the pool's band, anyone can call this
     /// repeatedly as time passes to walk the average toward the new price until
     /// trading resumes.
-    #[instruction(discriminator = 7)]
-    pub fn update_price_average(ctx: Ctx<UpdatePriceAverage>) -> Result<(), ProgramError> {
+    #[instruction(7)]
+    pub fn update_price_average(mut ctx: Ctx<UpdatePriceAverage>) -> Result<()> {
         instructions::handle_update_price_average(&mut ctx.accounts)
     }
 }
