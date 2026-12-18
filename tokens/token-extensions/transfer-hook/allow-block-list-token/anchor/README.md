@@ -16,6 +16,14 @@ See also: [Allow Block List Token overview](../README.md) and the [repository ca
 - Extra account metas
 - List authority
 
+## Who becomes the list authority
+
+`init_config` creates the program's config and records the caller as the list authority, the wallet that decides which wallets are allowed or blocked. The caller must be the program's upgrade authority, the wallet that can replace the program's code. The instruction takes the program's `ProgramData` account, which the loader keeps at the address derived from the program's address, and reads the upgrade authority from it.
+
+If any wallet could call `init_config`, anyone watching for the deploy could call first and control the lists of every token that uses the program. A program with no upgrade authority can never have its config created.
+
+In tests, LiteSVM deploys programs with no upgrade authority, so the tests write one into the `ProgramData` account before calling `init_config`.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/transfer-hook/allow-block-list-token/anchor/`):
