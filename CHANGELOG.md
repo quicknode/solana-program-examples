@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Token swap: only the upgrade authority creates the config
+
+- `initialize_config` in the token swap programs (Anchor v2, Anchor v1, Quasar) took any signer as
+  `payer` and recorded whatever `admin`, fee and admin share that caller passed. The config is
+  created once per program and every pool uses it, so the first wallet to call after a deploy could
+  name itself admin with a fee of up to 99.99% and an admin share of up to 99.99%, for good.
+  `payer` must now be the program's upgrade authority, read from the program's `ProgramData`
+  account. Any other caller gets `NotUpgradeAuthority`.
+- Breaking for clients: `initialize_config` takes a new `program_data` account.
+
 ## [2026-12-18] - PDA mint authority: the READMEs say anyone can mint
 
 - The PDA mint authority READMEs said the program "controls issuance". The mint instruction has no

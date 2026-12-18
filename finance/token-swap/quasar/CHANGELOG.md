@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- `initialize_config` requires `payer` to be the program's upgrade authority, read from the program's `ProgramData` account (new `program_data` account, new error `NotUpgradeAuthority`). Before, any wallet could call it first, name itself admin and set the fee and the admin share for every pool, and the config could never be replaced. `initialize_config_refuses_a_caller_that_is_not_the_upgrade_authority` has Mallory call first with a 99.99% fee: she is refused, then the upgrade authority creates the config.
+
 ## Unreleased (2026-10-05)
 
 ### Changed

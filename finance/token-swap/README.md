@@ -101,6 +101,8 @@ The admin's fees are tracked as *virtual* claims on the existing `pool_a` / `poo
 
 Initializes the singleton `Config` account with the supplied `admin`, `fee`, and `admin_share_bps`. The `Config` PDA is derived from the fixed seed `[b"config"]`, so this can only succeed once per deployed program. Enforces `fee < 10000` and `admin_share_bps < 10000`.
 
+Only the program's upgrade authority can call it. `payer` must sign and must be the upgrade authority stored in the program's `ProgramData` account; any other caller gets `NotUpgradeAuthority`. The config names the admin and fixes the fees for every pool, and it cannot be replaced, so the wallet that creates it is the wallet that already controls the program's code. `admin` can be any address the upgrade authority chooses.
+
 ### `initialize_pool`
 
 Initializes a `PoolConfig` account, an LP mint (`liquidity_provider_mint`) whose mint authority is `pool_config`, and the two pool reserve token accounts (`pool_a`, `pool_b`), the associated token accounts of `pool_config` (with `init_if_needed`, because anyone can work out their addresses and create them first; tokens already in them count toward the reserves), then takes the creator's first deposit: `amount_a` of token A and `amount_b` of token B move from the creator's token accounts into the reserves, and the creator's LP tokens are minted to their LP token account, which the handler also creates. Enforces `mint_a < mint_b` for canonical pool addressing.
@@ -175,7 +177,8 @@ The singleton `Config` account is set once per deployed program. Every pool inhe
 - **Accounts (`InitializeConfigAccounts`):**
   - `config` (PDA, created) - seeds `[b"config"]`; stores `admin`, `fee`, `admin_share_bps`, `bump`
   - `admin` = Alice
-  - `payer` = Alice
+  - `payer` = Alice, who deployed the program and is its upgrade authority
+  - `program_data` - the program's `ProgramData` account, which stores the upgrade authority
   - `system_program`
 - **Args:** `fee = 30` (0.3%), `admin_share_bps = 1667` (Uniswap V2's classic 1/6 default - Alice keeps 1/6 of the trading fee; LPs keep 5/6)
 
