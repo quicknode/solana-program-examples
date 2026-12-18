@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - CPI Guard: one recipient token account per token
+
+- **`cpi_transfer` worked for the first token only.** Both Anchor versions of the CPI Guard example
+  sent tokens to one token account for the whole program, at the seed `"pda"`. A token account
+  holds one token, so the first token transferred fixed the account to its mint and `cpi_transfer`
+  failed for every other token. The recipient token account is now at the seeds `"pda"` and the
+  mint address. Each Anchor version has a test that transfers two tokens. The Quasar version
+  takes the recipient token account from the caller and is unchanged.
+
 ## [2026-12-18] - Transfer SOL: the account being debited must sign
 
 - **`transfer_sol_with_program` took SOL from any account the program owns, with no signature.**

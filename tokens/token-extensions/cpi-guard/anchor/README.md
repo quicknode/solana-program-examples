@@ -15,6 +15,12 @@ See also: the [repository catalog](../../../../README.md).
 - CPI Guard extension
 - Transfer restrictions in CPI
 
+## One recipient token account per token
+
+`cpi_transfer` sends one token to a token account the program controls, at the address derived
+from the seeds `"pda"` and the token's mint address. A token account holds one token only, so each
+token has its own, and `cpi_transfer` works for any number of tokens.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/cpi-guard/anchor/`):
