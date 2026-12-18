@@ -10,4 +10,7 @@ pub enum TransferError {
 
     #[msg("The transfer switch does not belong to the wallet that owns the tokens")]
     SwitchNotForTokenOwner,
+
+    #[msg("Only the program's upgrade authority can set the first admin")]
+    NotUpgradeAuthority,
 }

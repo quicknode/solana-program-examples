@@ -25,6 +25,33 @@ fn pdas() -> (Pubkey, Pubkey, Pubkey) {
     (admin_config, meta_list, wallet_switch)
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    let program_id: Pubkey = crate::ID.into();
+    Pubkey::find_program_address(&[program_id.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
 fn hook_instruction(meta_list: Pubkey, wallet_switch: Pubkey) -> TransferHookInstruction {
     TransferHookInstruction {
         source_token_account: SOURCE_TOKEN,
@@ -45,10 +72,12 @@ fn transfer_switch_gates_transfers_per_wallet(test: &mut Test) {
     let (admin_config, meta_list, wallet_switch) = pdas();
 
     // 1. Configure admin: the first caller installs NEW_ADMIN as the admin.
+    add_program_data(test, ADMIN);
     test.send(ConfigureAdminInstruction {
         admin: ADMIN,
         new_admin: NEW_ADMIN,
         admin_config,
+        program_data: program_data_address(),
     })
     .succeeds();
 
@@ -106,10 +135,12 @@ fn switch_refuses_an_admin_config_that_is_not_the_admin_config_account(test: &mu
     let program_id: Pubkey = crate::ID.into();
     let (mallory_switch, _) = Pubkey::find_program_address(&[MALLORY.as_ref()], &program_id);
 
+    add_program_data(test, ADMIN);
     test.send(ConfigureAdminInstruction {
         admin: ADMIN,
         new_admin: NEW_ADMIN,
         admin_config,
+        program_data: program_data_address(),
     })
     .succeeds();
     test.send(InitializeExtraAccountMetasListInstruction {
@@ -169,10 +200,12 @@ fn hook_refuses_a_delegate_when_the_token_owner_switch_is_off(test: &mut Test) {
     let program_id: Pubkey = crate::ID.into();
     let (delegate_switch, _) = Pubkey::find_program_address(&[DELEGATE.as_ref()], &program_id);
 
+    add_program_data(test, ADMIN);
     test.send(ConfigureAdminInstruction {
         admin: ADMIN,
         new_admin: NEW_ADMIN,
         admin_config,
+        program_data: program_data_address(),
     })
     .succeeds();
     test.send(InitializeExtraAccountMetasListInstruction {
@@ -231,6 +264,63 @@ fn hook_refuses_a_delegate_when_the_token_owner_switch_is_off(test: &mut Test) {
     test.send(TransferHookInstruction {
         wallet: DELEGATE,
         ..hook_instruction(meta_list, wallet_switch)
+    })
+    .succeeds();
+}
+
+/// ADMIN deployed the program, so it is the program's upgrade authority.
+/// Before it has named an admin, Mallory calls `configure_admin` to name her
+/// second wallet. If the first caller could name the admin, Mallory would
+/// control every wallet's switch. Only the upgrade authority may name the
+/// first admin.
+#[quasar_test]
+fn configure_admin_refuses_a_first_caller_that_is_not_the_upgrade_authority(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([9; 32]);
+    const MALLORY_SECOND_WALLET: Pubkey = Pubkey::new_from_array([10; 32]);
+
+    test.add(Wallet::new().at(ADMIN));
+    test.add(Wallet::new().at(NEW_ADMIN));
+    test.add(Wallet::new().at(MALLORY));
+    test.add(Wallet::new().at(MALLORY_SECOND_WALLET));
+    let (admin_config, _, wallet_switch) = pdas();
+    add_program_data(test, ADMIN);
+
+    test.send(ConfigureAdminInstruction {
+        admin: MALLORY,
+        new_admin: MALLORY_SECOND_WALLET,
+        admin_config,
+        program_data: program_data_address(),
+    })
+    .fails(ProgramError::IncorrectAuthority);
+    assert!(
+        test.account(admin_config).is_none(),
+        "Mallory created the admin config"
+    );
+
+    // The upgrade authority names NEW_ADMIN as admin.
+    test.send(ConfigureAdminInstruction {
+        admin: ADMIN,
+        new_admin: NEW_ADMIN,
+        admin_config,
+        program_data: program_data_address(),
+    })
+    .succeeds();
+
+    // Mallory's second wallet cannot turn a switch on, and the admin can.
+    test.send(SwitchInstruction {
+        admin: MALLORY_SECOND_WALLET,
+        wallet: WALLET,
+        admin_config,
+        wallet_switch,
+        on: 1,
+    })
+    .fails(ProgramError::Runtime("IllegalOwner".to_string()));
+    test.send(SwitchInstruction {
+        admin: NEW_ADMIN,
+        wallet: WALLET,
+        admin_config,
+        wallet_switch,
+        on: 1,
     })
     .succeeds();
 }
