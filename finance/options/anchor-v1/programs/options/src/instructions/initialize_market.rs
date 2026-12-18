@@ -6,11 +6,17 @@ use crate::constants::{
 };
 use crate::errors::OptionsError;
 use crate::state::Market;
+use crate::transfer_fee::require_no_transfer_fee;
 
 pub fn handle_initialize_market(
     context: Context<InitializeMarketAccountConstraints>,
     fee_bps: u16,
 ) -> Result<()> {
+    // The market records the amounts sent to its vaults, so a token that
+    // keeps a fee from every transfer cannot be either of its two tokens.
+    require_no_transfer_fee(&context.accounts.underlying_mint.to_account_info())?;
+    require_no_transfer_fee(&context.accounts.quote_mint.to_account_info())?;
+
     // Options on a token settled in the same token are meaningless.
     require_keys_neq!(
         context.accounts.underlying_mint.key(),

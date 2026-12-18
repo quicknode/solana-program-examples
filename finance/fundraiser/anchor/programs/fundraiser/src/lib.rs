@@ -6,6 +6,7 @@ mod constants;
 mod error;
 mod instructions;
 mod state;
+mod transfer_fee;
 
 pub use constants::*;
 pub use error::*;

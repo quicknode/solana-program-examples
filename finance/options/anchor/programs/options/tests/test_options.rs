@@ -1474,6 +1474,164 @@ fn test_initialize_market_rejects_the_same_mint_on_both_sides() {
     );
 }
 
+/// The Token Extensions Program.
+fn token_extensions_program_id() -> Address {
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        .parse()
+        .unwrap()
+}
+
+/// Writes a token made with the Token Extensions Program into the test
+/// validator and returns its address. With `transfer_fee_basis_points` set,
+/// the token has the transfer fee extension charging that fee; with `None` it
+/// has no extensions.
+///
+/// The account is laid out as the token program stores it: the 82-byte base
+/// (mint authority, supply, decimals, initialized flag, no freeze authority),
+/// padding up to 165 bytes, one account-type byte (1 = mint), then the
+/// extension as a 2-byte type (1 = transfer fee config), a 2-byte length (108)
+/// and the config: two empty authorities, the withheld amount, and the older
+/// and newer fee, each an epoch, a maximum fee and the fee in basis points.
+fn add_token_extensions_mint(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    mint_authority: &Address,
+    decimals: u8,
+    transfer_fee_basis_points: Option<u16>,
+) -> Address {
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(mint_authority.as_ref());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(decimals);
+    data.push(1);
+    data.extend_from_slice(&[0u8; 36]);
+    if let Some(basis_points) = transfer_fee_basis_points {
+        data.resize(165, 0);
+        data.push(1);
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&108u16.to_le_bytes());
+        data.extend_from_slice(&[0u8; 72]);
+        for _ in 0..2 {
+            data.extend_from_slice(&0u64.to_le_bytes());
+            data.extend_from_slice(&u64::MAX.to_le_bytes());
+            data.extend_from_slice(&basis_points.to_le_bytes());
+        }
+    }
+    let mint = Keypair::new().pubkey();
+    write_token_extensions_account(svm, funded_account, mint, data);
+    mint
+}
+
+/// Stores `data` at `address` as an account the Token Extensions Program
+/// owns. `funded_account` is any existing wallet: its account is copied so
+/// the new one starts with enough SOL to be rent exempt.
+fn write_token_extensions_account(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    address: Address,
+    data: Vec<u8>,
+) {
+    let mut account = svm
+        .get_account(funded_account)
+        .expect("funded account exists");
+    account.data = data;
+    account.owner = token_extensions_program_id();
+    account.executable = false;
+    svm.set_account(address, account).unwrap();
+}
+
+/// Tries to open a market for two Token Extensions tokens, the underlying of
+/// which charges `transfer_fee_basis_points` on every transfer when that is
+/// set. Returns the test validator, the market's address and the result of
+/// `initialize_market`.
+fn initialize_market_with_token_extensions_tokens(
+    transfer_fee_basis_points: Option<u16>,
+) -> (LiteSVM, Address, Result<(), String>) {
+    let mut svm = anchor_v2_testing::svm();
+    svm.add_program(
+        options::id(),
+        include_bytes!("../../../target/deploy/options.so"),
+    )
+    .unwrap();
+
+    let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let underlying_mint = add_token_extensions_mint(
+        &mut svm,
+        &admin.pubkey(),
+        &admin.pubkey(),
+        NVDAX_DECIMALS,
+        transfer_fee_basis_points,
+    );
+    let quote_mint = add_token_extensions_mint(
+        &mut svm,
+        &admin.pubkey(),
+        &admin.pubkey(),
+        USDC_DECIMALS,
+        None,
+    );
+
+    let market = Address::find_program_address(
+        &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
+        &options::id(),
+    )
+    .0;
+    let underlying_vault =
+        Address::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id()).0;
+    let quote_vault =
+        Address::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
+
+    // One token program serves both vaults, so both tokens are Token
+    // Extensions tokens.
+    let initialize_market = Instruction::new_with_bytes(
+        options::id(),
+        &options::instruction::InitializeMarket { fee_bps: FEE_BPS }.data(),
+        options::accounts::InitializeMarketAccountConstraints {
+            admin: admin.pubkey(),
+            market,
+            underlying_mint,
+            quote_mint,
+            underlying_vault,
+            quote_vault,
+            token_program: token_extensions_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_market],
+        &[&admin],
+        &admin.pubkey(),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|error| format!("{error:?}"));
+    (svm, market, result)
+}
+
+/// A token with the transfer fee extension keeps part of every transfer, so a
+/// vault would receive less than the market records. With a 1% fee on the
+/// underlying, a writer posting 5 NVDAx (500,000,000 minor units) as the
+/// collateral of a call would put 495,000,000 in the vault while the market
+/// records 500,000,000 owed, and the holder who exercised could not be paid
+/// in full. The market refuses the token when it is opened.
+#[test]
+fn test_initialize_market_refuses_a_token_with_a_transfer_fee() {
+    let (svm, market, result) = initialize_market_with_token_extensions_tokens(Some(100));
+    assert_fails_with(result, OptionsError::TransferFeeNotSupported);
+    assert!(svm.get_account(&market).is_none(), "the market was created");
+}
+
+/// A Token Extensions token without the transfer fee extension is accepted:
+/// the vaults receive what is sent to them.
+#[test]
+fn test_initialize_market_accepts_a_token_extensions_token_without_a_transfer_fee() {
+    let (svm, market, result) = initialize_market_with_token_extensions_tokens(None);
+    result.expect("a market opens for Token Extensions tokens with no transfer fee");
+    assert!(svm.get_account(&market).is_some(), "the market exists");
+}
+
 /// A venue run at cost is a valid choice: with a zero fee the writer
 /// receives the whole premium in one transfer, and `buy_option` makes no
 /// fee transfer at all rather than one for zero.

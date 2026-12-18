@@ -4,7 +4,9 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount, TokenInterface},
 };
 
-use crate::{state::Fundraiser, FundraiserError, MIN_AMOUNT_TO_RAISE};
+use crate::{
+    state::Fundraiser, transfer_fee::require_no_transfer_fee, FundraiserError, MIN_AMOUNT_TO_RAISE,
+};
 
 #[derive(Accounts)]
 pub struct InitializeFundraiserAccountConstraints<'info> {
@@ -53,6 +55,10 @@ pub fn handle_initialize_fundraiser(
     duration: u16,
     bumps: &InitializeFundraiserAccountConstraintsBumps,
 ) -> Result<()> {
+    // The fundraiser records the amounts contributors send, so a token that
+    // keeps a fee from every transfer cannot be the token it raises.
+    require_no_transfer_fee(&accounts.mint_to_raise.to_account_info())?;
+
     // The target must be at least MIN_AMOUNT_TO_RAISE major units, expressed
     // in minor units: MIN_AMOUNT_TO_RAISE * 10^decimals.
     let one_major_unit = 10_u64

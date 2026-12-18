@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18
+
+- `initialize_market` refuses a token with the Token Extensions transfer fee extension (new error `TransferFeeNotSupported`). The program accepted any Token Extensions token, and with a transfer fee a vault receives less than the amount the program records, so its records would exceed what it holds. `initialize_market` now fails when either token has the extension. Tested by `test_initialize_market_refuses_a_token_with_a_transfer_fee`; a Token Extensions token without the extension is still accepted.
+
 ## Unreleased, 2026-10-07
 
 `buy_option` takes an `OptionTerms` argument, the terms the buyer read from

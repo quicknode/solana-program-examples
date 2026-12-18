@@ -84,4 +84,10 @@ pub enum ErrorCode {
 
     #[msg("MarketUser still has open orders or an unsettled balance")]
     MarketUserNotClosable,
+
+    // Returned by `initialize_market` when the base or quote token has the
+    // Token Extensions transfer fee extension. The market records the amounts
+    // sent, and a transfer fee would leave its vaults holding less than that.
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

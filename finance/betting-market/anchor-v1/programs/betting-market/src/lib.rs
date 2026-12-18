@@ -1,6 +1,7 @@
 pub mod error;
 pub mod instructions;
 pub mod state;
+mod transfer_fee;
 
 use anchor_lang::prelude::*;
 

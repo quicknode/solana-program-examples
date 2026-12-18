@@ -34,4 +34,10 @@ pub enum OptionsError {
 
     #[msg("Option terms differ from the terms the buyer agreed to")]
     OptionTermsChanged,
+
+    // Returned by `initialize_market` when either token has the Token
+    // Extensions transfer fee extension. The market records the amounts sent,
+    // and a transfer fee would leave its vaults holding less than that.
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

@@ -6,6 +6,7 @@ use crate::errors::ErrorCode;
 use crate::state::{
     Market, OrderBook, BASE_VAULT_SEED, FEE_VAULT_SEED, MARKET_SEED, QUOTE_VAULT_SEED,
 };
+use crate::transfer_fee::require_no_transfer_fee;
 
 // Basis points are hundredths of a percent; 10000 bps == 100%. Fees above 100%
 // would be nonsensical, so we cap here.
@@ -19,6 +20,11 @@ pub fn handle_initialize_market(
     quote_lot_size: u64,
     min_order_size: u64,
 ) -> Result<()> {
+    // The market records the amounts sent to its vaults, so a token that
+    // keeps a fee from every transfer cannot be its base or quote token.
+    require_no_transfer_fee(context.accounts.base_mint.account())?;
+    require_no_transfer_fee(context.accounts.quote_mint.account())?;
+
     require!(tick_size > 0, ErrorCode::InvalidTickSize);
     require!(base_lot_size > 0, ErrorCode::InvalidBaseLotSize);
     require!(quote_lot_size > 0, ErrorCode::InvalidQuoteLotSize);

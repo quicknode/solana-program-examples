@@ -9,6 +9,7 @@ pub mod contract_math;
 pub mod errors;
 pub mod instructions;
 pub mod state;
+mod transfer_fee;
 
 use instructions::*;
 
