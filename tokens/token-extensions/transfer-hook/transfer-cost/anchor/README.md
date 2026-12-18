@@ -37,6 +37,9 @@ token's counter, and the hook adds to it on each transfer of that token. Any num
 use one deployed copy of the program, and a transfer of one token does not change another token's
 count.
 
+The count is a `u64`, so it cannot fill up in practice. The hook fails if adding one would overflow
+the count, so a count that could fill up would stop every transfer of the token.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/transfer-hook/transfer-cost/anchor/`):

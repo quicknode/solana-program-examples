@@ -37,6 +37,8 @@ pub enum TransferError {
     IsNotCurrentlyTransferring,
     #[msg("The mint's transfer hook is not this program")]
     MintDoesNotUseThisHook,
+    #[msg("The transfer counter would overflow")]
+    CounterOverflow,
 }
 
 #[program]
@@ -175,7 +177,10 @@ pub fn handle_extra_account_metas_count() -> usize {
 #[account]
 #[derive(InitSpace)]
 pub struct CounterAccount {
-    pub counter: u8,
+    /// How many times the token has been transferred. A `u64` cannot fill
+    /// up in practice. A one-byte count would reach 255, and the hook would
+    /// then fail on every transfer.
+    pub counter: u64,
     /// Canonical bump for this PDA.
     pub bump: u8,
 }

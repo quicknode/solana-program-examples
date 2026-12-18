@@ -75,10 +75,11 @@ fn initialize_then_hook_increments_the_transfer_counter(test: &mut Test) {
     })
     .succeeds();
 
-    // Layout is [8-byte header][u8 counter]; the byte offset is the point of
+    // Layout is [8-byte header][u64 counter]; the byte offset is the point of
     // this program, so check the byte directly.
     let account = test.account(counter).expect("counter missing");
-    assert_eq!(account.data[8], 1, "counter should be 1");
+    let count = u64::from_le_bytes(account.data[8..16].try_into().unwrap());
+    assert_eq!(count, 1, "counter should be 1");
 }
 
 /// Mallory calls the hook directly and passes the mint's ExtraAccountMetaList
@@ -189,8 +190,52 @@ fn hook_refuses_a_call_outside_a_transfer(test: &mut Test) {
     .fails_with(crate::TransferError::IsNotCurrentlyTransferring);
 
     assert_eq!(
-        test.account(counter).unwrap().data[8],
+        u64::from_le_bytes(
+            test.account(counter).unwrap().data[8..16]
+                .try_into()
+                .unwrap()
+        ),
         0,
         "a direct call was counted as a transfer"
+    );
+}
+
+/// The counter used to be one byte. After 255 transfers of a token the next
+/// transfer made the count overflow, the hook failed, and the token could not
+/// be transferred again by anyone. Here the count already stands at 255 and
+/// the hook runs for one more transfer.
+#[quasar_test]
+fn hook_still_runs_after_255_transfers(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let (meta_list, counter) = pdas();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list,
+        mint: MINT,
+        counter_account: counter,
+    })
+    .succeeds();
+
+    // The count follows the 8-byte header, lowest byte first.
+    let mut account = test.account(counter).unwrap();
+    account.data[8] = 255;
+    test.set_account(account);
+
+    add_source_token(test, OWNER, true);
+    test.send(TransferHookInstruction {
+        source_token: SOURCE_TOKEN,
+        mint: MINT,
+        destination_token: DESTINATION_TOKEN,
+        owner: OWNER,
+        extra_account_meta_list: meta_list,
+        counter_account: counter,
+        amount: 25,
+    })
+    .succeeds();
+
+    let account = test.account(counter).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(account.data[8..16].try_into().unwrap()),
+        256
     );
 }

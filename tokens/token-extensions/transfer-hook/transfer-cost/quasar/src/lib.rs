@@ -119,8 +119,10 @@ fn handle_initialize_extra_account_meta_list(
     data[49] = 0;
     data[50] = 1; // writable
 
-    // Create counter PDA: 1 byte for counter (u8)
-    let counter_size: u64 = 9; // 8 discriminator + 1 counter
+    // Create counter PDA: an 8-byte header, then the count as a u64. A
+    // one-byte count would reach 255, and the hook would then fail on every
+    // transfer.
+    let counter_size: u64 = 16;
     let counter_lamports = Rent::get()?.try_minimum_balance(counter_size as usize)?;
 
     let (counter_pda, counter_bump) = quasar_lang::pda::try_find_program_address(
@@ -207,15 +209,16 @@ fn handle_transfer_hook(
     };
     let mut data = view.try_borrow_mut()?;
 
-    if data.len() < 9 {
+    if data.len() < 16 {
         return Err(ProgramError::AccountDataTooSmall);
     }
 
-    let counter = data[8];
-    let new_counter = counter
+    let mut counter_bytes = [0u8; 8];
+    counter_bytes.copy_from_slice(&data[8..16]);
+    let new_counter = u64::from_le_bytes(counter_bytes)
         .checked_add(1)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-    data[8] = new_counter;
+    data[8..16].copy_from_slice(&new_counter.to_le_bytes());
 
     // In the full Anchor version, this would also:
     // 1. Transfer WSOL from sender's ATA to delegate's ATA
