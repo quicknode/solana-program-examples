@@ -5,10 +5,10 @@ use {
             apply_haircut, basis_points_of, credit_fee, err, error, haircut_ratio,
             position_funding, position_pnl, refresh_price_and_funding_within_band,
         },
-        state::{Pool, Position},
+        state::{Pool, Position, PositionView},
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
-    quasar_lang::{prelude::*, sysvars::clock::Clock},
+    quasar_lang::{error::Error, prelude::*},
     quasar_spl::prelude::*,
 };
 
@@ -18,37 +18,38 @@ pub struct ClosePosition {
     pub owner: Signer,
     #[account(
         mut,
-        address = Pool::seeds(collateral_mint.address(), oracle_feed.address()),
+        seeds(collateral_mint, oracle_feed, bump = pool.bump()),
         has_one(custody_vault),
     )]
-    pub pool: Account<Pool>,
+    pub pool: Pda<Account<Pool>>,
+    // The stored `owner` is checked with `check(..)` rather than
+    // `has_one(owner)`: Quasar 0.2.0's `has_one(owner)` calls
+    // `position.owner()`, which resolves to `Wrapper::owner`, the program that
+    // owns the account, not the stored field. The check fails with the same
+    // `HasOne` error.
     #[account(
         mut,
-        has_one(owner),
-        address = Position::seeds(pool.address(), owner.address()),
-        close(dest = owner),
+        check(PositionView::owner(&position) == owner.address() @ Error::HasOne),
+        seeds(pool, owner, bump = position.bump()),
+        close(to = owner),
     )]
-    pub position: Account<Position>,
+    pub position: Pda<Account<Position>>,
     /// CHECK: bound to the pool via its seeds.
     pub oracle_feed: UncheckedAccount,
-    pub collateral_mint: Account<Mint>,
+    pub collateral_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub custody_vault: Account<Token>,
+    pub custody_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub trader_collateral: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub trader_collateral: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
     pub clock: Sysvar<Clock>,
 }
 
 #[inline(always)]
-pub fn handle_close_position(
-    accounts: &mut ClosePosition,
-    minimum_payout: u64,
-    bumps: &ClosePositionBumps,
-) -> Result<(), ProgramError> {
-    let slot = accounts.clock.slot.get();
-    let unix_timestamp = accounts.clock.unix_timestamp.get();
+pub fn handle_close_position(accounts: &mut ClosePosition, minimum_payout: u64) -> Result<()> {
+    let slot = accounts.clock.slot();
+    let unix_timestamp = accounts.clock.unix_timestamp();
     let price = refresh_price_and_funding_within_band(
         &mut accounts.pool,
         &accounts.oracle_feed,
@@ -56,13 +57,13 @@ pub fn handle_close_position(
         unix_timestamp,
     )?;
 
-    let side = accounts.position.side;
-    let size = accounts.position.size.get();
-    let entry_price = accounts.position.entry_price.get();
-    let collateral = accounts.position.collateral.get();
-    let size_scaled = accounts.position.size_scaled.get();
-    let entry_funding = accounts.position.entry_funding.get();
-    let entry_slot = accounts.position.entry_slot.get();
+    let side = accounts.position.side();
+    let size = accounts.position.size();
+    let entry_price = accounts.position.entry_price();
+    let collateral = accounts.position.collateral();
+    let size_scaled = accounts.position.size_scaled();
+    let entry_funding = accounts.position.entry_funding();
+    let entry_slot = accounts.position.entry_slot();
 
     let pnl = position_pnl(side, size, entry_price, price)?;
     // The haircut is computed while this position is still in the per-side
@@ -76,14 +77,14 @@ pub fn handle_close_position(
         side,
         size,
         entry_funding,
-        accounts.pool.cumulative_funding.get(),
+        accounts.pool.cumulative_funding(),
     )?;
     // A profit is paid only once the position has been open for the pool's
     // warm-up, and then only the haircut fraction of it. A loss settles in
     // full, at any time.
     let realized_pnl = if pnl > 0 {
         let matured_at = entry_slot
-            .checked_add(accounts.pool.profit_warmup_slots.get())
+            .checked_add(accounts.pool.profit_warmup_slots())
             .ok_or(ProgramError::ArithmeticOverflow)?;
         if slot < matured_at {
             return Err(err(error::PROFIT_NOT_MATURED));
@@ -98,7 +99,7 @@ pub fn handle_close_position(
         .checked_sub(funding)
         .ok_or(ProgramError::ArithmeticOverflow)?;
 
-    let close_fee = basis_points_of(size, accounts.pool.close_fee_bps.get())?;
+    let close_fee = basis_points_of(size, accounts.pool.close_fee_bps())?;
     let payout = equity
         .checked_sub(close_fee as i128)
         .ok_or(ProgramError::ArithmeticOverflow)?;
@@ -114,11 +115,10 @@ pub fn handle_close_position(
 
     let new_total_collateral = accounts
         .pool
-        .total_collateral
-        .get()
+        .total_collateral()
         .checked_sub(collateral)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-    accounts.pool.total_collateral.set(new_total_collateral);
+    accounts.pool.set_total_collateral(new_total_collateral)?;
 
     // Liquidity providers are the counterparty: they pay the trader's
     // haircut profit and receive their loss, and collect the funding the
@@ -129,7 +129,7 @@ pub fn handle_close_position(
     let liquidity_delta = funding
         .checked_sub(realized_pnl)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-    let new_liquidity = (accounts.pool.liquidity.get() as i128)
+    let new_liquidity = (accounts.pool.liquidity() as i128)
         .checked_add(liquidity_delta)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     if new_liquidity < 0 {
@@ -137,39 +137,31 @@ pub fn handle_close_position(
             .map_err(|_| ProgramError::ArithmeticOverflow)?;
         let new_insurance_fund = accounts
             .pool
-            .insurance_fund
-            .get()
+            .insurance_fund()
             .checked_sub(shortfall)
             .ok_or_else(|| err(error::POOL_INSOLVENT))?;
-        accounts.pool.insurance_fund.set(new_insurance_fund);
-        accounts.pool.liquidity.set(0);
+        accounts.pool.set_insurance_fund(new_insurance_fund)?;
+        accounts.pool.set_liquidity(0)?;
     } else {
-        accounts
-            .pool
-            .liquidity
-            .set(u64::try_from(new_liquidity).map_err(|_| ProgramError::ArithmeticOverflow)?);
+        accounts.pool.set_liquidity(
+            u64::try_from(new_liquidity).map_err(|_| ProgramError::ArithmeticOverflow)?,
+        )?;
     }
     credit_fee(&mut accounts.pool, close_fee)?;
 
     // The pool signs the CPI below with its own seeds.
-    let bump = [bumps.pool];
-    let seeds: &[Seed] = &[
-        Seed::from(b"pool".as_ref()),
-        Seed::from(accounts.collateral_mint.address().as_ref()),
-        Seed::from(accounts.oracle_feed.address().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.custody_vault,
-            &accounts.collateral_mint,
-            &accounts.trader_collateral,
-            &accounts.pool,
-            payout,
-            accounts.collateral_mint.decimals(),
-        )
-        .invoke_signed(seeds)?;
+    let signer = accounts.pool.signer();
+    let decimals = accounts.collateral_mint.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.custody_vault,
+        &accounts.collateral_mint,
+        &mut accounts.trader_collateral,
+        &accounts.pool,
+        payout,
+        decimals,
+    )
+    .invoke_signed(&signer)?;
 
     Ok(())
 }
@@ -180,33 +172,29 @@ pub fn remove_open_interest(
     side: u8,
     size: u64,
     size_scaled: u128,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     if side == SIDE_LONG {
         let long_size = pool
-            .long_size
-            .get()
+            .long_size()
             .checked_sub(size as u128)
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        pool.long_size.set(long_size);
+        pool.set_long_size(long_size)?;
         let long_scaled = pool
-            .long_size_scaled
-            .get()
+            .long_size_scaled()
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        pool.long_size_scaled.set(long_scaled);
+        pool.set_long_size_scaled(long_scaled)?;
     } else {
         let short_size = pool
-            .short_size
-            .get()
+            .short_size()
             .checked_sub(size as u128)
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        pool.short_size.set(short_size);
+        pool.set_short_size(short_size)?;
         let short_scaled = pool
-            .short_size_scaled
-            .get()
+            .short_size_scaled()
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        pool.short_size_scaled.set(short_scaled);
+        pool.set_short_size_scaled(short_scaled)?;
     }
     Ok(())
 }

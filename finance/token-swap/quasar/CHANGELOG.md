@@ -4,6 +4,14 @@
 
 ### Changed
 
+- Ported to Quasar 0.2.0 (rev `5d6adbb`). Instruction numbers, account order, account layouts, seeds and program ID are unchanged.
+  - Instruction arguments are `#[derive(InstructionData)]` structs read through `ctx.data`, and handlers return `Result<()>`.
+  - PDAs are checked with `seeds(..)` and sign with the bump the check found, so handlers no longer take bumps.
+  - SPL accounts are `InterfaceAccount<Mint>` and `InterfaceAccount<TokenAccount>`, because the 0.2.0 IDL cannot encode `COption<Address>`.
+  - `src/token_calls.rs` builds `TransferChecked`, `InitializeAccount3` and `InitializeMint2` by hand, since `quasar_spl::token` has no such calls. `initialize_pool` creates the LP mint, both reserves and the creator's LP token account in the handler, because 0.2.0's `init(..), mint(..)` and `init(..), token(..)` take no `seeds`. `swap_tokens` reloads both reserves after its transfers before it re-reads them for the invariant check.
+  - Token accounts that `deposit_liquidity`, `withdraw_liquidity` and `swap_tokens` create when missing (`init(idempotent)`) are now marked signer in the IDL, so a client signs for them with their keypairs even when they already exist.
+  - Error codes: `AmmError` variants keep their codes (6000 onward). Passing the same mint as both `mint_a` and `mint_b` now fails with `DuplicateAccount` (3000) instead of `AccountBorrowFailed`.
+  - Tests moved from `src/tests.rs` to `tests/token_swap.rs` on `quasar-test` (Mollusk). All 28 are kept with the same scenarios and assertions.
 - `initialize_config` requires `payer` to be the program's upgrade authority, read from the program's `ProgramData` account (new `program_data` account, new error `NotUpgradeAuthority`). Before, any wallet could call it first, name itself admin and set the fee and the admin share for every pool, and the config could never be replaced. `initialize_config_refuses_a_caller_that_is_not_the_upgrade_authority` has Mallory call first with a 99.99% fee: she is refused, then the upgrade authority creates the config.
 
 ## Unreleased (2026-10-05)

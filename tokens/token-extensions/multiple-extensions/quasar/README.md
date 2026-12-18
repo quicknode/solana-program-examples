@@ -22,10 +22,11 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+Tests in `tests/` run the built program under [Mollusk](https://github.com/anza-xyz/mollusk) through `quasar-test`, with Token-2022 (from `mollusk-svm-programs-token`) loaded alongside it. Build first, so the tests find `target/deploy/`:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
 The test creates the mint and checks its size and the layout of both extensions. No local validator.

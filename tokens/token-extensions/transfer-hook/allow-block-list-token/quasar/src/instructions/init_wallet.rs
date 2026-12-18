@@ -1,10 +1,11 @@
-use quasar_lang::cpi::Seed;
+use quasar_lang::pda::Seeds;
 use quasar_lang::prelude::*;
-use quasar_lang::sysvars::Sysvar;
+use quasar_lang::sysvar::RentSource;
+use solana_msg::sol_log;
 
 use crate::constants::{AB_WALLET_SEED, CONFIG_SEED};
 use crate::errors;
-use crate::state::{read_config_authority, write_ab_wallet, AB_WALLET_SIZE, CONFIG_SIZE};
+use crate::state::{AB_WALLET_SIZE, CONFIG_SIZE, read_config_authority, write_ab_wallet};
 
 #[derive(Accounts)]
 pub struct InitWalletAccountConstraints {
@@ -21,60 +22,45 @@ pub struct InitWalletAccountConstraints {
 pub fn handle_init_wallet(
     accounts: &mut InitWalletAccountConstraints,
     allowed: bool,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // Verify config PDA
-    let (config_pda, _) = quasar_lang::pda::try_find_program_address(&[CONFIG_SEED], &crate::ID)?;
-    if accounts.config.to_account_view().address() != &config_pda {
+    let (config_pda, _) = Seeds::new([CONFIG_SEED]).canonical(&crate::ID)?;
+    if accounts.config.address() != &config_pda {
         return Err(ProgramError::InvalidSeeds);
     }
 
     // Verify authority matches config
-    let config_view = accounts.config.to_account_view();
-    let config_data = config_view.try_borrow()?;
+    let config_data = accounts.config.data();
     if config_data.len() < CONFIG_SIZE as usize {
         return Err(ProgramError::UninitializedAccount);
     }
-    let stored_authority = read_config_authority(&config_data);
-    if stored_authority != accounts.authority.to_account_view().address().as_ref() {
+    let stored_authority = read_config_authority(config_data);
+    if stored_authority != accounts.authority.address().as_ref() {
         return Err(errors::unauthorized());
     }
-    drop(config_data);
 
     // Create ABWallet PDA
-    let wallet_key = accounts.wallet.to_account_view().address();
-    let (ab_wallet_pda, bump) = quasar_lang::pda::try_find_program_address(
-        &[AB_WALLET_SEED, wallet_key.as_ref()],
-        &crate::ID,
-    )?;
-    if accounts.ab_wallet.to_account_view().address() != &ab_wallet_pda {
+    let wallet_key = *accounts.wallet.address();
+    let (ab_wallet_pda, bump) =
+        Seeds::new([AB_WALLET_SEED, wallet_key.as_ref()]).canonical(&crate::ID)?;
+    if accounts.ab_wallet.address() != &ab_wallet_pda {
         return Err(ProgramError::InvalidSeeds);
     }
 
-    let lamports = Rent::get()?.try_minimum_balance(AB_WALLET_SIZE as usize)?;
-    let bump_bytes = [bump];
-    let seeds = [
-        Seed::from(AB_WALLET_SEED),
-        Seed::from(wallet_key.as_ref()),
-        Seed::from(&bump_bytes as &[u8]),
-    ];
-
-    accounts
-        .system_program
-        .create_account(
-            &accounts.authority,
-            &accounts.ab_wallet,
-            lamports,
-            AB_WALLET_SIZE,
-            &crate::ID,
-        )
-        .invoke_signed(&seeds)?;
+    let signer = Seeds::new([AB_WALLET_SEED, wallet_key.as_ref()]).with_bump(bump);
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.authority,
+        &mut accounts.ab_wallet,
+        AB_WALLET_SIZE as usize,
+        &crate::ID,
+        Some(&signer),
+        &RentSource::new(None),
+    )?;
 
     // Write wallet data
-    let view =
-        unsafe { &mut *(&mut accounts.ab_wallet as *mut UncheckedAccount as *mut AccountView) };
-    let mut data = view.try_borrow_mut()?;
-    write_ab_wallet(&mut data, wallet_key, allowed);
+    write_ab_wallet(accounts.ab_wallet.data_mut(), &wallet_key, allowed);
 
-    log("Wallet entry created");
+    sol_log("Wallet entry created");
     Ok(())
 }

@@ -10,13 +10,13 @@ math. This page only covers what differs in the Quasar version.
 
 - **One position per trader per pool.** The Anchor version seeds the position
   PDA by side (`[b"position", pool, owner, side]`) so a trader can hold a long
-  and a short at once. Quasar's `address` constraint can only reference account
-  inputs, not instruction arguments, so the side cannot be a seed; the position
-  PDA is `[b"position", pool, owner]` and the side is stored in the account. A
-  trader therefore holds a single open position per pool here.
+  and a short at once. Here the position PDA is `[b"position", pool, owner]`
+  and the side is stored in the account. A trader therefore holds a single
+  open position per pool here.
 - **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
   Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself and reads it with the same `sol_get_sysvar` syscall.
+  and implements Quasar's `SysvarData` for it, which reads it with the same
+  `sol_get_sysvar` syscall.
   `read_oracle_price` uses it to reject prices published before a cluster
   restart, which slot-based staleness alone cannot catch (a halt passes hours
   of wall-clock time in zero slots).
@@ -29,13 +29,21 @@ math. This page only covers what differs in the Quasar version.
   `PRICE_FEED_NOT_FROM_ORACLE` (23); here that recorded program is the system
   program, and `open_rejects_price_feed_from_another_program` rewrites the
   feed with another owner to show the refusal is on the owner alone.
-- **State writes** use Quasar's zero-copy field accessors (`field.get()` /
-  `field.set()`) and `set_inner`, rather than Anchor's `Account` mutation.
+- **State writes** use Quasar's zero-copy field accessors (`field()` /
+  `set_field(..)`) and `set_inner`, rather than Anchor's `Account` mutation.
+- **Hand-built token calls.** Quasar 0.2.0's `quasar_spl::token` provides
+  `transfer`, `mint_to`, `burn` and `close_account` only, and its
+  `init(..), mint(..)` and `init(..), token(..)` take no `seeds`.
+  `src/token_calls.rs` builds `TransferChecked`, `InitializeAccount3` and
+  `InitializeMint2` by hand, and `initialize_pool` creates the LP mint and the
+  custody vault at their PDAs itself. Token accounts the handlers create when
+  missing are loaded as signers, so a client signs for them with their
+  keypairs.
 
 ## Testing
 
-Tests run in-process with [`quasar-svm`](https://github.com/blueshift-gg/quasar-svm).
-They build the program, set up a collateral mint, oracle feed, and funded
+Tests in `tests/perpetual_futures.rs` run in-process on Mollusk through
+`quasar-test`. They load the compiled program and SPL Token, set up a collateral mint, oracle feed, and funded
 wallets, then exercise:
 
 - pool initialization, including its checks on the initial margin (above the
@@ -65,7 +73,8 @@ wallets, then exercise:
 - the liquidation refund reaching only the trader: `liquidate_position` requires
   `trader_collateral` to be a token account for the collateral token, owned by the
   position's owner, so a liquidator who names an account of their own is
-  refused (`liquidation_refund_must_go_to_the_position_owner`)
+  refused with `quasar-spl`'s `Authority` error
+  (`liquidation_refund_must_go_to_the_position_owner`)
 - every fee and the maintenance requirement rounding up
   (`fees_and_maintenance_requirement_round_up`), and `basis_points_of` at
   its boundaries
@@ -100,13 +109,13 @@ Program errors are `ProgramError::Custom` codes listed in
 `PRICE_OUTSIDE_BAND` (21), `PROFIT_NOT_MATURED` (22) and
 `PRICE_FEED_NOT_FROM_ORACLE` (23) among them.
 `update_price_average` is discriminator 7. `initialize_pool` takes the Anchor
-version's `PoolParameters` fields as separate arguments, ending with
-`insurance_fee_bps` and `profit_warmup_slots`.
+version's `PoolParameters` fields as the fields of `InitializePoolArgs`, ending
+with `insurance_fee_bps` and `profit_warmup_slots`.
 
 ```bash
-cargo build-sbf
-cargo test tests::
+quasar build
+quasar test
 ```
 
-`cargo build-sbf` first, so the tests can load the compiled program from
+`quasar build` first, so the tests can load the compiled program from
 `target/deploy/`.

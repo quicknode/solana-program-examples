@@ -1,24 +1,22 @@
 use quasar_lang::prelude::*;
 use quasar_spl::prelude::*;
 
-use crate::state::{ApprovedAsset, ApprovedAssetInner, Registry};
+use crate::state::{ApprovedAsset, Registry};
 
 #[derive(Accounts)]
 pub struct ApproveAssetAccountConstraints {
     #[account(mut)]
     pub authority: Signer,
 
-    #[account(address = Registry::seeds(authority.address()), has_one(authority))]
-    pub registry: Account<Registry>,
+    #[account(seeds(authority, bump = registry.bump()), has_one(authority))]
+    pub registry: Pda<Account<Registry>>,
 
-    pub asset_mint: Account<Mint>,
+    // Mints are `InterfaceAccount`s: Quasar 0.2.0's IDL build cannot describe
+    // the classic layout's `COption` fields.
+    pub asset_mint: InterfaceAccount<Mint>,
 
-    #[account(
-        init,
-        payer = authority,
-        address = ApprovedAsset::seeds(registry.address(), asset_mint.address()),
-    )]
-    pub approved_asset: Account<ApprovedAsset>,
+    #[account(init(payer = authority), seeds(registry, asset_mint))]
+    pub approved_asset: Pda<Account<ApprovedAsset>>,
 
     pub rent: Sysvar<Rent>,
     pub system_program: Program<SystemProgram>,
@@ -28,13 +26,12 @@ pub struct ApproveAssetAccountConstraints {
 pub fn handle_approve_asset(
     accounts: &mut ApproveAssetAccountConstraints,
     price_feed: Address,
-    bumps: &ApproveAssetAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
-    accounts.approved_asset.set_inner(ApprovedAssetInner {
+) -> Result<()> {
+    let bump = accounts.approved_asset.bump();
+    accounts.approved_asset.set_inner(&ApprovedAsset {
         registry: *accounts.registry.address(),
         mint: *accounts.asset_mint.address(),
         price_feed,
-        bump: bumps.approved_asset,
-    });
-    Ok(())
+        bump,
+    })
 }

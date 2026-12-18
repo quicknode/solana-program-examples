@@ -4,7 +4,7 @@ use quasar_lang::prelude::*;
 /// Anchor sibling's README for what each field means. The `*_owed` counters
 /// (`underlying_owed`, `quote_owed` and `fees_owed`) are the ledger of what each vault owes, asserted
 /// against the vault balances after every transfer.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"market", underlying_mint: Address, quote_mint: Address)]
 pub struct Market {
     pub admin: Address,
@@ -32,7 +32,7 @@ pub struct Market {
 ///
 /// The option stores the two amounts that change hands, so settlement does no
 /// arithmetic.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"option", market: Address, writer: Address, id: u64)]
 pub struct OptionContract {
     pub id: u64,

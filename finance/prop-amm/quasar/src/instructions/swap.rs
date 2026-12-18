@@ -3,9 +3,9 @@ use {
         constants::{DIRECTION_BUY_BASE, DIRECTION_SELL_BASE},
         instructions::shared::{self, err, error},
         state::Market,
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
-    quasar_lang::{prelude::*, sysvars::clock::Clock},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
@@ -14,27 +14,27 @@ pub struct Swap {
     #[account(mut)]
     pub trader: Signer,
     #[account(
-        address = Market::seeds(base_mint.address(), quote_mint.address()),
+        seeds(base_mint, quote_mint, bump = market.bump()),
         has_one(oracle_feed),
         has_one(base_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
+    pub market: Pda<Account<Market>>,
     /// CHECK: bound to the market via `has_one(oracle_feed)`.
     pub oracle_feed: UncheckedAccount,
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub base_vault: Account<Token>,
+    pub base_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     /// The trader's base-token account. Unlike the Anchor sibling (which uses
     /// `init_if_needed`), it must already exist.
     #[account(mut)]
-    pub trader_base: Account<Token>,
+    pub trader_base: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub trader_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub trader_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
     pub clock: Sysvar<Clock>,
 }
 
@@ -48,31 +48,29 @@ pub fn handle_swap(
     direction: u8,
     amount_in: u64,
     minimum_amount_out: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     let market = &accounts.market;
-    // Single-byte fields are plain in the zero-copy view; wider integers go
-    // through `.get()`.
-    if market.paused != 0 {
+    if market.paused() != 0 {
         return Err(err(error::MARKET_PAUSED));
     }
     if amount_in == 0 {
         return Err(err(error::ZERO_AMOUNT));
     }
 
-    let oracle_scale = market.oracle_scale.get();
-    let base_decimals = market.base_decimals;
-    let quote_decimals = market.quote_decimals;
-    let spread_bps = market.spread_bps.get();
+    let oracle_scale = market.oracle_scale();
+    let base_decimals = market.base_decimals();
+    let quote_decimals = market.quote_decimals();
+    let spread_bps = market.spread_bps();
 
     // The feed's owning program, freshness, scale, and confidence are all
     // enforced inside the read.
-    let slot = accounts.clock.slot.get();
+    let slot = accounts.clock.slot();
     let oracle_price = shared::read_oracle_price(
-        accounts.oracle_feed.to_account_view(),
-        &market.price_feed_program,
+        &accounts.oracle_feed,
+        market.price_feed_program(),
         oracle_scale,
         slot,
-        market.max_confidence_bps.get(),
+        market.max_confidence_bps(),
     )?;
 
     let (amount_out, respects_oracle_value) = match direction {
@@ -139,63 +137,55 @@ pub fn handle_swap(
     }
 
     // The market owns both vaults and signs the payout with its own seeds.
-    let bump = [accounts.market.bump];
-    let base_mint = *accounts.base_mint.address();
-    let quote_mint = *accounts.quote_mint.address();
-    let seeds: &[Seed] = &[
-        Seed::from(b"market".as_ref()),
-        Seed::from(base_mint.as_ref()),
-        Seed::from(quote_mint.as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
+    let signer = accounts.market.signer();
 
     // The trader pays in, then the vault pays out, atomically or not at all.
     if direction == DIRECTION_BUY_BASE {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.trader_quote,
-                &accounts.quote_mint,
-                &accounts.quote_vault,
-                &accounts.trader,
-                amount_in,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke()?;
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.base_vault,
-                &accounts.base_mint,
-                &accounts.trader_base,
-                &accounts.market,
-                amount_out,
-                accounts.base_mint.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        let decimals = accounts.quote_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.trader_quote,
+            &accounts.quote_mint,
+            &mut accounts.quote_vault,
+            &accounts.trader,
+            amount_in,
+            decimals,
+        )
+        .invoke()?;
+        let decimals = accounts.base_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.base_vault,
+            &accounts.base_mint,
+            &mut accounts.trader_base,
+            &accounts.market,
+            amount_out,
+            decimals,
+        )
+        .invoke_signed(&signer)?;
     } else {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.trader_base,
-                &accounts.base_mint,
-                &accounts.base_vault,
-                &accounts.trader,
-                amount_in,
-                accounts.base_mint.decimals(),
-            )
-            .invoke()?;
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.quote_vault,
-                &accounts.quote_mint,
-                &accounts.trader_quote,
-                &accounts.market,
-                amount_out,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        let decimals = accounts.base_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.trader_base,
+            &accounts.base_mint,
+            &mut accounts.base_vault,
+            &accounts.trader,
+            amount_in,
+            decimals,
+        )
+        .invoke()?;
+        let decimals = accounts.quote_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.quote_vault,
+            &accounts.quote_mint,
+            &mut accounts.trader_quote,
+            &accounts.market,
+            amount_out,
+            decimals,
+        )
+        .invoke_signed(&signer)?;
     }
 
     Ok(())

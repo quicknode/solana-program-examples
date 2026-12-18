@@ -18,7 +18,8 @@ Quasar version.
   here the tests create both token accounts up front.
 - **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
   Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself and reads it with the same `sol_get_sysvar` syscall.
+  itself and implements Quasar's `SysvarData` for it, which reads it with the
+  same `sol_get_sysvar` syscall.
   `read_oracle_price` uses it to reject prices published before a cluster
   restart, which slot-based staleness alone cannot catch (a halt passes hours
   of wall-clock time in zero slots).
@@ -31,13 +32,19 @@ Quasar version.
   `PRICE_FEED_NOT_FROM_ORACLE` (14); here that recorded program is the system
   program, and `swap_rejects_price_feed_from_another_program` rewrites the
   feed with another owner to show the refusal is on the owner alone.
-- **State writes** use Quasar's zero-copy field accessors (`field.get()` /
-  `field.set()`) and `set_inner`, rather than Anchor's `Account` mutation.
+- **Hand-built token calls.** Quasar 0.2.0's `quasar-spl` has no
+  `transfer_checked` and cannot create a token account at a PDA, so
+  `src/token_calls.rs` builds SPL Token's `TransferChecked` and
+  `InitializeAccount3` calls by hand, and `initialize_market` creates both
+  vaults at their PDAs with `system::create`.
+- **State writes** use Quasar's zero-copy field accessors (`field()` /
+  `set_field(..)`) and `set_inner`, rather than Anchor's `Account` mutation.
 
 ## Testing
 
-Tests run in-process with [`quasar-svm`](https://github.com/blueshift-gg/quasar-svm).
-They build the program, set up both mints (NVDAx with 8 decimals, USDC with
+Tests in `tests/prop_amm.rs` run in-process with the Quasar 0.2.0
+`quasar-test` harness, which loads the built program under Mollusk. They set
+up both mints (NVDAx with 8 decimals, USDC with
 6), an oracle feed at $165, and an operator with funded inventory, then verify
 the quote math to the minor unit in both directions, the exact 1.65 USDC
 round-trip spread, oracle repricing and re-quoting, the operator's full exit,
@@ -54,11 +61,11 @@ rents to the operator, refusing with `INVENTORY_NOT_EMPTY` (15) while either
 vault holds tokens; `close_market_returns_all_three_rents`,
 `close_market_refuses_while_a_vault_holds_tokens` and
 `close_market_rejects_non_operator` test it. Every refusal test
-asserts its error code with `fails_with`: the program's own codes from
-`instructions::shared::error`, and `QuasarError::HasOneMismatch` for the
+asserts its error code with `fails`: the program's own codes from
+`instructions::shared::error`, and Quasar's `Error::HasOne` for the
 `has_one(operator)` constraint that refuses an imposter operator.
 
 ```bash
 quasar build
-cargo test tests::
+quasar test
 ```

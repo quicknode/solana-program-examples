@@ -1,38 +1,35 @@
-use quasar_lang::cpi::Seed;
 use quasar_lang::prelude::*;
 use quasar_spl::prelude::*;
 
 use crate::errors::OrderBookError;
-use crate::state::{Market, MARKET_SEED};
+use crate::state::Market;
+use crate::token_calls::transfer_checked;
 
 /// Drain the market's accumulated taker fees into the authority's token
 /// account. Authority-only - arbitrary callers must not be able to siphon the
 /// fee vault. Transfers the current balance of the fee vault in full.
 #[derive(Accounts)]
 pub struct WithdrawFeesAccountConstraints {
-    #[account(has_one(fee_vault) @ OrderBookError::InvalidFeeVault)]
+    #[account(has_one(fee_vault @ OrderBookError::InvalidFeeVault))]
     pub market: Account<Market>,
 
     #[account(mut)]
-    pub fee_vault: Account<Token>,
+    pub fee_vault: InterfaceAccount<TokenAccount>,
 
     #[account(mut)]
-    pub authority_quote_account: Account<Token>,
+    pub authority_quote_account: InterfaceAccount<TokenAccount>,
 
-    pub quote_mint: Account<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
 
     pub authority: Signer,
 
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
 }
 
 #[inline(always)]
-pub fn handle_withdraw_fees(
-    accounts: &mut WithdrawFeesAccountConstraints,
-) -> Result<(), ProgramError> {
-    require_keys_eq!(
-        *accounts.authority.address(),
-        accounts.market.authority,
+pub fn handle_withdraw_fees(accounts: &mut WithdrawFeesAccountConstraints) -> Result<()> {
+    require!(
+        accounts.authority.address() == accounts.market.authority(),
         OrderBookError::NotMarketAuthority
     );
 
@@ -44,27 +41,21 @@ pub fn handle_withdraw_fees(
         return Ok(());
     }
 
-    let base_mint = accounts.market.base_mint;
-    let quote_mint = accounts.market.quote_mint;
-    let bump = [accounts.market.bump];
-    let seeds = [
-        Seed::from(MARKET_SEED),
-        Seed::from(base_mint.as_ref()),
-        Seed::from(quote_mint.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
+    let base_mint = *accounts.market.base_mint();
+    let quote_mint = *accounts.market.quote_mint();
+    let seeds = Market::seeds(&base_mint, &quote_mint).with_bump(accounts.market.bump());
+    let decimals = accounts.quote_mint.decimals();
 
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.fee_vault,
-            &accounts.quote_mint,
-            &accounts.authority_quote_account,
-            &accounts.market,
-            fee_balance,
-            accounts.quote_mint.decimals,
-        )
-        .invoke_signed(&seeds)?;
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.fee_vault,
+        &accounts.quote_mint,
+        &mut accounts.authority_quote_account,
+        &accounts.market,
+        fee_balance,
+        decimals,
+    )
+    .invoke_signed(&seeds)?;
 
     Ok(())
 }

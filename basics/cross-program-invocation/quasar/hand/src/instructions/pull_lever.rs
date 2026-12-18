@@ -1,9 +1,25 @@
-use quasar_lang::prelude::*;
+use {
+    quasar_lang::{
+        cpi::{Cpi, CpiAccount},
+        prelude::*,
+    },
+    solana_msg::sol_log,
+};
+
+/// The lever's `switch_power` discriminator.
+const SWITCH_POWER: u8 = 1;
+/// The room the lever's `SwitchPowerArgs` gives the name.
+const NAME_ROOM: usize = 50;
+/// The lever's `switch_power` instruction data: the discriminator, then the
+/// name as an `ArrayString<50>`, a `u32` length and all 50 bytes of room.
+const SWITCH_POWER_DATA_LEN: usize = 1 + 4 + NAME_ROOM;
 
 /// Accounts for the hand program's pull_lever instruction.
 /// The lever_program uses `Program<LeverProgram>` with a custom marker type
-/// that implements `Id` - this lets Quasar verify the program address and
-/// the executable flag during account parsing.
+/// that implements `ProgramId`. Quasar checks that the account is
+/// executable, and the CPI below always goes to `LeverProgram::ID`: the
+/// runtime fails the call unless that program is among the instruction's
+/// accounts.
 #[derive(Accounts)]
 pub struct PullLeverAccountConstraints {
     #[account(mut)]
@@ -12,38 +28,25 @@ pub struct PullLeverAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_pull_lever(
-    accounts: &PullLeverAccountConstraints,
-    name: &str,
-) -> Result<(), ProgramError> {
-    log("Hand is pulling the lever!");
+pub fn handle_pull_lever(accounts: &mut PullLeverAccountConstraints, name: &str) -> Result<()> {
+    sol_log("Hand is pulling the lever!");
 
     // Build the switch_power instruction data for the lever program.
     //
-    // Wire format: [discriminator = 1] [name: u8 length prefix + bytes].
-    //
-    // The lever's switch_power instruction takes `String<50>`, which Quasar
-    // serialises with a single-byte length prefix (matching every other
-    // Quasar program: account-data, close-account, rent, realloc). An earlier
-    // version of this builder used a u32 length prefix, which sent a malformed
-    // payload on every CPI call.
-    //
-    // 128 bytes is enough for any reasonable name (max 50 + 1 + 1 = 52).
-    let mut data = [0u8; 128];
+    // Wire format: [discriminator = 1] [name length: u32 LE] [50 bytes of
+    // room, the name first]. Quasar 0.2 instruction data has one size, so
+    // the lever only accepts exactly these 55 bytes. `name` came from this
+    // program's own `ArrayString<50>`, so it fits the room.
     let name_bytes = name.as_bytes();
-    let data_len = 1 + 1 + name_bytes.len();
+    let mut data = [0u8; SWITCH_POWER_DATA_LEN];
+    data[0] = SWITCH_POWER;
+    data[1..5].copy_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+    data[5..5 + name_bytes.len()].copy_from_slice(name_bytes);
 
-    data[0] = 1;
-    data[1] = name_bytes.len() as u8;
-
-    let mut i = 0;
-    while i < name_bytes.len() {
-        data[2 + i] = name_bytes[i];
-        i += 1;
-    }
-
-    let mut cpi = CpiDynamic::<1, 128>::new(accounts.lever_program.address());
-    cpi.push_account(accounts.power.to_account_view(), false, true)?;
-    cpi.set_data(&data[..data_len])?;
-    cpi.invoke()
+    Cpi::new(
+        &accounts.lever_program,
+        [CpiAccount::writable(&mut accounts.power)],
+        data,
+    )
+    .invoke()
 }

@@ -1,15 +1,17 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
-use quasar_lang::{cpi::Seed, prelude::*};
-
-#[cfg(test)]
-mod tests;
+use {
+    quasar_lang::{
+        pda::{Seeds, SignerSeeds},
+        prelude::*,
+        sysvar::RentSource,
+    },
+    solana_msg::sol_log,
+};
 
 declare_id!("DrWbQtYJGtsoRwzKqAbHKHKsCJJfpysudF39GBVFSxub");
 
 /// SPL Transfer Hook Interface discriminators (SHA-256 prefix).
-#[allow(dead_code)]
 const EXECUTE_DISCRIMINATOR: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
 
 const EXTRA_ACCOUNT_METAS_SEED: &[u8] = b"extra-account-metas";
@@ -17,13 +19,13 @@ const ALLOW_LIST_SEED: &[u8] = b"allow_list";
 const ALLOWED_WALLET_SEED: &[u8] = b"allowed_wallet";
 
 /// AllowList layout: [32 bytes authority] [1 byte bump].
-const ALLOW_LIST_SIZE: u64 = 33;
+const ALLOW_LIST_SIZE: usize = 33;
 /// AllowedWallet layout: [1 byte marker, 1 while the wallet is allowed] [1 byte bump].
-const ALLOWED_WALLET_SIZE: u64 = 2;
+const ALLOWED_WALLET_SIZE: usize = 2;
 
 /// Size of the ExtraAccountMetaList account holding one extra account:
 /// 8 (discriminator) + 4 (length) + 4 (count) + 35 (one ExtraAccountMeta).
-const META_LIST_SIZE: u64 = 51;
+const META_LIST_SIZE: usize = 51;
 
 // Base SPL layouts: a mint's `mint_authority` is a COption<Pubkey> at bytes
 // 0..36 (4-byte tag, then the key), and a token account's owner sits at 32..64.
@@ -37,6 +39,8 @@ const ERROR_UNAUTHORIZED: u32 = 6001;
 /// Transfer hook that only lets a mint's tokens reach wallets on that mint's
 /// allow list. Each allowed wallet is its own PDA,
 /// ["allowed_wallet", mint, wallet], so the list has no size limit.
+///
+/// Every discriminator is 8 bytes wide, as the transfer hook interface's are.
 #[program]
 mod quasar_transfer_hook_allow_list {
     use super::*;
@@ -44,34 +48,38 @@ mod quasar_transfer_hook_allow_list {
     /// Create the ExtraAccountMetaList PDA and the mint's AllowList PDA. Only
     /// the mint authority can call it, and becomes the allow list's authority.
     /// Discriminator = sha256("spl-transfer-hook-interface:initialize-extra-account-metas")[:8]
-    #[instruction(discriminator = [43, 34, 13, 49, 167, 88, 235, 235])]
+    #[instruction([43, 34, 13, 49, 167, 88, 235, 235])]
     pub fn initialize_extra_account_meta_list(
-        ctx: Ctx<InitializeExtraAccountMetaListAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<InitializeExtraAccountMetaListAccountConstraints>,
+    ) -> Result<()> {
         handle_initialize(&mut ctx.accounts)
     }
 
     /// Transfer hook handler - checks the recipient wallet is allowed.
     /// Discriminator = sha256("spl-transfer-hook-interface:execute")[:8]
-    #[instruction(discriminator = [105, 37, 101, 197, 75, 251, 102, 26])]
-    pub fn transfer_hook(
-        ctx: Ctx<TransferHookAccountConstraints>,
-        _amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction([105, 37, 101, 197, 75, 251, 102, 26])]
+    pub fn transfer_hook(ctx: Ctx<TransferHookAccountConstraints, ExecuteArgs>) -> Result<()> {
         handle_transfer_hook(&ctx.accounts)
     }
 
     /// Allow a wallet to receive the mint's tokens. Only the allow list's authority.
-    #[instruction(discriminator = [0, 0, 0, 0, 0, 0, 0, 2])]
-    pub fn allow_wallet(ctx: Ctx<AllowWalletAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction([0, 0, 0, 0, 0, 0, 0, 2])]
+    pub fn allow_wallet(mut ctx: Ctx<AllowWalletAccountConstraints>) -> Result<()> {
         handle_allow_wallet(&mut ctx.accounts)
     }
 
     /// Remove a wallet from the allow list, closing its PDA. Only the allow list's authority.
-    #[instruction(discriminator = [0, 0, 0, 0, 0, 0, 0, 3])]
-    pub fn disallow_wallet(ctx: Ctx<DisallowWalletAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction([0, 0, 0, 0, 0, 0, 0, 3])]
+    pub fn disallow_wallet(mut ctx: Ctx<DisallowWalletAccountConstraints>) -> Result<()> {
         handle_disallow_wallet(&mut ctx.accounts)
     }
+}
+
+/// The data of the transfer hook interface's Execute instruction: the amount
+/// being transferred.
+#[derive(InstructionData)]
+pub struct ExecuteArgs {
+    pub amount: u64,
 }
 
 fn recipient_not_allowed() -> ProgramError {
@@ -87,19 +95,17 @@ fn require_allow_list_authority(
     allow_list: &UncheckedAccount,
     mint: &Address,
     signer: &Address,
-) -> Result<(), ProgramError> {
-    let (allow_list_pda, _) =
-        quasar_lang::pda::try_find_program_address(&[ALLOW_LIST_SEED, mint.as_ref()], &crate::ID)?;
-    let view = allow_list.to_account_view();
-    if view.address() != &allow_list_pda || !view.owned_by(&crate::ID) {
+) -> Result<()> {
+    let (allow_list_pda, _) = Seeds::new([ALLOW_LIST_SEED, mint.as_ref()]).canonical(&crate::ID)?;
+    if allow_list.address() != &allow_list_pda || allow_list.owner() != &crate::ID {
         return Err(ProgramError::InvalidSeeds);
     }
-    let data = view.try_borrow()?;
-    if data.len() < ALLOW_LIST_SIZE as usize {
+    let data = allow_list.data();
+    if data.len() < ALLOW_LIST_SIZE {
         return Err(ProgramError::UninitializedAccount);
     }
     if &data[0..32] != signer.as_ref() {
-        log("Only the allow list's authority can change it");
+        sol_log("Only the allow list's authority can change it");
         return Err(unauthorized());
     }
     Ok(())
@@ -125,54 +131,44 @@ pub struct InitializeExtraAccountMetaListAccountConstraints {
 #[inline(always)]
 pub fn handle_initialize(
     accounts: &mut InitializeExtraAccountMetaListAccountConstraints,
-) -> Result<(), ProgramError> {
-    let mint_address = *accounts.mint.to_account_view().address();
-    let payer_address = *accounts.payer.to_account_view().address();
+) -> Result<()> {
+    let mint_address = *accounts.mint.address();
+    let payer_address = *accounts.payer.address();
+    let rent = RentSource::new(None);
 
     // Only the mint authority may set up the mint's allow list, so nobody can
     // claim the list for a mint they do not issue.
     {
-        let mint_data = accounts.mint.to_account_view().try_borrow()?;
+        let mint_data = accounts.mint.data();
         if mint_data.len() < MINT_AUTHORITY_KEY.end
             || mint_data[MINT_AUTHORITY_TAG] != 1u32.to_le_bytes()
             || &mint_data[MINT_AUTHORITY_KEY] != payer_address.as_ref()
         {
-            log("Only the mint authority can create the allow list");
+            sol_log("Only the mint authority can create the allow list");
             return Err(unauthorized());
         }
     }
 
     // Create ExtraAccountMetaList PDA (1 extra account: the recipient's AllowedWallet)
-    let (meta_list_pda, meta_list_bump) = quasar_lang::pda::try_find_program_address(
-        &[EXTRA_ACCOUNT_METAS_SEED, mint_address.as_ref()],
-        &crate::ID,
-    )?;
-    if accounts.extra_account_meta_list.to_account_view().address() != &meta_list_pda {
+    let (meta_list_pda, meta_list_bump) =
+        Seeds::new([EXTRA_ACCOUNT_METAS_SEED, mint_address.as_ref()]).canonical(&crate::ID)?;
+    if accounts.extra_account_meta_list.address() != &meta_list_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    let meta_list_bump_bytes = [meta_list_bump];
-    let meta_list_seeds = [
-        Seed::from(EXTRA_ACCOUNT_METAS_SEED),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(&meta_list_bump_bytes as &[u8]),
-    ];
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.extra_account_meta_list,
-            Rent::get()?.try_minimum_balance(META_LIST_SIZE as usize)?,
-            META_LIST_SIZE,
-            &crate::ID,
-        )
-        .invoke_signed(&meta_list_seeds)?;
+    let meta_list_signer =
+        Seeds::new([EXTRA_ACCOUNT_METAS_SEED, mint_address.as_ref()]).with_bump(meta_list_bump);
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.extra_account_meta_list,
+        META_LIST_SIZE,
+        &crate::ID,
+        Some(&meta_list_signer),
+        &rent,
+    )?;
 
     {
-        let view = unsafe {
-            &mut *(&mut accounts.extra_account_meta_list as *mut UncheckedAccount
-                as *mut AccountView)
-        };
-        let mut data = view.try_borrow_mut()?;
+        let data = accounts.extra_account_meta_list.data_mut();
         data[0..8].copy_from_slice(&EXECUTE_DISCRIMINATOR);
         data[8..12].copy_from_slice(&39u32.to_le_bytes());
         data[12..16].copy_from_slice(&1u32.to_le_bytes());
@@ -196,37 +192,28 @@ pub fn handle_initialize(
     }
 
     // Create the mint's AllowList PDA, with the mint authority as its authority.
-    let (allow_list_pda, allow_list_bump) = quasar_lang::pda::try_find_program_address(
-        &[ALLOW_LIST_SEED, mint_address.as_ref()],
-        &crate::ID,
-    )?;
-    if accounts.allow_list.to_account_view().address() != &allow_list_pda {
+    let (allow_list_pda, allow_list_bump) =
+        Seeds::new([ALLOW_LIST_SEED, mint_address.as_ref()]).canonical(&crate::ID)?;
+    if accounts.allow_list.address() != &allow_list_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    let allow_list_bump_bytes = [allow_list_bump];
-    let allow_list_seeds = [
-        Seed::from(ALLOW_LIST_SEED),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(&allow_list_bump_bytes as &[u8]),
-    ];
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.allow_list,
-            Rent::get()?.try_minimum_balance(ALLOW_LIST_SIZE as usize)?,
-            ALLOW_LIST_SIZE,
-            &crate::ID,
-        )
-        .invoke_signed(&allow_list_seeds)?;
+    let allow_list_signer =
+        Seeds::new([ALLOW_LIST_SEED, mint_address.as_ref()]).with_bump(allow_list_bump);
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.allow_list,
+        ALLOW_LIST_SIZE,
+        &crate::ID,
+        Some(&allow_list_signer),
+        &rent,
+    )?;
 
-    let view =
-        unsafe { &mut *(&mut accounts.allow_list as *mut UncheckedAccount as *mut AccountView) };
-    let mut data = view.try_borrow_mut()?;
+    let data = accounts.allow_list.data_mut();
     data[0..32].copy_from_slice(payer_address.as_ref());
     data[32] = allow_list_bump;
 
-    log("Allow list transfer hook initialized");
+    sol_log("Allow list transfer hook initialized");
     Ok(())
 }
 
@@ -247,20 +234,19 @@ pub struct TransferHookAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_transfer_hook(accounts: &TransferHookAccountConstraints) -> Result<(), ProgramError> {
+pub fn handle_transfer_hook(accounts: &TransferHookAccountConstraints) -> Result<()> {
     // The recipient is the wallet that owns the destination token account.
-    let destination = accounts.destination_token.to_account_view().try_borrow()?;
+    let destination = accounts.destination_token.data();
     if destination.len() < TOKEN_ACCOUNT_OWNER.end {
         return Err(ProgramError::InvalidAccountData);
     }
     let recipient = &destination[TOKEN_ACCOUNT_OWNER];
 
-    let mint_address = accounts.mint.to_account_view().address();
-    let (allowed_wallet_pda, _) = quasar_lang::pda::try_find_program_address(
-        &[ALLOWED_WALLET_SEED, mint_address.as_ref(), recipient],
-        &crate::ID,
-    )?;
-    let allowed_wallet = accounts.allowed_wallet.to_account_view();
+    let mint_address = accounts.mint.address();
+    let (allowed_wallet_pda, _) =
+        Seeds::new([ALLOWED_WALLET_SEED, mint_address.as_ref(), recipient])
+            .canonical(&crate::ID)?;
+    let allowed_wallet = &accounts.allowed_wallet;
     if allowed_wallet.address() != &allowed_wallet_pda {
         return Err(ProgramError::InvalidSeeds);
     }
@@ -268,11 +254,11 @@ pub fn handle_transfer_hook(accounts: &TransferHookAccountConstraints) -> Result
     // Only this program can create an account at one of its own PDAs, so a
     // live, program-owned account here was created by `allow_wallet` and not
     // since closed by `disallow_wallet`.
-    let allowed = allowed_wallet.owned_by(&crate::ID)
-        && allowed_wallet.data_len() >= ALLOWED_WALLET_SIZE as usize
-        && allowed_wallet.try_borrow()?[0] == 1;
+    let allowed = allowed_wallet.owner() == &crate::ID
+        && allowed_wallet.data().len() >= ALLOWED_WALLET_SIZE
+        && allowed_wallet.data()[0] == 1;
     if !allowed {
-        log("Recipient wallet is not on the allow list");
+        sol_log("Recipient wallet is not on the allow list");
         return Err(recipient_not_allowed());
     }
 
@@ -296,54 +282,40 @@ pub struct AllowWalletAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_allow_wallet(
-    accounts: &mut AllowWalletAccountConstraints,
-) -> Result<(), ProgramError> {
-    let mint_address = *accounts.mint.to_account_view().address();
-    let wallet_address = *accounts.wallet.to_account_view().address();
+pub fn handle_allow_wallet(accounts: &mut AllowWalletAccountConstraints) -> Result<()> {
+    let mint_address = *accounts.mint.address();
+    let wallet_address = *accounts.wallet.address();
     require_allow_list_authority(
         &accounts.allow_list,
         &mint_address,
-        accounts.authority.to_account_view().address(),
+        accounts.authority.address(),
     )?;
 
-    let (allowed_wallet_pda, bump) = quasar_lang::pda::try_find_program_address(
-        &[
-            ALLOWED_WALLET_SEED,
-            mint_address.as_ref(),
-            wallet_address.as_ref(),
-        ],
-        &crate::ID,
-    )?;
-    if accounts.allowed_wallet.to_account_view().address() != &allowed_wallet_pda {
+    let seeds = [
+        ALLOWED_WALLET_SEED,
+        mint_address.as_ref(),
+        wallet_address.as_ref(),
+    ];
+    let (allowed_wallet_pda, bump) = Seeds::new(seeds).canonical(&crate::ID)?;
+    if accounts.allowed_wallet.address() != &allowed_wallet_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    let bump_bytes = [bump];
-    let seeds = [
-        Seed::from(ALLOWED_WALLET_SEED),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(wallet_address.as_ref()),
-        Seed::from(&bump_bytes as &[u8]),
-    ];
-    accounts
-        .system_program
-        .create_account(
-            &accounts.authority,
-            &accounts.allowed_wallet,
-            Rent::get()?.try_minimum_balance(ALLOWED_WALLET_SIZE as usize)?,
-            ALLOWED_WALLET_SIZE,
-            &crate::ID,
-        )
-        .invoke_signed(&seeds)?;
+    let signer: SignerSeeds<'_, 3> = Seeds::new(seeds).with_bump(bump);
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.authority,
+        &mut accounts.allowed_wallet,
+        ALLOWED_WALLET_SIZE,
+        &crate::ID,
+        Some(&signer),
+        &RentSource::new(None),
+    )?;
 
-    let view = unsafe {
-        &mut *(&mut accounts.allowed_wallet as *mut UncheckedAccount as *mut AccountView)
-    };
-    let mut data = view.try_borrow_mut()?;
+    let data = accounts.allowed_wallet.data_mut();
     data[0] = 1;
     data[1] = bump;
 
-    log("Wallet allowed");
+    sol_log("Wallet allowed");
     Ok(())
 }
 
@@ -363,44 +335,33 @@ pub struct DisallowWalletAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_disallow_wallet(
-    accounts: &mut DisallowWalletAccountConstraints,
-) -> Result<(), ProgramError> {
-    let mint_address = *accounts.mint.to_account_view().address();
-    let wallet_address = *accounts.wallet.to_account_view().address();
+pub fn handle_disallow_wallet(accounts: &mut DisallowWalletAccountConstraints) -> Result<()> {
+    let mint_address = *accounts.mint.address();
+    let wallet_address = *accounts.wallet.address();
     require_allow_list_authority(
         &accounts.allow_list,
         &mint_address,
-        accounts.authority.to_account_view().address(),
+        accounts.authority.address(),
     )?;
 
-    let (allowed_wallet_pda, _) = quasar_lang::pda::try_find_program_address(
-        &[
-            ALLOWED_WALLET_SEED,
-            mint_address.as_ref(),
-            wallet_address.as_ref(),
-        ],
-        &crate::ID,
-    )?;
-    let allowed_wallet = accounts.allowed_wallet.to_account_view();
-    if allowed_wallet.address() != &allowed_wallet_pda || !allowed_wallet.owned_by(&crate::ID) {
+    let (allowed_wallet_pda, _) = Seeds::new([
+        ALLOWED_WALLET_SEED,
+        mint_address.as_ref(),
+        wallet_address.as_ref(),
+    ])
+    .canonical(&crate::ID)?;
+    let allowed_wallet = &mut accounts.allowed_wallet;
+    if allowed_wallet.address() != &allowed_wallet_pda || allowed_wallet.owner() != &crate::ID {
         return Err(ProgramError::InvalidSeeds);
     }
 
     // Close the AllowedWallet account: rent back to the authority, data zeroed.
     let refund = allowed_wallet.lamports();
-    let authority = accounts.authority.to_account_view();
-    set_lamports(allowed_wallet, 0);
-    set_lamports(authority, authority.lamports() + refund);
+    allowed_wallet.sub_lamports(refund)?;
+    accounts.authority.add_lamports(refund)?;
 
-    let view = unsafe {
-        &mut *(&mut accounts.allowed_wallet as *mut UncheckedAccount as *mut AccountView)
-    };
-    let mut data = view.try_borrow_mut()?;
-    for byte in data.iter_mut() {
-        *byte = 0;
-    }
+    accounts.allowed_wallet.data_mut().fill(0);
 
-    log("Wallet disallowed");
+    sol_log("Wallet disallowed");
     Ok(())
 }

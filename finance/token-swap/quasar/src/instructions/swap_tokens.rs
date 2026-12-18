@@ -1,10 +1,10 @@
 use {
     crate::{
+        BASIS_POINTS_DIVISOR, ConfigPda, PoolPda,
         error::AmmError,
-        state::{Config, PoolConfig, PoolConfigInner},
-        ConfigPda, PoolPda, BASIS_POINTS_DIVISOR,
+        state::{Config, PoolConfig},
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
@@ -14,39 +14,35 @@ use {
 /// owns both reserves and signs the outbound transfer with its own seeds.
 #[derive(Accounts)]
 pub struct SwapTokensAccountConstraints {
-    #[account(address = ConfigPda::seeds())]
-    pub config: Account<Config>,
+    #[account(seeds())]
+    pub config: Pda<Account<Config>, ConfigPda>,
     #[account(
         mut,
-        address = PoolPda::seeds(config.address(), mint_a.address(), mint_b.address()),
-        has_one(pool_a) @ AmmError::InvalidPoolVault,
-        has_one(pool_b) @ AmmError::InvalidPoolVault,
+        seeds(config, mint_a, mint_b),
+        has_one(pool_a @ AmmError::InvalidPoolVault),
+        has_one(pool_b @ AmmError::InvalidPoolVault),
     )]
-    pub pool_config: Account<PoolConfig>,
+    pub pool_config: Pda<Account<PoolConfig>, PoolPda>,
     pub trader: Signer,
-    pub mint_a: Account<Mint>,
-    pub mint_b: Account<Mint>,
+    pub mint_a: InterfaceAccount<Mint>,
+    pub mint_b: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub pool_a: Account<Token>,
+    pub pool_a: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub pool_b: Account<Token>,
+    pub pool_b: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = payer,
-        token(mint = mint_a, authority = trader, token_program = token_program),
+        init(payer = payer, idempotent),
+        token(mint = mint_a, authority = trader),
     )]
-    pub token_a: Account<Token>,
+    pub token_a: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = payer,
-        token(mint = mint_b, authority = trader, token_program = token_program),
+        init(payer = payer, idempotent),
+        token(mint = mint_b, authority = trader),
     )]
-    pub token_b: Account<Token>,
+    pub token_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
     pub payer: Signer,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -56,8 +52,7 @@ pub fn handle_swap_tokens(
     input_is_token_a: bool,
     input_amount: u64,
     min_output_amount: u64,
-    bumps: &SwapTokensAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // Never silently clamp the input to the trader's balance: the trader's
     // min_output_amount is computed against the input they requested, so
     // clamping would let the swap fill at terms they never agreed to. Fail
@@ -189,92 +184,77 @@ pub fn handle_swap_tokens(
                 .ok_or(AmmError::MathOverflow)?,
         )
     };
-    let config_addr = *accounts.pool_config.config();
-    let mint_a_addr = *accounts.pool_config.mint_a();
-    let mint_b_addr = *accounts.pool_config.mint_b();
-    let pool_a_addr = *accounts.pool_config.pool_a();
-    let pool_b_addr = *accounts.pool_config.pool_b();
-    accounts.pool_config.set_inner(PoolConfigInner {
-        config: config_addr,
-        mint_a: mint_a_addr,
-        mint_b: mint_b_addr,
-        pool_a: pool_a_addr,
-        pool_b: pool_b_addr,
-        admin_fees_owed_a: new_owed_a,
-        admin_fees_owed_b: new_owed_b,
-    });
+    accounts.pool_config.set_admin_fees_owed_a(new_owed_a)?;
+    accounts.pool_config.set_admin_fees_owed_b(new_owed_b)?;
 
     // Interactions: the token transfers, after state is written. `pool_config`
     // owns the reserves and signs the outbound transfer with its own seeds.
     // Seed order matches PoolPda: [config, mint_a, mint_b, bump].
-    let bump = [bumps.pool_config];
-    let seeds: &[Seed] = &[
-        Seed::from(accounts.config.address().as_ref()),
-        Seed::from(accounts.mint_a.address().as_ref()),
-        Seed::from(accounts.mint_b.address().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
+    let config = *accounts.config.address();
+    let mint_a = *accounts.mint_a.address();
+    let mint_b = *accounts.mint_b.address();
+    let signer = PoolPda::seeds(&config, &mint_a, &mint_b).with_bump(accounts.pool_config.bump());
+    let decimals_a = accounts.mint_a.decimals();
+    let decimals_b = accounts.mint_b.decimals();
 
     if input_is_token_a {
         // Trader sends token A to pool.
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.token_a,
-                &accounts.mint_a,
-                &accounts.pool_a,
-                &accounts.trader,
-                input,
-                accounts.mint_a.decimals(),
-            )
-            .invoke()?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.token_a,
+            &accounts.mint_a,
+            &mut accounts.pool_a,
+            &accounts.trader,
+            input,
+            decimals_a,
+        )
+        .invoke()?;
         // Pool sends token B to trader (signed).
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.pool_b,
-                &accounts.mint_b,
-                &accounts.token_b,
-                &accounts.pool_config,
-                output,
-                accounts.mint_b.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.pool_b,
+            &accounts.mint_b,
+            &mut accounts.token_b,
+            &accounts.pool_config,
+            output,
+            decimals_b,
+        )
+        .invoke_signed(&signer)?;
     } else {
         // Pool sends token A to trader (signed).
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.pool_a,
-                &accounts.mint_a,
-                &accounts.token_a,
-                &accounts.pool_config,
-                output,
-                accounts.mint_a.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.pool_a,
+            &accounts.mint_a,
+            &mut accounts.token_a,
+            &accounts.pool_config,
+            output,
+            decimals_a,
+        )
+        .invoke_signed(&signer)?;
         // Trader sends token B to pool.
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.token_b,
-                &accounts.mint_b,
-                &accounts.pool_b,
-                &accounts.trader,
-                input,
-                accounts.mint_b.decimals(),
-            )
-            .invoke()?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.token_b,
+            &accounts.mint_b,
+            &mut accounts.pool_b,
+            &accounts.trader,
+            input,
+            decimals_b,
+        )
+        .invoke()?;
     }
 
     // Verify invariant holds on the LP-claimable (effective) reserves, read
     // from the vaults after the transfers have landed rather than computed
     // from the amounts this handler meant to move. A check on computed figures
     // only re-runs the math above; reading the vaults also catches a transfer
-    // that moved something other than what the math said. Quasar token
-    // accounts are zero-copy, so `amount()` reads the runtime buffer the CPIs
-    // just wrote and there is nothing to reload.
+    // that moved something other than what the math said. The transfers are
+    // built by hand, so Quasar checks both reserves again (`reload()`) before
+    // `amount()` reads the balances the CPIs just wrote.
     // u128 + checked throughout - a raw `-` could wrap on extreme values.
+    accounts.pool_a.reload()?;
+    accounts.pool_b.reload()?;
     let new_effective_a = (accounts.pool_a.amount() as u128)
         .checked_sub(new_owed_a as u128)
         .ok_or(AmmError::MathOverflow)?;

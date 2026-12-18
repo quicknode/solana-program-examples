@@ -1,17 +1,14 @@
-use quasar_lang::cpi::Seed;
 use quasar_lang::prelude::*;
-use quasar_lang::remaining::RemainingAccounts;
-// Anonymous import: brings the `Sysvar` trait's `Clock::get()` into scope
-// without shadowing the `Sysvar<Rent>` account-wrapper type used below.
-use quasar_lang::sysvars::Sysvar as _;
 use quasar_spl::prelude::*;
 
+use crate::PlaceOrderArgs;
 use crate::errors::OrderBookError;
 use crate::state::{
-    add_open_order, credit_unfilled_lock, load_order_book, load_order_book_mut, plan_fills,
-    remove_open_order, snapshot_market_user, snapshot_order, Market, MarketUser, Order, OrderInner,
-    OrderSide, OrderStatus, MARKET_SEED, MAX_OPEN_ORDERS,
+    MAX_OPEN_ORDERS, Market, MarketUser, Order, OrderSide, OrderStatus, add_open_order,
+    credit_unfilled_lock, load_order_book, load_order_book_mut, plan_fills, read_stored,
+    remove_open_order, write_stored,
 };
+use crate::token_calls::transfer_checked;
 
 // 10_000 bps == 100% - the universal rate convention on every major exchange.
 const BASIS_POINTS_DENOMINATOR: u128 = 10_000;
@@ -26,8 +23,9 @@ const BASIS_POINTS_DENOMINATOR: u128 = 10_000;
 // worst-priced order follows the maker pairs: [evicted_order,
 // evicted_market_user]. When the worst order is the caller's own, only
 // [evicted_order] is passed, matching the Anchor build, where the framework
-// refuses a writable account that appears twice. See the eviction step below.
-const ACCOUNTS_PER_MAKER: usize = 2;
+// refuses a writable account that appears twice. Quasar 0.2.0 refuses every
+// account that appears twice in an instruction, so one MarketUser can appear
+// only once: see the eviction step below.
 
 /// True when `price` is a better price than `other` for an order on `side`:
 /// higher for a bid, lower for an ask. Equal is not better, because at equal
@@ -41,7 +39,7 @@ fn is_better_price(side: OrderSide, price: u64, other: u64) -> bool {
 
 /// raw token units for `lots × lot_size`, via a u128 intermediate so a
 /// high-decimal mint can't overflow the multiply before it's range-checked.
-fn raw_from_lots(lots: u64, lot_size: u64) -> Result<u64, ProgramError> {
+fn raw_from_lots(lots: u64, lot_size: u64) -> Result<u64> {
     (lots as u128)
         .checked_mul(lot_size as u128)
         .ok_or(OrderBookError::NumericalOverflow)?
@@ -50,7 +48,7 @@ fn raw_from_lots(lots: u64, lot_size: u64) -> Result<u64, ProgramError> {
 }
 
 /// raw quote units for `price × lots × quote_lot_size`.
-fn quote_value(price: u64, lots: u64, quote_lot_size: u64) -> Result<u64, ProgramError> {
+fn quote_value(price: u64, lots: u64, quote_lot_size: u64) -> Result<u64> {
     (price as u128)
         .checked_mul(lots as u128)
         .ok_or(OrderBookError::NumericalOverflow)?
@@ -62,7 +60,7 @@ fn quote_value(price: u64, lots: u64, quote_lot_size: u64) -> Result<u64, Progra
 
 /// Taker fee on a fill's gross quote, rounded up (ceiling division) so the
 /// program never leaks a minor unit to the maker across many tiny fills.
-fn ceil_fee(gross_quote: u64, fee_basis_points: u16) -> Result<u64, ProgramError> {
+fn ceil_fee(gross_quote: u64, fee_basis_points: u16) -> Result<u64> {
     (gross_quote as u128)
         .checked_mul(fee_basis_points as u128)
         .ok_or(OrderBookError::NumericalOverflow)?
@@ -75,21 +73,19 @@ fn ceil_fee(gross_quote: u64, fee_basis_points: u16) -> Result<u64, ProgramError
 }
 
 #[derive(Accounts)]
-// Only `order_id` is referenced (for the Order PDA); the leading args must be
-// listed so it lands in the right wire position, but are unused here.
-#[instruction(_side: u8, _price: u64, _quantity: u64, order_id: u64)]
+#[data(PlaceOrderArgs)]
 pub struct PlaceOrderAccountConstraints {
     // `has_one` ties every market-owned account to the addresses recorded on
     // the Market PDA. Without has_one on the vaults/mints a caller could swap
     // fee_vault in for quote_vault (same mint + authority) and steer the fee
     // transfer to drain real fees instead of routing them in.
     #[account(
-        has_one(fee_vault) @ OrderBookError::InvalidFeeVault,
-        has_one(base_vault) @ OrderBookError::InvalidBaseVault,
-        has_one(quote_vault) @ OrderBookError::InvalidQuoteVault,
-        has_one(base_mint) @ OrderBookError::InvalidBaseMint,
-        has_one(quote_mint) @ OrderBookError::InvalidQuoteMint,
-        has_one(order_book) @ OrderBookError::InvalidOrderBook,
+        has_one(fee_vault @ OrderBookError::InvalidFeeVault),
+        has_one(base_vault @ OrderBookError::InvalidBaseVault),
+        has_one(quote_vault @ OrderBookError::InvalidQuoteVault),
+        has_one(base_mint @ OrderBookError::InvalidBaseMint),
+        has_one(quote_mint @ OrderBookError::InvalidQuoteMint),
+        has_one(order_book @ OrderBookError::InvalidOrderBook),
     )]
     pub market: Account<Market>,
 
@@ -98,83 +94,80 @@ pub struct PlaceOrderAccountConstraints {
     #[account(mut)]
     pub order_book: UncheckedAccount,
 
-    // The order id is supplied as an instruction argument so its PDA can be
-    // derived here at parse time; the handler verifies it equals the book's
+    // The order id is supplied as instruction data so its PDA can be derived
+    // here at parse time; the handler verifies it equals the book's
     // `next_order_id` before use, so it is not a free parameter.
-    #[account(
-        init,
-        payer = owner,
-        address = Order::seeds(market.address(), order_id)
-    )]
-    pub order: Account<Order>,
+    #[account(init(payer = owner), seeds(market, data.order_id))]
+    pub order: Pda<Account<Order>>,
 
-    #[account(mut, address = MarketUser::seeds(market.address(), owner.address()))]
-    pub market_user: Account<MarketUser>,
+    #[account(mut, seeds(market, owner, bump = market_user.bump()))]
+    pub market_user: Pda<Account<MarketUser>>,
 
     #[account(mut)]
-    pub base_vault: Account<Token>,
+    pub base_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub fee_vault: Account<Token>,
+    pub fee_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub user_base_account: Account<Token>,
+    pub user_base_account: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub user_quote_account: Account<Token>,
+    pub user_quote_account: InterfaceAccount<TokenAccount>,
 
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
 
     #[account(mut)]
     pub owner: Signer,
 
     pub rent: Sysvar<Rent>,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
+
+    // The maker pairs, then the evicted order's accounts. They hold two kinds
+    // (Order and MarketUser) and `Remaining<W>` checks every account as one
+    // wrapper, so they load unchecked and `read_stored` checks each as the
+    // kind its position calls for.
+    #[account(mut)]
+    pub makers: Remaining<UncheckedAccount>,
 }
 
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub fn handle_place_order(
     accounts: &mut PlaceOrderAccountConstraints,
-    remaining: RemainingAccounts<'_>,
     side_byte: u8,
     price: u64,
     quantity: u64,
     order_id_arg: u64,
-    bumps: &PlaceOrderAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     let side = OrderSide::from_u8(side_byte).ok_or(OrderBookError::InvalidSide)?;
 
-    require!(
-        accounts.market.is_active.is_true(),
-        OrderBookError::MarketPaused
-    );
+    require!(accounts.market.is_active(), OrderBookError::MarketPaused);
     require!(price > 0, OrderBookError::InvalidPrice);
 
-    let tick_size = u64::from(accounts.market.tick_size);
+    let tick_size = accounts.market.tick_size();
     require!(
         price.is_multiple_of(tick_size),
         OrderBookError::InvalidTickSize
     );
 
-    let min_order_size = u64::from(accounts.market.min_order_size);
+    let min_order_size = accounts.market.min_order_size();
     require!(
         quantity >= min_order_size,
         OrderBookError::BelowMinOrderSize
     );
 
     require!(
-        (accounts.market_user.open_orders_len as usize) < MAX_OPEN_ORDERS,
+        (accounts.market_user.open_orders_len() as usize) < MAX_OPEN_ORDERS,
         OrderBookError::TooManyOpenOrders
     );
 
-    let quote_lot_size = u64::from(accounts.market.quote_lot_size);
-    let base_lot_size = u64::from(accounts.market.base_lot_size);
-    let fee_basis_points = u16::from(accounts.market.fee_basis_points);
-    let market_bump = accounts.market.bump;
-    let base_mint_addr = accounts.market.base_mint;
-    let quote_mint_addr = accounts.market.quote_mint;
+    let quote_lot_size = accounts.market.quote_lot_size();
+    let base_lot_size = accounts.market.base_lot_size();
+    let fee_basis_points = accounts.market.fee_basis_points();
+    let market_bump = accounts.market.bump();
+    let base_mint_addr = *accounts.market.base_mint();
+    let quote_mint_addr = *accounts.market.quote_mint();
     let market_key = *accounts.market.address();
     let owner_bytes = accounts.owner.address().to_bytes();
 
@@ -187,31 +180,34 @@ pub fn handle_place_order(
     match side {
         OrderSide::Bid => {
             let amount = quote_value(price, quantity, quote_lot_size)?;
-            accounts
-                .token_program
-                .transfer_checked(
-                    &accounts.user_quote_account,
-                    &accounts.quote_mint,
-                    &accounts.quote_vault,
-                    &accounts.owner,
-                    amount,
-                    accounts.quote_mint.decimals,
-                )
-                .invoke()?;
+            let decimals = accounts.quote_mint.decimals();
+            transfer_checked(
+                &accounts.token_program,
+                &mut accounts.user_quote_account,
+                &accounts.quote_mint,
+                &mut accounts.quote_vault,
+                &accounts.owner,
+                amount,
+                decimals,
+            )
+            .invoke()?;
+            // The transfer was built by hand, so the quote vault is checked
+            // again before the fee transfer below passes it.
+            accounts.quote_vault.reload()?;
         }
         OrderSide::Ask => {
             let amount = raw_from_lots(quantity, base_lot_size)?;
-            accounts
-                .token_program
-                .transfer_checked(
-                    &accounts.user_base_account,
-                    &accounts.base_mint,
-                    &accounts.base_vault,
-                    &accounts.owner,
-                    amount,
-                    accounts.base_mint.decimals,
-                )
-                .invoke()?;
+            let decimals = accounts.base_mint.decimals();
+            transfer_checked(
+                &accounts.token_program,
+                &mut accounts.user_base_account,
+                &accounts.base_mint,
+                &mut accounts.base_vault,
+                &accounts.owner,
+                amount,
+                decimals,
+            )
+            .invoke()?;
         }
     }
 
@@ -221,11 +217,7 @@ pub fn handle_place_order(
     // derived is the one the book will assign).
     // ---------------------------------------------------------------
     let plan = {
-        let view = accounts.order_book.to_account_view();
-        // SAFETY: read-only cast of the order-book bytes; no other reference
-        // to this account's data is live.
-        let data = unsafe { core::slice::from_raw_parts(view.data_ptr(), view.data_len()) };
-        let order_book = load_order_book(data)?;
+        let order_book = load_order_book(accounts.order_book.data())?;
         require!(
             order_book.next_order_id == order_id_arg,
             OrderBookError::OrderIdMismatch
@@ -236,7 +228,8 @@ pub fn handle_place_order(
     // ---------------------------------------------------------------
     // Apply fills: credit maker/taker balances, route the taker fee, and stamp
     // the maker Order accounts. Each fill's maker accounts arrive as a
-    // remaining-account pair in price-time-priority order.
+    // remaining-account pair in price-time-priority order, so they are read
+    // off the remaining accounts in turn.
     // ---------------------------------------------------------------
     let mut taker_base_received: u64 = 0;
     let mut taker_quote_rebate: u64 = 0;
@@ -245,45 +238,35 @@ pub fn handle_place_order(
     // vs one CPI per fill.
     let mut total_fee_quote: u64 = 0;
 
-    for (fill_index, &fill) in plan.fills.iter().take(plan.count).enumerate() {
-        let mut order_ra = remaining
-            .get(fill_index * ACCOUNTS_PER_MAKER)?
-            .ok_or(OrderBookError::MissingMakerAccounts)?;
-        let mut user_ra = remaining
-            .get(fill_index * ACCOUNTS_PER_MAKER + 1)?
-            .ok_or(OrderBookError::MissingMakerAccounts)?;
+    for &fill in plan.fills.iter().take(plan.count) {
+        let mut maker_order_acc = accounts
+            .makers
+            .next()
+            .ok_or(OrderBookError::MissingMakerAccounts)??;
+        let mut maker_user_acc = accounts
+            .makers
+            .next()
+            .ok_or(OrderBookError::MissingMakerAccounts)??;
 
-        // Validate owner (== this program) + discriminator, then take typed
-        // mutable handles.
-        let order_view = unsafe { order_ra.as_account_view_unchecked_mut() };
-        Account::<Order>::from_account_view(&*order_view)?;
-        let maker_order_acc =
-            unsafe { Account::<Order>::from_account_view_unchecked_mut(order_view) };
-        let mut maker_order = snapshot_order(maker_order_acc);
-
-        let user_view = unsafe { user_ra.as_account_view_unchecked_mut() };
-        Account::<MarketUser>::from_account_view(&*user_view)?;
-        let maker_user_acc =
-            unsafe { Account::<MarketUser>::from_account_view_unchecked_mut(user_view) };
-        let mut maker_user = snapshot_market_user(maker_user_acc);
+        // Validate owner (== this program) + discriminator, and copy out each
+        // account's state to edit.
+        let mut maker_order: Order = read_stored(&maker_order_acc)?;
+        let mut maker_user: MarketUser = read_stored(&maker_user_acc)?;
 
         require!(
             maker_order.order_id == fill.maker_order_id,
             OrderBookError::MakerAccountMismatch
         );
-        require_keys_eq!(
-            maker_order.market,
-            market_key,
+        require!(
+            maker_order.market == market_key,
             OrderBookError::MakerAccountMismatch
         );
-        require_keys_eq!(
-            maker_order.owner,
-            maker_user.owner,
+        require!(
+            maker_order.owner == maker_user.owner,
             OrderBookError::MakerOwnerMismatch
         );
-        require_keys_eq!(
-            maker_user.market,
-            market_key,
+        require!(
+            maker_user.market == market_key,
             OrderBookError::MakerAccountMismatch
         );
 
@@ -364,8 +347,8 @@ pub fn handle_place_order(
             );
         }
 
-        maker_order_acc.set_inner(maker_order);
-        maker_user_acc.set_inner(maker_user);
+        write_stored(&mut maker_order_acc, &maker_order)?;
+        write_stored(&mut maker_user_acc, &maker_user)?;
     }
 
     // ---------------------------------------------------------------
@@ -374,10 +357,7 @@ pub fn handle_place_order(
     // ---------------------------------------------------------------
     let maker_side = side.opposite();
     {
-        let view = accounts.order_book.to_account_view();
-        let data =
-            unsafe { core::slice::from_raw_parts_mut(view.data_ptr() as *mut u8, view.data_len()) };
-        let order_book = load_order_book_mut(data)?;
+        let order_book = load_order_book_mut(accounts.order_book.data_mut())?;
         for fill in plan.fills.iter().take(plan.count) {
             order_book.apply_fill_to_maker(
                 maker_side,
@@ -391,29 +371,23 @@ pub fn handle_place_order(
     // Move accumulated fee from quote_vault → fee_vault (one CPI signed by the
     // market PDA).
     if total_fee_quote > 0 {
-        let bump = [market_bump];
-        let seeds = [
-            Seed::from(MARKET_SEED),
-            Seed::from(base_mint_addr.as_ref()),
-            Seed::from(quote_mint_addr.as_ref()),
-            Seed::from(bump.as_ref()),
-        ];
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.quote_vault,
-                &accounts.quote_mint,
-                &accounts.fee_vault,
-                &accounts.market,
-                total_fee_quote,
-                accounts.quote_mint.decimals,
-            )
-            .invoke_signed(&seeds)?;
+        let seeds = Market::seeds(&base_mint_addr, &quote_mint_addr).with_bump(market_bump);
+        let decimals = accounts.quote_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.quote_vault,
+            &accounts.quote_mint,
+            &mut accounts.fee_vault,
+            &accounts.market,
+            total_fee_quote,
+            decimals,
+        )
+        .invoke_signed(&seeds)?;
     }
 
     // The taker's own balances, credited below with the fills, and with the
     // refund if the order evicted is their own.
-    let mut taker_user = snapshot_market_user(&accounts.market_user);
+    let mut taker_user: MarketUser = read_stored(&*accounts.market_user)?;
 
     // ---------------------------------------------------------------
     // Eviction. A full side would otherwise refuse every new resting order,
@@ -425,11 +399,7 @@ pub fn handle_place_order(
     // does not beat the worst price is still refused with OrderBookFull.
     // ---------------------------------------------------------------
     let order_to_evict = if plan.taker_remaining > 0 {
-        let view = accounts.order_book.to_account_view();
-        // SAFETY: read-only cast of the order-book bytes; no other reference
-        // to this account's data is live.
-        let data = unsafe { core::slice::from_raw_parts(view.data_ptr(), view.data_len()) };
-        let order_book = load_order_book(data)?;
+        let order_book = load_order_book(accounts.order_book.data())?;
         if order_book.is_side_full(side) {
             let (worst_order_id, worst_price) = order_book
                 .worst(side)
@@ -447,22 +417,19 @@ pub fn handle_place_order(
     };
 
     if let Some(worst_order_id) = order_to_evict {
-        let evicted_index = plan.count * ACCOUNTS_PER_MAKER;
-        let mut order_ra = remaining
-            .get(evicted_index)?
-            .ok_or(OrderBookError::MissingEvictedAccounts)?;
-        let order_view = unsafe { order_ra.as_account_view_unchecked_mut() };
-        Account::<Order>::from_account_view(&*order_view)?;
-        let evicted_order_acc =
-            unsafe { Account::<Order>::from_account_view_unchecked_mut(order_view) };
-        let mut evicted_order = snapshot_order(evicted_order_acc);
+        // The evicted order's accounts follow the maker pairs, which the
+        // loop above has read.
+        let mut evicted_order_acc = accounts
+            .makers
+            .next()
+            .ok_or(OrderBookError::MissingEvictedAccounts)??;
+        let mut evicted_order: Order = read_stored(&evicted_order_acc)?;
         require!(
             evicted_order.order_id == worst_order_id,
             OrderBookError::EvictedAccountMismatch
         );
-        require_keys_eq!(
-            evicted_order.market,
-            market_key,
+        require!(
+            evicted_order.market == market_key,
             OrderBookError::EvictedAccountMismatch
         );
 
@@ -481,22 +448,17 @@ pub fn handle_place_order(
                 evicted_order.order_id,
             );
         } else {
-            let mut user_ra = remaining
-                .get(evicted_index + 1)?
-                .ok_or(OrderBookError::MissingEvictedAccounts)?;
-            let user_view = unsafe { user_ra.as_account_view_unchecked_mut() };
-            Account::<MarketUser>::from_account_view(&*user_view)?;
-            let evicted_user_acc =
-                unsafe { Account::<MarketUser>::from_account_view_unchecked_mut(user_view) };
-            let mut evicted_user = snapshot_market_user(evicted_user_acc);
-            require_keys_eq!(
-                evicted_user.owner,
-                evicted_order.owner,
+            let mut evicted_user_acc = accounts
+                .makers
+                .next()
+                .ok_or(OrderBookError::MissingEvictedAccounts)??;
+            let mut evicted_user: MarketUser = read_stored(&evicted_user_acc)?;
+            require!(
+                evicted_user.owner == evicted_order.owner,
                 OrderBookError::EvictedAccountMismatch
             );
-            require_keys_eq!(
-                evicted_user.market,
-                market_key,
+            require!(
+                evicted_user.market == market_key,
                 OrderBookError::EvictedAccountMismatch
             );
             credit_unfilled_lock(
@@ -510,34 +472,27 @@ pub fn handle_place_order(
                 &mut evicted_user.open_orders_len,
                 evicted_order.order_id,
             );
-            evicted_user_acc.set_inner(evicted_user);
+            write_stored(&mut evicted_user_acc, &evicted_user)?;
         }
 
         {
-            let view = accounts.order_book.to_account_view();
-            let data = unsafe {
-                core::slice::from_raw_parts_mut(view.data_ptr() as *mut u8, view.data_len())
-            };
-            let order_book = load_order_book_mut(data)?;
+            let order_book = load_order_book_mut(accounts.order_book.data_mut())?;
             require!(
                 order_book.remove_from(side, worst_order_id),
                 OrderBookError::OrderNotFound
             );
         }
         evicted_order.status = OrderStatus::Cancelled as u8;
-        evicted_order_acc.set_inner(evicted_order);
+        write_stored(&mut evicted_order_acc, &evicted_order)?;
     }
 
     // ---------------------------------------------------------------
     // Allocate the taker's order id (rolling the book counter) and rest any
     // unmatched remainder on the book.
     // ---------------------------------------------------------------
-    let timestamp = i64::from(Clock::get()?.unix_timestamp);
+    let timestamp = Clock::get()?.unix_timestamp;
     let order_id = {
-        let view = accounts.order_book.to_account_view();
-        let data =
-            unsafe { core::slice::from_raw_parts_mut(view.data_ptr() as *mut u8, view.data_len()) };
-        let order_book = load_order_book_mut(data)?;
+        let order_book = load_order_book_mut(accounts.order_book.data_mut())?;
         let id = order_book.allocate_order_id()?;
         if plan.taker_remaining > 0 {
             require!(
@@ -574,7 +529,7 @@ pub fn handle_place_order(
             order_id,
         );
     }
-    accounts.market_user.set_inner(taker_user);
+    accounts.market_user.set_inner(&taker_user)?;
 
     // Stamp the taker's Order PDA. checked_sub, not saturating: a remainder
     // larger than the original would be a real matching-engine bug.
@@ -588,7 +543,8 @@ pub fn handle_place_order(
     } else {
         OrderStatus::Open
     };
-    accounts.order.set_inner(OrderInner {
+    let bump = accounts.order.bump();
+    accounts.order.set_inner(&Order {
         market: market_key,
         owner: *accounts.owner.address(),
         order_id,
@@ -598,8 +554,8 @@ pub fn handle_place_order(
         filled_quantity,
         status: status as u8,
         timestamp,
-        bump: bumps.order,
-    });
+        bump,
+    })?;
 
     Ok(())
 }

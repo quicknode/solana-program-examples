@@ -1,9 +1,9 @@
 use {
     crate::{
-        error::AmmError,
-        liquidity::{deposit_and_mint_lp_tokens, LiquidityDepositAccounts},
-        state::{Config, PoolConfig},
         ConfigPda, LiquidityMintPda, PoolPda,
+        error::AmmError,
+        liquidity::{LiquidityDepositAccounts, deposit_and_mint_lp_tokens},
+        state::{Config, PoolConfig},
     },
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
@@ -13,51 +13,43 @@ use {
 /// which must be provided as separate account inputs.
 #[derive(Accounts)]
 pub struct DepositLiquidityAccountConstraints {
-    #[account(address = ConfigPda::seeds())]
-    pub config: Account<Config>,
+    #[account(seeds())]
+    pub config: Pda<Account<Config>, ConfigPda>,
     /// Owns both reserves and is the LP mint's authority; signs the mint_to.
     #[account(
-        address = PoolPda::seeds(config.address(), mint_a.address(), mint_b.address()),
-        has_one(pool_a) @ AmmError::InvalidPoolVault,
-        has_one(pool_b) @ AmmError::InvalidPoolVault,
+        seeds(config, mint_a, mint_b),
+        has_one(pool_a @ AmmError::InvalidPoolVault),
+        has_one(pool_b @ AmmError::InvalidPoolVault),
     )]
-    pub pool_config: Account<PoolConfig>,
+    pub pool_config: Pda<Account<PoolConfig>, PoolPda>,
     /// Makes the deposit and receives the LP tokens.
     pub depositor: Signer,
     /// LP mint at the LiquidityMintPda.
-    ///
-    /// Typed as `InterfaceAccount<Mint>` rather than `Account<Mint>` because
-    /// newer quasar-lang requires `T: Discriminator` when combining `address =`
-    /// with `Account<T>` (it reads `T::BUMP_OFFSET`). SPL `Mint` doesn't
-    /// implement `Discriminator`; `InterfaceAccount` takes the generic
-    /// existing-account verifier path that doesn't need it.
-    #[account(mut, address = LiquidityMintPda::seeds(config.address(), mint_a.address(), mint_b.address()))]
-    pub liquidity_provider_mint: InterfaceAccount<Mint>,
-    pub mint_a: Account<Mint>,
-    pub mint_b: Account<Mint>,
+    #[account(mut, seeds(config, mint_a, mint_b))]
+    pub liquidity_provider_mint: Pda<InterfaceAccount<Mint>, LiquidityMintPda>,
+    pub mint_a: InterfaceAccount<Mint>,
+    pub mint_b: InterfaceAccount<Mint>,
     /// Pool's token A reserve.
     #[account(mut)]
-    pub pool_a: Account<Token>,
+    pub pool_a: InterfaceAccount<TokenAccount>,
     /// Pool's token B reserve.
     #[account(mut)]
-    pub pool_b: Account<Token>,
+    pub pool_b: InterfaceAccount<TokenAccount>,
     /// Depositor's LP token account.
     #[account(
-        mut,
-        init(idempotent),
-        payer = payer,
-        token(mint = liquidity_provider_mint, authority = depositor, token_program = token_program),
+        init(payer = payer, idempotent),
+        token(mint = liquidity_provider_mint, authority = depositor),
     )]
-    pub liquidity_provider_token: Account<Token>,
+    pub liquidity_provider_token: InterfaceAccount<TokenAccount>,
     /// Depositor's token A account.
     #[account(mut)]
-    pub token_a: Account<Token>,
+    pub token_a: InterfaceAccount<TokenAccount>,
     /// Depositor's token B account.
     #[account(mut)]
-    pub token_b: Account<Token>,
+    pub token_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
     pub payer: Signer,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -67,8 +59,7 @@ pub fn handle_deposit_liquidity(
     amount_a: u64,
     amount_b: u64,
     minimum_lp_tokens_out: u64,
-    bumps: &DepositLiquidityAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // Fail fast if the depositor lacks the requested balance. Never silently
     // clamp to the available balance: callers expect their requested amount to
     // be the amount actually deposited (slippage logic builds on top of it).
@@ -201,16 +192,15 @@ pub fn handle_deposit_liquidity(
         LiquidityDepositAccounts {
             token_program: &accounts.token_program,
             pool_config: &accounts.pool_config,
-            pool_config_bump: bumps.pool_config,
             mint_a: &accounts.mint_a,
             mint_b: &accounts.mint_b,
-            pool_a: &accounts.pool_a,
-            pool_b: &accounts.pool_b,
+            pool_a: &mut accounts.pool_a,
+            pool_b: &mut accounts.pool_b,
             depositor: &accounts.depositor,
-            depositor_token_a: &accounts.token_a,
-            depositor_token_b: &accounts.token_b,
-            liquidity_provider_mint: &accounts.liquidity_provider_mint,
-            liquidity_provider_token: &accounts.liquidity_provider_token,
+            depositor_token_a: &mut accounts.token_a,
+            depositor_token_b: &mut accounts.token_b,
+            liquidity_provider_mint: &mut accounts.liquidity_provider_mint,
+            liquidity_provider_token: &mut accounts.liquidity_provider_token,
         },
         amount_a,
         amount_b,

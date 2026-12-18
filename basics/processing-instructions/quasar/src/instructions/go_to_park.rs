@@ -1,4 +1,4 @@
-use quasar_lang::prelude::*;
+use {quasar_lang::prelude::*, solana_msg::sol_log};
 
 /// Minimal accounts context - a signer is needed to submit the transaction.
 /// The instruction just processes instruction data (name + height).
@@ -13,16 +13,16 @@ pub fn handle_go_to_park(
     _accounts: &mut ParkAccountConstraints,
     _name: &str,
     height: u32,
-) -> Result<(), ProgramError> {
-    // Quasar's `log()` takes &str, no format! macro available in no_std.
-    // We can't interpolate the name or height into the log message, so
-    // we use static messages - same logic as the Anchor version, just
-    // without formatted output.
-    log("Welcome to the park!");
+) -> Result<()> {
+    // `sol_log` takes a `&str`, and formatting the name or height into the
+    // message would need a heap-allocated `format!`. The program logs static
+    // messages instead: the same logic as the Anchor version, without the
+    // formatted output.
+    sol_log("Welcome to the park!");
     if height > 5 {
-        log("You are tall enough to ride this ride. Congratulations.");
+        sol_log("You are tall enough to ride this ride. Congratulations.");
     } else {
-        log("You are NOT tall enough to ride this ride. Sorry mate.");
+        sol_log("You are NOT tall enough to ride this ride. Sorry mate.");
     }
     Ok(())
 }

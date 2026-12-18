@@ -1,15 +1,14 @@
-use {
-    crate::state::{AddressInfo, AddressInfoInner},
-    quasar_lang::{prelude::*, sysvars::Sysvar},
-};
+use {crate::state::AddressInfo, quasar_lang::prelude::*};
 
-/// Accounts for creating a new address info account.
+/// Accounts for creating a new address info account. `init` creates it at
+/// its capacity; after the handler its length follows the strings it holds,
+/// and the payer gets back the rent the unused room held.
 #[derive(Accounts)]
 pub struct CreateAddressInfoAccountConstraints {
     #[account(mut)]
     pub payer: Signer,
-    #[account(mut, init, payer = payer, address = AddressInfo::seeds(payer.address()))]
-    pub address_info: Account<AddressInfo>,
+    #[account(init(payer = payer), seeds(payer))]
+    pub address_info: Pda<Account<AddressInfo>>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -20,17 +19,11 @@ pub fn handle_create_address_info(
     house_number: u8,
     street: &str,
     city: &str,
-) -> Result<(), ProgramError> {
-    let rent = Rent::get()?;
-    accounts.address_info.set_inner(
-        AddressInfoInner {
-            house_number,
-            name,
-            street,
-            city,
-        },
-        accounts.payer.to_account_view(),
-        rent.lamports_per_byte(),
-        rent.exemption_threshold_raw(),
-    )
+) -> Result<()> {
+    let address_info = &mut accounts.address_info;
+    address_info.set_house_number(house_number)?;
+    address_info.set_name(name)?;
+    address_info.set_street(street)?;
+    address_info.set_city(city)?;
+    Ok(())
 }

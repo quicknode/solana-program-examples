@@ -3,13 +3,17 @@
 //! single-borrow position per obligation rather than the Anchor version's
 //! multi-asset obligation.
 
-use quasar_lang::prelude::*;
+use quasar_lang::{
+    account::Kind,
+    prelude::*,
+    zeropod::{self, Layout},
+};
 
 /// Top-level market config. PDA: `["lending_market", market_id]`.
 /// Seeded by its `market_id` index alone — the market is not identified by any
 /// individual. `owner` is a stored field used only for authorization. Distinct
 /// ids (0, 1, 2 …) give independent, risk-isolated markets.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"lending_market", market_id: u64)]
 pub struct LendingMarket {
     pub owner: Address,
@@ -20,7 +24,7 @@ pub struct LendingMarket {
 
 /// One asset's pool. PDA: `["reserve", lending_market, liquidity_mint]`.
 /// The reserve PDA is the authority of both `liquidity_vault` and `share_mint`.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"reserve", lending_market: Address, liquidity_mint: Address)]
 pub struct Reserve {
     pub lending_market: Address,
@@ -65,7 +69,7 @@ pub struct Reserve {
 
 /// A borrower's isolated position. PDA: `["obligation", lending_market, owner]`.
 /// `collateral_reserve` / `borrow_reserve` are the zero address until first used.
-#[account(discriminator = 3, set_inner)]
+#[account(discriminator = 3)]
 #[seeds(b"obligation", lending_market: Address, owner: Address)]
 pub struct Obligation {
     pub lending_market: Address,
@@ -86,7 +90,7 @@ pub struct Obligation {
 /// `price_mantissa = price_message.price`, `exponent = price_message.exponent`,
 /// `confidence = price_message.conf` and `last_updated_slot = posted_slot`,
 /// after checking the update's `feed_id`.
-#[account(discriminator = 4, set_inner)]
+#[account(discriminator = 4)]
 #[seeds(b"price_feed", market: Address, mint: Address)]
 pub struct PriceFeed {
     pub market: Address,
@@ -117,3 +121,27 @@ pub struct ShareMintPda;
 #[derive(Seeds)]
 #[seeds(b"obligation_vault", reserve: Address, obligation: Address)]
 pub struct ObligationVaultPda;
+
+impl LendingMarket {
+    /// The market's stored `owner` field. On a wrapper, `.owner()` is the
+    /// program that owns the account, so read the field through the view.
+    pub fn owner_of(view: &<LendingMarket as Layout>::View) -> &Address {
+        view.owner()
+    }
+}
+
+impl Obligation {
+    /// The obligation's stored `owner` field. On a wrapper, `.owner()` is the
+    /// program that owns the account, so read the field through the view.
+    pub fn owner_of(view: &<Obligation as Layout>::View) -> &Address {
+        view.owner()
+    }
+}
+
+/// A copy of the whole `K` a loaded account holds, for a handler to edit and
+/// write back with `set_inner`. The wrapper has already checked the owner and
+/// the discriminator; the data after the discriminator is exactly one `K`.
+pub fn snapshot<K: Kind>(account: &impl Wrapper) -> Result<K> {
+    let body = &account.data()[K::DISCRIMINATOR.len()..];
+    zeropod::from_slice(body).map_err(|_| ProgramError::InvalidAccountData)
+}

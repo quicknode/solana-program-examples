@@ -4,7 +4,7 @@ use quasar_lang::prelude::*;
 /// the `From<LendingError> for ProgramError` conversion that `?` and `require!` use.
 #[error_code]
 pub enum LendingError {
-    MathOverflow = 6000,
+    MathOverflow,
     InvalidConfig,
     ZeroAmount,
     DepositTooSmall,

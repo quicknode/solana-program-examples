@@ -1,14 +1,14 @@
 use {
     crate::{
+        LpMintPda,
         constants::MINIMUM_LIQUIDITY,
         instructions::shared::{
-            err, error, refresh_price_and_funding_within_band, traders_unrealized_pnl, Rounding,
+            Rounding, err, error, refresh_price_and_funding_within_band, traders_unrealized_pnl,
         },
         state::Pool,
-        LpMintPda,
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
-    quasar_lang::{prelude::*, sysvars::clock::Clock},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
@@ -18,27 +18,25 @@ pub struct RemoveLiquidity {
     pub provider: Signer,
     #[account(
         mut,
-        address = Pool::seeds(collateral_mint.address(), oracle_feed.address()),
+        seeds(collateral_mint, oracle_feed, bump = pool.bump()),
         has_one(custody_vault),
     )]
-    pub pool: Account<Pool>,
+    pub pool: Pda<Account<Pool>>,
     /// CHECK: bound to the pool via its seeds.
     pub oracle_feed: UncheckedAccount,
-    pub collateral_mint: Account<Mint>,
-    #[account(mut, address = LpMintPda::seeds(pool.address()))]
-    pub lp_mint: InterfaceAccount<Mint>,
+    pub collateral_mint: InterfaceAccount<Mint>,
+    #[account(mut, seeds(pool))]
+    pub lp_mint: Pda<InterfaceAccount<Mint>, LpMintPda>,
     #[account(mut)]
-    pub custody_vault: Account<Token>,
+    pub custody_vault: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = provider,
-        token(mint = collateral_mint, authority = provider, token_program = token_program),
+        init(payer = provider, idempotent),
+        token(mint = collateral_mint, authority = provider),
     )]
-    pub provider_collateral: Account<Token>,
+    pub provider_collateral: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub provider_lp: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub provider_lp: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
     pub clock: Sysvar<Clock>,
 }
@@ -48,14 +46,13 @@ pub fn handle_remove_liquidity(
     accounts: &mut RemoveLiquidity,
     shares: u64,
     minimum_amount_out: u64,
-    bumps: &RemoveLiquidityBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     if shares == 0 {
         return Err(err(error::ZERO_AMOUNT));
     }
 
-    let slot = accounts.clock.slot.get();
-    let unix_timestamp = accounts.clock.unix_timestamp.get();
+    let slot = accounts.clock.slot();
+    let unix_timestamp = accounts.clock.unix_timestamp();
     let price = refresh_price_and_funding_within_band(
         &mut accounts.pool,
         &accounts.oracle_feed,
@@ -65,16 +62,16 @@ pub fn handle_remove_liquidity(
 
     let lp_supply = accounts.lp_mint.supply();
     let traders = traders_unrealized_pnl(
-        accounts.pool.long_size.get(),
-        accounts.pool.long_size_scaled.get(),
-        accounts.pool.short_size.get(),
-        accounts.pool.short_size_scaled.get(),
+        accounts.pool.long_size(),
+        accounts.pool.long_size_scaled(),
+        accounts.pool.short_size(),
+        accounts.pool.short_size_scaled(),
         price,
         // Rounded up, so the pool is valued low and a fraction of a minor
         // unit lowers what a share redeems for.
         Rounding::Up,
     )?;
-    let aum = (accounts.pool.liquidity.get() as i128)
+    let aum = (accounts.pool.liquidity() as i128)
         .checked_sub(traders)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     if aum <= 0 {
@@ -102,7 +99,7 @@ pub fn handle_remove_liquidity(
     // capped at `liquidity`, the tokens the providers own now. While traders
     // are up instead, the pricing already keeps a withdrawal below `liquidity`
     // minus their profit, leaving that profit's backing in the pool.
-    if amount_out > accounts.pool.liquidity.get() {
+    if amount_out > accounts.pool.liquidity() {
         return Err(err(error::INSUFFICIENT_LIQUIDITY));
     }
     if amount_out < minimum_amount_out {
@@ -111,41 +108,33 @@ pub fn handle_remove_liquidity(
 
     let new_liquidity = accounts
         .pool
-        .liquidity
-        .get()
+        .liquidity()
         .checked_sub(amount_out)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-    accounts.pool.liquidity.set(new_liquidity);
+    accounts.pool.set_liquidity(new_liquidity)?;
 
-    accounts
-        .token_program
-        .burn(
-            &accounts.provider_lp,
-            &accounts.lp_mint,
-            &accounts.provider,
-            shares,
-        )
-        .invoke()?;
+    token::burn(
+        &accounts.token_program,
+        &mut accounts.provider_lp,
+        &mut accounts.lp_mint,
+        &accounts.provider,
+        shares,
+    )
+    .invoke()?;
 
     // The pool signs the CPI below with its own seeds.
-    let bump = [bumps.pool];
-    let seeds: &[Seed] = &[
-        Seed::from(b"pool".as_ref()),
-        Seed::from(accounts.collateral_mint.address().as_ref()),
-        Seed::from(accounts.oracle_feed.address().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.custody_vault,
-            &accounts.collateral_mint,
-            &accounts.provider_collateral,
-            &accounts.pool,
-            amount_out,
-            accounts.collateral_mint.decimals(),
-        )
-        .invoke_signed(seeds)?;
+    let signer = accounts.pool.signer();
+    let decimals = accounts.collateral_mint.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.custody_vault,
+        &accounts.collateral_mint,
+        &mut accounts.provider_collateral,
+        &accounts.pool,
+        amount_out,
+        decimals,
+    )
+    .invoke_signed(&signer)?;
 
     Ok(())
 }

@@ -1,33 +1,37 @@
 use {
     crate::{
+        InitializeFundraiserArgs,
         error::FundraiserError,
-        state::{one_major_unit, Fundraiser, FundraiserInner, MIN_AMOUNT_TO_RAISE},
+        state::{Fundraiser, MIN_AMOUNT_TO_RAISE, one_major_unit},
     },
-    quasar_lang::{prelude::*, sysvars::Sysvar as _},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
+// Token accounts and mints are `InterfaceAccount`s, not `Account`s: Quasar
+// 0.2.0's IDL build cannot describe the classic layout's `COption` fields,
+// so `Account<Mint>` fails `quasar build`. `Program<Token>` still limits
+// every call to classic SPL Token, which refuses Token-2022 accounts.
 #[derive(Accounts)]
+#[data(InitializeFundraiserArgs)]
 pub struct InitializeFundraiserAccountConstraints {
     #[account(mut)]
     pub maker: Signer,
 
-    pub mint_to_raise: Account<Mint>,
+    pub mint_to_raise: InterfaceAccount<Mint>,
 
-    #[account(mut, init, payer = maker, address = Fundraiser::seeds(maker.address()))]
-    pub fundraiser: Account<Fundraiser>,
+    #[account(init(payer = maker), seeds(maker))]
+    pub fundraiser: Pda<Account<Fundraiser>>,
 
     #[account(
-        mut,
-        init(idempotent),
-        payer = maker,
-        token(mint = mint_to_raise, authority = fundraiser, token_program = token_program),
+        init(payer = maker, idempotent),
+        token(mint = mint_to_raise, authority = fundraiser)
     )]
-    pub vault: Account<Token>,
+    pub vault: InterfaceAccount<TokenAccount>,
 
     pub rent: Sysvar<Rent>,
 
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
 
     pub system_program: Program<SystemProgram>,
 }
@@ -37,8 +41,7 @@ pub fn handle_initialize_fundraiser(
     accounts: &mut InitializeFundraiserAccountConstraints,
     amount_to_raise: u64,
     duration: u16,
-    bump: u8,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // The target must be at least MIN_AMOUNT_TO_RAISE major units, expressed
     // in minor units: MIN_AMOUNT_TO_RAISE * 10^decimals.
     let minimum_amount_to_raise = MIN_AMOUNT_TO_RAISE
@@ -51,9 +54,9 @@ pub fn handle_initialize_fundraiser(
     // A zero-day window would close before any contribution could land.
     require!(duration > 0, FundraiserError::InvalidDuration);
 
-    let time_started: i64 = Clock::get()?.unix_timestamp.into();
+    let time_started = Clock::get()?.unix_timestamp;
 
-    accounts.fundraiser.set_inner(FundraiserInner {
+    let fundraiser = Fundraiser {
         maker: *accounts.maker.address(),
         mint_to_raise: *accounts.mint_to_raise.address(),
         vault: *accounts.vault.address(),
@@ -61,9 +64,9 @@ pub fn handle_initialize_fundraiser(
         current_amount: 0,
         time_started,
         duration,
-        claimed: PodBool::from(false),
+        claimed: false,
         open_contributions: 0,
-        bump,
-    });
-    Ok(())
+        bump: accounts.fundraiser.bump(),
+    };
+    accounts.fundraiser.set_inner(&fundraiser)
 }

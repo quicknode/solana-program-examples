@@ -6,7 +6,7 @@ use quasar_lang::prelude::*;
 /// The pool account owns the custody vault and is the liquidity-provider
 /// mint's authority; it signs vault transfers and mint/burn CPIs with its own
 /// seeds. There is no separate signing PDA.
-#[account(discriminator = 100, set_inner)]
+#[account(discriminator = 100)]
 #[seeds(b"pool", collateral_mint: Address, oracle_feed: Address)]
 pub struct Pool {
     pub authority: Address,
@@ -87,11 +87,10 @@ pub struct Pool {
 }
 
 /// One trader's leveraged position, one PDA per (pool, owner). Unlike the Anchor
-/// sibling — which seeds the position by side so a trader can hold a long and a
-/// short at once — Quasar's `address` constraint can only reference account
-/// inputs, not instruction arguments, so `side` is stored in the account rather
-/// than used as a seed. A trader therefore holds one position per pool here.
-#[account(discriminator = 101, set_inner)]
+/// sibling, which seeds the position by side so a trader can hold a long and a
+/// short at once, this program stores `side` in the account rather than using
+/// it as a seed. A trader therefore holds one position per pool here.
+#[account(discriminator = 101)]
 #[seeds(b"position", pool: Address, owner: Address)]
 pub struct Position {
     pub owner: Address,

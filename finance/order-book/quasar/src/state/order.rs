@@ -1,4 +1,4 @@
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, zeropod::Layout};
 
 pub const ORDER_SEED: &[u8] = b"order";
 
@@ -43,7 +43,7 @@ pub enum OrderStatus {
 /// A single order. PDA: `["order", market, order_id]`. The order id is the
 /// book's monotonic `next_order_id` at placement time, so each order gets a
 /// unique, deterministic address.
-#[account(discriminator = 3, set_inner)]
+#[account(discriminator = 3)]
 #[seeds(b"order", market: Address, order_id: u64)]
 pub struct Order {
     pub market: Address,
@@ -65,19 +65,12 @@ pub fn remaining_quantity(original_quantity: u64, filled_quantity: u64) -> u64 {
     original_quantity.saturating_sub(filled_quantity)
 }
 
-/// Copy an order account's current state into an owned `OrderInner` so a
-/// handler can mutate it and write it back with `set_inner`.
-pub fn snapshot_order(order: &Account<Order>) -> OrderInner {
-    OrderInner {
-        market: order.market,
-        owner: order.owner,
-        order_id: u64::from(order.order_id),
-        side: order.side,
-        price: u64::from(order.price),
-        original_quantity: u64::from(order.original_quantity),
-        filled_quantity: u64::from(order.filled_quantity),
-        status: order.status,
-        timestamp: i64::from(order.timestamp),
-        bump: order.bump,
+impl Order {
+    /// The `owner` field of a stored Order. On a wrapper such as
+    /// `Account<Order>`, `.owner()` is the account's owning program (the
+    /// `Wrapper` method), not this field, so code that means the field
+    /// calls this instead.
+    pub fn owner_of(view: &<Order as Layout>::View) -> &Address {
+        view.owner()
     }
 }

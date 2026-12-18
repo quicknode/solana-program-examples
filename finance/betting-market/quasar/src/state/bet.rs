@@ -14,7 +14,7 @@ pub const BET_SEED: &[u8] = b"bet";
 /// index, so there is no limit on how many positions a wallet holds.
 ///
 /// PDA: `["bet", outcome, bettor]`.
-#[account(discriminator = 4, set_inner)]
+#[account(discriminator = 4)]
 #[seeds(b"bet", outcome: Address, bettor: Address)]
 pub struct Bet {
     pub bettor: Address,

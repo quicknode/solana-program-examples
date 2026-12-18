@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (0 and 1), their
+  accounts, the `fund_lamports: u64` argument, the `rent_vault` and `rent_vault_config` seeds
+  and the `RentVaultConfig` layout are unchanged. Only the vault's authority can spend from it,
+  and the vault is still set up once.
+- The vault pays for the new account through `quasar_lang::system::create`, which reads the rent
+  itself. It sends the same `create_account` call for an account with no lamports; an account
+  that already holds lamports is now topped up, allocated and assigned instead of failing.
+- Errors: a second `init_rent_vault` now fails in the System Program with
+  `SystemError::AccountAlreadyInUse` (custom error 0) instead of
+  `ProgramError::AccountAlreadyInitialized`. A wallet that is not the vault's authority now gets
+  Quasar 0.2's `HasOne` (custom error 3004) instead of 0.1.0's `HasOneMismatch` (3005).
+- Tests moved to `tests/pda_rent_payer.rs` on the 0.2.0 `quasar-test` harness (Mollusk).
+
 ## [2026-12-17]
 
 ### Fixed

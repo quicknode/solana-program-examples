@@ -14,7 +14,7 @@ pub const APPROVED_ASSET_SEED: &[u8] = b"approved_asset";
 /// mint themselves, or pairing a real mint with a feed they control.
 ///
 /// PDA: `["registry", authority]`.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"registry", authority: Address)]
 pub struct Registry {
     pub authority: Address,
@@ -26,7 +26,7 @@ pub struct Registry {
 /// never supplies the feed.
 ///
 /// PDA: `["approved_asset", registry, mint]`.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"approved_asset", registry: Address, mint: Address)]
 pub struct ApprovedAsset {
     pub registry: Address,

@@ -1,4 +1,4 @@
-use quasar_lang::prelude::*;
+use {quasar_lang::prelude::*, solana_msg::sol_log};
 
 /// Accounts for the hello instruction.
 /// A payer (signer) is required to submit the transaction, but the program
@@ -10,8 +10,8 @@ pub struct HelloAccountConstraints {
 }
 
 #[inline(always)]
-pub fn handle_hello(_accounts: &mut HelloAccountConstraints) -> Result<(), ProgramError> {
-    log("Hello, Solana!");
-    log("Our program's Program ID: 2phbC62wekpw95XuBk4i1KX4uA8zBUWmYbiTMhicSuBV");
+pub fn handle_hello(_accounts: &mut HelloAccountConstraints) -> Result<()> {
+    sol_log("Hello, Solana!");
+    sol_log("Our program's Program ID: 2phbC62wekpw95XuBk4i1KX4uA8zBUWmYbiTMhicSuBV");
     Ok(())
 }

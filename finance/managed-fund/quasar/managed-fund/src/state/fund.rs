@@ -1,4 +1,4 @@
-use quasar_lang::prelude::*;
+use quasar_lang::{account::Kind, prelude::*, zeropod};
 
 use crate::errors::FundError;
 
@@ -30,6 +30,8 @@ pub const MINIMUM_SHARES: u64 = 1_000;
 /// Bytes of `Fund::asset_holdings`: one little-endian u64 per asset index.
 pub const ASSET_HOLDINGS_BYTES: usize = MAX_ASSETS as usize * 8;
 
+const _: () = assert!(ASSET_HOLDINGS_BYTES == 128);
+
 /// Decode `Fund::asset_holdings` into one amount per asset index.
 pub fn read_asset_holdings(bytes: &[u8; ASSET_HOLDINGS_BYTES]) -> [u64; MAX_ASSETS as usize] {
     let mut holdings = [0u64; MAX_ASSETS as usize];
@@ -55,7 +57,7 @@ pub fn write_asset_holdings(holdings: &[u64; MAX_ASSETS as usize]) -> [u8; ASSET
 /// One fund (basket). PDA `["fund", index]`, addressed by a
 /// caller-chosen counter rather than the manager's key. The index is stored so
 /// every handler can re-derive the PDA to sign for the vaults and share mint.
-#[account(discriminator = 3, set_inner)]
+#[account(discriminator = 3)]
 #[seeds(b"fund", index: u64)]
 pub struct Fund {
     pub index: u64,
@@ -86,7 +88,10 @@ pub struct Fund {
     /// Stored as little-endian u64s because zero-copy accounts hold byte arrays
     /// only; read and write it with `read_asset_holdings` and
     /// `write_asset_holdings`.
-    pub asset_holdings: [u8; ASSET_HOLDINGS_BYTES],
+    ///
+    /// The length is written out because the IDL build accepts only a literal
+    /// array length; the assertion below ties it to `ASSET_HOLDINGS_BYTES`.
+    pub asset_holdings: [u8; 128],
     pub last_fee_accrual_timestamp: i64,
     pub asset_count: u8,
     pub total_weight_bps: u16,
@@ -96,7 +101,7 @@ pub struct Fund {
 /// One basket asset. PDA `["asset", fund, index]`, so the full set is the
 /// contiguous range `0..asset_count`: any handler computing net asset value
 /// re-derives every index and refuses to proceed if an asset account is missing.
-#[account(discriminator = 4, set_inner)]
+#[account(discriminator = 4)]
 #[seeds(b"asset", fund: Address, index: u8)]
 pub struct AssetConfig {
     pub fund: Address,
@@ -132,52 +137,23 @@ pub struct UsdcVaultPda;
 #[seeds(b"asset_vault", fund: Address, index: u8)]
 pub struct AssetVaultPda;
 
-pub fn snapshot_fund(fund: &Account<Fund>) -> FundInner {
-    FundInner {
-        index: u64::from(fund.index),
-        manager: fund.manager,
-        registry: fund.registry,
-        share_mint: fund.share_mint,
-        usdc_mint: fund.usdc_mint,
-        usdc_decimals: fund.usdc_decimals,
-        swap_router: fund.swap_router,
-        fee_bps: u16::from(fund.fee_bps),
-        max_slippage_bps: u16::from(fund.max_slippage_bps),
-        rebalance_threshold_bps: u16::from(fund.rebalance_threshold_bps),
-        total_shares: u64::from(fund.total_shares),
-        usdc_holdings: u64::from(fund.usdc_holdings),
-        asset_holdings: fund.asset_holdings,
-        last_fee_accrual_timestamp: i64::from(fund.last_fee_accrual_timestamp),
-        asset_count: fund.asset_count,
-        total_weight_bps: u16::from(fund.total_weight_bps),
-        bump: fund.bump,
+/// Validate a remaining-account AssetConfig and copy it out. This makes the
+/// checks `Account<AssetConfig>` would make (this program owns it, it starts
+/// with the discriminator, and its data is exactly one `AssetConfig`) and
+/// reports any failure as `InvalidAssetAccount`, as the Anchor build's
+/// `AssetConfig::load_checked` does.
+///
+/// Remaining accounts arrive as `UncheckedAccount`s because deposit, withdraw
+/// and rebalance take asset configs, vaults, mints, router rates and price
+/// feeds in one list, and Quasar 0.2.0's `Remaining<W>` checks every account
+/// as the same wrapper `W`.
+pub fn load_asset_config(account: &impl Wrapper) -> Result<AssetConfig> {
+    if *account.owner() != AssetConfig::OWNER {
+        return Err(FundError::InvalidAssetAccount.into());
     }
-}
-
-/// Read-only view of one asset config's fields, used both for declared accounts
-/// and for configs passed via remaining accounts.
-pub struct AssetConfigView {
-    pub fund: Address,
-    pub index: u8,
-    pub mint: Address,
-    pub decimals: u8,
-    pub price_feed: Address,
-    pub vault: Address,
-    pub weight_bps: u16,
-}
-
-/// Validate a remaining-account AssetConfig (owner + discriminator) and copy its
-/// fields out. Mirrors the Anchor build's `AssetConfig::load_checked`.
-pub fn load_asset_config(view: &AccountView) -> Result<AssetConfigView, ProgramError> {
-    let account = Account::<AssetConfig>::from_account_view(view)
-        .map_err(|_| ProgramError::from(FundError::InvalidAssetAccount))?;
-    Ok(AssetConfigView {
-        fund: account.fund,
-        index: account.index,
-        mint: account.mint,
-        decimals: account.decimals,
-        price_feed: account.price_feed,
-        vault: account.vault,
-        weight_bps: u16::from(account.weight_bps),
-    })
+    let body = account
+        .data()
+        .strip_prefix(AssetConfig::DISCRIMINATOR)
+        .ok_or(FundError::InvalidAssetAccount)?;
+    zeropod::from_slice(body).map_err(|_| FundError::InvalidAssetAccount.into())
 }

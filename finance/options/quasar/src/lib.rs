@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 //! Quasar port of the options example. The design, math, and behavior match
 //! the Anchor sibling at `finance/options/anchor`; see its README for the
@@ -11,35 +11,67 @@ pub mod constants;
 pub mod errors;
 pub mod instructions;
 pub mod state;
-#[cfg(test)]
-mod tests;
 
-use instructions::*;
+use instructions::{
+    BuyOptionAccountConstraints, BuyOptionArguments, CancelOptionAccountConstraints,
+    CollectFeesAccountConstraints, CollectProceedsAccountConstraints,
+    ExerciseOptionAccountConstraints, InitializeMarketAccountConstraints,
+    ReclaimCollateralAccountConstraints, WriteOptionAccountConstraints, WriteOptionArguments,
+};
 
 declare_id!("2gmMGMmipfYypLxWsvQ5GQJT5AGnMWmk4Rb9vQMRo6ig");
+
+/// The `initialize_market` instruction's data.
+#[derive(InstructionData)]
+pub struct InitializeMarketArgs {
+    pub fee_bps: u16,
+}
+
+/// The `write_option` instruction's data.
+#[derive(InstructionData)]
+pub struct WriteOptionArgs {
+    pub id: u64,
+    pub kind: u8,
+    pub underlying_amount: u64,
+    pub strike_amount: u64,
+    pub premium: u64,
+    pub expiry: i64,
+}
+
+/// The `buy_option` instruction's data: the five terms the buyer saw.
+#[derive(InstructionData)]
+pub struct BuyOptionArgs {
+    pub kind: u8,
+    pub underlying_amount: u64,
+    pub strike_amount: u64,
+    pub premium: u64,
+    pub expiry: i64,
+}
 
 #[program]
 mod quasar_options {
     use super::*;
 
-    #[instruction(discriminator = 0)]
+    #[instruction(0)]
     pub fn initialize_market(
-        ctx: Ctx<InitializeMarketAccountConstraints>,
-        fee_bps: u16,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_initialize_market(&mut ctx.accounts, fee_bps, &ctx.bumps)
+        mut ctx: Ctx<InitializeMarketAccountConstraints, InitializeMarketArgs>,
+    ) -> Result<()> {
+        let fee_bps = ctx.data.fee_bps;
+        instructions::handle_initialize_market(&mut ctx.accounts, fee_bps)
     }
 
-    #[instruction(discriminator = 1)]
+    #[instruction(1)]
     pub fn write_option(
-        ctx: Ctx<WriteOptionAccountConstraints>,
-        id: u64,
-        kind: u8,
-        underlying_amount: u64,
-        strike_amount: u64,
-        premium: u64,
-        expiry: i64,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<WriteOptionAccountConstraints, WriteOptionArgs>,
+    ) -> Result<()> {
+        let WriteOptionArgs {
+            id,
+            kind,
+            underlying_amount,
+            strike_amount,
+            premium,
+            expiry,
+        } = ctx.data;
         instructions::handle_write_option(
             &mut ctx.accounts,
             WriteOptionArguments {
@@ -50,21 +82,20 @@ mod quasar_options {
                 premium,
                 expiry,
             },
-            &ctx.bumps,
         )
     }
 
     /// The five terms are the ones the buyer saw; the purchase is refused
     /// unless the option still has exactly those terms.
-    #[instruction(discriminator = 2)]
-    pub fn buy_option(
-        ctx: Ctx<BuyOptionAccountConstraints>,
-        kind: u8,
-        underlying_amount: u64,
-        strike_amount: u64,
-        premium: u64,
-        expiry: i64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(2)]
+    pub fn buy_option(mut ctx: Ctx<BuyOptionAccountConstraints, BuyOptionArgs>) -> Result<()> {
+        let BuyOptionArgs {
+            kind,
+            underlying_amount,
+            strike_amount,
+            premium,
+            expiry,
+        } = ctx.data;
         instructions::handle_buy_option(
             &mut ctx.accounts,
             BuyOptionArguments {
@@ -77,32 +108,28 @@ mod quasar_options {
         )
     }
 
-    #[instruction(discriminator = 3)]
-    pub fn cancel_option(ctx: Ctx<CancelOptionAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(3)]
+    pub fn cancel_option(mut ctx: Ctx<CancelOptionAccountConstraints>) -> Result<()> {
         instructions::handle_cancel_option(&mut ctx.accounts)
     }
 
-    #[instruction(discriminator = 4)]
-    pub fn exercise_option(ctx: Ctx<ExerciseOptionAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(4)]
+    pub fn exercise_option(mut ctx: Ctx<ExerciseOptionAccountConstraints>) -> Result<()> {
         instructions::handle_exercise_option(&mut ctx.accounts)
     }
 
-    #[instruction(discriminator = 5)]
-    pub fn collect_proceeds(
-        ctx: Ctx<CollectProceedsAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+    #[instruction(5)]
+    pub fn collect_proceeds(mut ctx: Ctx<CollectProceedsAccountConstraints>) -> Result<()> {
         instructions::handle_collect_proceeds(&mut ctx.accounts)
     }
 
-    #[instruction(discriminator = 6)]
-    pub fn reclaim_collateral(
-        ctx: Ctx<ReclaimCollateralAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+    #[instruction(6)]
+    pub fn reclaim_collateral(mut ctx: Ctx<ReclaimCollateralAccountConstraints>) -> Result<()> {
         instructions::handle_reclaim_collateral(&mut ctx.accounts)
     }
 
-    #[instruction(discriminator = 7)]
-    pub fn collect_fees(ctx: Ctx<CollectFeesAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(7)]
+    pub fn collect_fees(mut ctx: Ctx<CollectFeesAccountConstraints>) -> Result<()> {
         instructions::handle_collect_fees(&mut ctx.accounts)
     }
 }

@@ -1,10 +1,9 @@
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, system, sysvar::RentSource, wrapper::ProgramId};
 use quasar_spl::prelude::*;
 
 use crate::errors::OrderBookError;
-use crate::state::{
-    load_order_book_init, BaseVaultPda, FeeVaultPda, Market, MarketInner, QuoteVaultPda,
-};
+use crate::state::{BaseVaultPda, FeeVaultPda, Market, QuoteVaultPda, load_order_book_init};
+use crate::token_calls::{TOKEN_ACCOUNT_LEN, initialize_account3};
 
 // Basis points are hundredths of a percent; 10000 bps == 100%. Fees above 100%
 // would be nonsensical, so we cap here.
@@ -15,12 +14,8 @@ pub struct InitializeMarketAccountConstraints {
     #[account(mut)]
     pub authority: Signer,
 
-    #[account(
-        init,
-        payer = authority,
-        address = Market::seeds(base_mint.address(), quote_mint.address())
-    )]
-    pub market: Account<Market>,
+    #[account(init(payer = authority), seeds(base_mint, quote_mint))]
+    pub market: Pda<Account<Market>>,
 
     // The order book is a ~180 KB zero-copy account (two 1024-slot critbit
     // slabs back to back). Solana's BPF runtime caps inner-CPI account
@@ -37,42 +32,34 @@ pub struct InitializeMarketAccountConstraints {
     #[account(mut)]
     pub order_book: UncheckedAccount,
 
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    // Token accounts and mints are `InterfaceAccount`s, not `Account`s:
+    // Quasar 0.2.0's IDL build cannot describe the classic layout's
+    // `COption` fields. `Program<Token>` still limits every call to classic
+    // SPL Token, which refuses Token-2022 accounts.
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
 
-    #[account(
-        init,
-        payer = authority,
-        address = BaseVaultPda::seeds(market.address()),
-        token(mint = base_mint, authority = market, token_program = token_program),
-    )]
-    pub base_vault: Account<Token>,
+    // The three vaults are token accounts at PDAs of the market, with the
+    // market as their authority. Quasar 0.2.0's `init(..), token(..)` takes
+    // no `seeds`, so `seeds(market)` only checks each address here, and the
+    // handler creates and initializes the vaults with hand-built calls.
+    #[account(mut, seeds(market))]
+    pub base_vault: Pda<UncheckedAccount, BaseVaultPda>,
 
-    #[account(
-        init,
-        payer = authority,
-        address = QuoteVaultPda::seeds(market.address()),
-        token(mint = quote_mint, authority = market, token_program = token_program),
-    )]
-    pub quote_vault: Account<Token>,
+    #[account(mut, seeds(market))]
+    pub quote_vault: Pda<UncheckedAccount, QuoteVaultPda>,
 
     // Taker fees accumulate here (quote mint). Separate from quote_vault so
     // maker-owed balances and market-earned fees can't be confused.
-    #[account(
-        init,
-        payer = authority,
-        address = FeeVaultPda::seeds(market.address()),
-        token(mint = quote_mint, authority = market, token_program = token_program),
-    )]
-    pub fee_vault: Account<Token>,
+    #[account(mut, seeds(market))]
+    pub fee_vault: Pda<UncheckedAccount, FeeVaultPda>,
 
     pub rent: Sysvar<Rent>,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub fn handle_initialize_market(
     accounts: &mut InitializeMarketAccountConstraints,
     fee_basis_points: u16,
@@ -80,8 +67,7 @@ pub fn handle_initialize_market(
     base_lot_size: u64,
     quote_lot_size: u64,
     min_order_size: u64,
-    bumps: &InitializeMarketAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(tick_size > 0, OrderBookError::InvalidTickSize);
     require!(base_lot_size > 0, OrderBookError::InvalidBaseLotSize);
     require!(quote_lot_size > 0, OrderBookError::InvalidQuoteLotSize);
@@ -92,27 +78,79 @@ pub fn handle_initialize_market(
     );
 
     let market_address = *accounts.market.address();
-    let order_book_address = *accounts.order_book.to_account_view().address();
+    let order_book_address = *accounts.order_book.address();
 
     // Initialize the order book in place. The client pre-created it as a
     // program-owned, zeroed account; verify ownership before casting.
-    {
-        let view = accounts.order_book.to_account_view();
-        require!(
-            view.owned_by(&crate::ID),
-            OrderBookError::InvalidOrderBookOwner
-        );
-        // SAFETY: `order_book` is writable and not aliased elsewhere in this
-        // instruction. The cast mirrors the read-only raw-slice pattern used
-        // in the pyth example, extended to a mutable slice for initialization.
-        let data =
-            unsafe { core::slice::from_raw_parts_mut(view.data_ptr() as *mut u8, view.data_len()) };
-        let order_book = load_order_book_init(data)?;
-        // The order book is not a PDA, so its stored `bump` is unused (0).
-        order_book.initialize(market_address.to_bytes(), 0);
-    }
+    require!(
+        *accounts.order_book.owner() == crate::ID,
+        OrderBookError::InvalidOrderBookOwner
+    );
+    let order_book = load_order_book_init(accounts.order_book.data_mut())?;
+    // The order book is not a PDA, so its stored `bump` is unused (0).
+    order_book.initialize(market_address.to_bytes(), 0);
 
-    accounts.market.set_inner(MarketInner {
+    // Create each vault at its PDA, owned by the Token program, then make it
+    // a token account of its mint with the market as its authority.
+    let rent = RentSource::new(Some(accounts.rent.entry()));
+    let base_vault_signer =
+        BaseVaultPda::seeds(&market_address).with_bump(accounts.base_vault.bump());
+    system::create(
+        &accounts.system_program,
+        &accounts.authority,
+        &mut accounts.base_vault,
+        TOKEN_ACCOUNT_LEN,
+        &Token::ID,
+        Some(&base_vault_signer),
+        &rent,
+    )?;
+    initialize_account3(
+        &accounts.token_program,
+        &mut accounts.base_vault,
+        &accounts.base_mint,
+        &market_address,
+    )
+    .invoke()?;
+
+    let quote_vault_signer =
+        QuoteVaultPda::seeds(&market_address).with_bump(accounts.quote_vault.bump());
+    system::create(
+        &accounts.system_program,
+        &accounts.authority,
+        &mut accounts.quote_vault,
+        TOKEN_ACCOUNT_LEN,
+        &Token::ID,
+        Some(&quote_vault_signer),
+        &rent,
+    )?;
+    initialize_account3(
+        &accounts.token_program,
+        &mut accounts.quote_vault,
+        &accounts.quote_mint,
+        &market_address,
+    )
+    .invoke()?;
+
+    let fee_vault_signer = FeeVaultPda::seeds(&market_address).with_bump(accounts.fee_vault.bump());
+    system::create(
+        &accounts.system_program,
+        &accounts.authority,
+        &mut accounts.fee_vault,
+        TOKEN_ACCOUNT_LEN,
+        &Token::ID,
+        Some(&fee_vault_signer),
+        &rent,
+    )?;
+    initialize_account3(
+        &accounts.token_program,
+        &mut accounts.fee_vault,
+        &accounts.quote_mint,
+        &market_address,
+    )
+    .invoke()?;
+
+    let bump = accounts.market.bump();
+    accounts.market.set_inner(&Market {
         authority: *accounts.authority.address(),
         base_mint: *accounts.base_mint.address(),
         quote_mint: *accounts.quote_mint.address(),
@@ -125,9 +163,9 @@ pub fn handle_initialize_market(
         base_lot_size,
         quote_lot_size,
         min_order_size,
-        is_active: PodBool::from(true),
-        bump: bumps.market,
-    });
+        is_active: true,
+        bump,
+    })?;
 
     Ok(())
 }

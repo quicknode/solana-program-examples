@@ -12,6 +12,6 @@ pub mod ordertree;
 
 pub use iterator::OrderTreeIter;
 pub use nodes::{
-    new_node_key, AnyNode, InnerNode, LeafNode, NodeHandle, NodeRef, NodeTag, NODE_SIZE,
+    AnyNode, InnerNode, LeafNode, NODE_SIZE, NodeHandle, NodeRef, NodeTag, new_node_key,
 };
-pub use ordertree::{OrderTreeNodes, OrderTreeRoot, OrderTreeType, MAX_TREE_NODES};
+pub use ordertree::{MAX_TREE_NODES, OrderTreeNodes, OrderTreeRoot, OrderTreeType};

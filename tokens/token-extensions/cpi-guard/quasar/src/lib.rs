@@ -1,23 +1,12 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 use quasar_lang::{
-    cpi::{CpiCall, InstructionAccount},
+    cpi::{Cpi, CpiAccount},
     prelude::*,
 };
-
-#[cfg(test)]
-mod tests;
+use quasar_spl::prelude::Token2022;
 
 declare_id!("6tU3MEowU6oxxeDZLSxEwzcEZsZrhBJsfUR6xECvShid");
-
-/// Correct Token Extensions program ID (quasar-spl 0.0.0 has wrong bytes).
-pub struct Token2022Program;
-impl Id for Token2022Program {
-    const ID: Address = Address::new_from_array([
-        6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252,
-        77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252,
-    ]);
-}
 
 /// CPI Guard prevents delegated transfers via CPI. This program demonstrates
 /// that a CPI transfer_checked call will fail when the sender's token account
@@ -28,8 +17,8 @@ mod quasar_cpi_guard {
 
     /// Attempt a CPI transfer_checked. Will fail if CPI Guard is enabled
     /// on the sender's token account.
-    #[instruction(discriminator = 0)]
-    pub fn cpi_transfer(ctx: Ctx<CpiTransferAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn cpi_transfer(mut ctx: Ctx<CpiTransferAccountConstraints>) -> Result<()> {
         handle_cpi_transfer(&mut ctx.accounts)
     }
 }
@@ -43,32 +32,24 @@ pub struct CpiTransferAccountConstraints {
     pub mint_account: UncheckedAccount,
     #[account(mut)]
     pub recipient_token_account: UncheckedAccount,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
 }
 
 #[inline(always)]
-fn handle_cpi_transfer(accounts: &mut CpiTransferAccountConstraints) -> Result<(), ProgramError> {
+fn handle_cpi_transfer(accounts: &mut CpiTransferAccountConstraints) -> Result<()> {
     // TransferChecked: opcode 12, amount=1, decimals=9
     let mut data = [0u8; 10];
     data[0] = 12;
     data[1..9].copy_from_slice(&1u64.to_le_bytes());
     data[9] = 9; // decimals
 
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
+    Cpi::new(
+        &accounts.token_program,
         [
-            InstructionAccount::writable(accounts.sender_token_account.to_account_view().address()),
-            InstructionAccount::readonly(accounts.mint_account.to_account_view().address()),
-            InstructionAccount::writable(
-                accounts.recipient_token_account.to_account_view().address(),
-            ),
-            InstructionAccount::readonly_signer(accounts.sender.to_account_view().address()),
-        ],
-        [
-            accounts.sender_token_account.to_account_view(),
-            accounts.mint_account.to_account_view(),
-            accounts.recipient_token_account.to_account_view(),
-            accounts.sender.to_account_view(),
+            CpiAccount::writable(&mut accounts.sender_token_account),
+            CpiAccount::readonly(&accounts.mint_account),
+            CpiAccount::writable(&mut accounts.recipient_token_account),
+            CpiAccount::readonly(&accounts.sender).signer(),
         ],
         data,
     )

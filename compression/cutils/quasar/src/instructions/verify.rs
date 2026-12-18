@@ -1,15 +1,11 @@
-use crate::bubblegum_types::{get_asset_id, leaf_schema_v1_hash};
-use crate::*;
-use quasar_lang::{
-    cpi::{InstructionAccount, InstructionView},
-    remaining::RemainingAccounts,
+use {
+    crate::{
+        AccountCompression, LeafArgs,
+        bubblegum_types::{get_asset_id, leaf_schema_v1_hash},
+        proof, *,
+    },
+    quasar_lang::cpi::CpiAccount,
 };
-
-/// Maximum proof nodes for the merkle tree.
-const MAX_PROOF_NODES: usize = 24;
-
-/// 1 fixed account (merkle_tree) + proof nodes.
-const MAX_CPI_ACCOUNTS: usize = 1 + MAX_PROOF_NODES;
 
 /// spl-account-compression verify_leaf discriminator: sha256("global:verify_leaf")[..8]
 const VERIFY_LEAF_DISCRIMINATOR: [u8; 8] = [0x7c, 0xdc, 0x16, 0xdf, 0x68, 0x0a, 0xfa, 0xe0];
@@ -24,84 +20,52 @@ pub struct VerifyAccountConstraints {
     pub merkle_tree: UncheckedAccount,
     /// SPL Account Compression program.
     #[account(address = SPL_ACCOUNT_COMPRESSION_ID)]
-    pub compression_program: UncheckedAccount,
+    pub compression_program: Program<AccountCompression>,
+    /// The proof nodes, in order from the leaf up.
+    pub proof: Remaining<UncheckedAccount>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn handle_verify(
-    accounts: &mut VerifyAccountConstraints,
-    root: [u8; 32],
-    data_hash: [u8; 32],
-    creator_hash: [u8; 32],
-    nonce: u64,
-    index: u32,
-    remaining: RemainingAccounts<'_>,
-) -> Result<(), ProgramError> {
+pub fn handle_verify(accounts: VerifyAccountConstraints, args: &LeafArgs) -> Result<()> {
+    let VerifyAccountConstraints {
+        leaf_owner,
+        leaf_delegate,
+        merkle_tree,
+        compression_program,
+        proof,
+    } = accounts;
+
     // Compute asset ID and leaf hash
-    let asset_id = get_asset_id(accounts.merkle_tree.address(), nonce);
+    let asset_id = get_asset_id(merkle_tree.address(), args.nonce)?;
     let leaf_hash = leaf_schema_v1_hash(
         &asset_id,
-        accounts.leaf_owner.address(),
-        accounts.leaf_delegate.address(),
-        nonce,
-        &data_hash,
-        &creator_hash,
+        leaf_owner.address(),
+        leaf_delegate.address(),
+        args.nonce,
+        &args.data_hash,
+        &args.creator_hash,
     );
 
     // Build verify_leaf instruction data: discriminator(8) + root(32) + leaf(32) + index(4) = 76
     let mut ix_data = [0u8; 76];
     ix_data[0..8].copy_from_slice(&VERIFY_LEAF_DISCRIMINATOR);
-    ix_data[8..40].copy_from_slice(&root);
+    ix_data[8..40].copy_from_slice(&args.root);
     ix_data[40..72].copy_from_slice(&leaf_hash);
-    ix_data[72..76].copy_from_slice(&index.to_le_bytes());
+    ix_data[72..76].copy_from_slice(&args.index.to_le_bytes());
 
-    // Collect proof nodes.
-    //
-    // `remaining.iter()` yields `Result<RemainingAccount, _>` in newer
-    // quasar-lang. Reach the inner `AccountView` via the unchecked accessor
-    // - we only read addresses/views to forward to the compression CPI as
-    // proof nodes; no aliased data access.
-    let placeholder = accounts.compression_program.to_account_view().clone();
-    let mut proof_views: [AccountView; MAX_PROOF_NODES] =
-        core::array::from_fn(|_| placeholder.clone());
-    let mut proof_count = 0usize;
-    for result in remaining.iter() {
-        if proof_count >= MAX_PROOF_NODES {
-            break;
-        }
-        let account = result?;
-        // SAFETY: Only reads address and forwards an immutable view to CPI.
-        proof_views[proof_count] = unsafe { account.as_account_view_unchecked() }.clone();
-        proof_count += 1;
+    // Collect the proof nodes, at most `MAX_PROOF_NODES` of them.
+    let mut nodes: [Option<UncheckedAccount>; proof::MAX_PROOF_NODES] =
+        [const { None }; proof::MAX_PROOF_NODES];
+    let mut count = 0;
+    for (slot, node) in nodes.iter_mut().zip(proof) {
+        *slot = Some(node?);
+        count += 1;
     }
 
-    let total_accounts = 1 + proof_count;
-
-    // Build instruction accounts: merkle_tree + proof nodes
-    let tree_addr = accounts.merkle_tree.address();
-    let mut ix_accounts: [InstructionAccount; MAX_CPI_ACCOUNTS] =
-        core::array::from_fn(|_| InstructionAccount::readonly(tree_addr));
-
-    ix_accounts[0] = InstructionAccount::readonly(accounts.merkle_tree.address());
-    for i in 0..proof_count {
-        ix_accounts[1 + i] = InstructionAccount::readonly(proof_views[i].address());
-    }
-
-    // Build account views
-    let tree_view = accounts.merkle_tree.to_account_view().clone();
-    let mut views: [AccountView; MAX_CPI_ACCOUNTS] = core::array::from_fn(|_| tree_view.clone());
-
-    views[0] = accounts.merkle_tree.to_account_view().clone();
-    views[1..1 + proof_count].clone_from_slice(&proof_views[..proof_count]);
-
-    let instruction = InstructionView {
-        program_id: accounts.compression_program.address(),
-        data: &ix_data,
-        accounts: &ix_accounts[..total_accounts],
-    };
-
-    solana_instruction_view::cpi::invoke_with_bounds::<MAX_CPI_ACCOUNTS, AccountView>(
-        &instruction,
-        &views[..total_accounts],
+    // Instruction accounts: merkle_tree, then the proof nodes.
+    proof::invoke_with_proof(
+        &compression_program,
+        [CpiAccount::readonly(&merkle_tree)],
+        &nodes[..count],
+        ix_data,
     )
 }

@@ -1,62 +1,52 @@
 use {
     crate::{
+        ConfigPda, LiquidityMintPda, PoolPda,
         error::AmmError,
         state::{Config, PoolConfig},
-        ConfigPda, LiquidityMintPda, PoolPda,
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
 #[derive(Accounts)]
 pub struct WithdrawLiquidityAccountConstraints {
-    #[account(address = ConfigPda::seeds())]
-    pub config: Account<Config>,
+    #[account(seeds())]
+    pub config: Pda<Account<Config>, ConfigPda>,
     /// Owns both reserves and signs the transfers out of them.
     #[account(
-        address = PoolPda::seeds(config.address(), mint_a.address(), mint_b.address()),
-        has_one(pool_a) @ AmmError::InvalidPoolVault,
-        has_one(pool_b) @ AmmError::InvalidPoolVault,
+        seeds(config, mint_a, mint_b),
+        has_one(pool_a @ AmmError::InvalidPoolVault),
+        has_one(pool_b @ AmmError::InvalidPoolVault),
     )]
-    pub pool_config: Account<PoolConfig>,
+    pub pool_config: Pda<Account<PoolConfig>, PoolPda>,
     pub depositor: Signer,
     /// LP mint at the LiquidityMintPda.
-    ///
-    /// Typed as `InterfaceAccount<Mint>` rather than `Account<Mint>` because
-    /// newer quasar-lang requires `T: Discriminator` when combining `address =`
-    /// with `Account<T>` (it reads `T::BUMP_OFFSET`). SPL `Mint` doesn't
-    /// implement `Discriminator`; `InterfaceAccount` takes the generic
-    /// existing-account verifier path that doesn't need it.
-    #[account(mut, address = LiquidityMintPda::seeds(config.address(), mint_a.address(), mint_b.address()))]
-    pub liquidity_provider_mint: InterfaceAccount<Mint>,
+    #[account(mut, seeds(config, mint_a, mint_b))]
+    pub liquidity_provider_mint: Pda<InterfaceAccount<Mint>, LiquidityMintPda>,
     #[account(mut)]
-    pub mint_a: Account<Mint>,
+    pub mint_a: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub mint_b: Account<Mint>,
+    pub mint_b: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub pool_a: Account<Token>,
+    pub pool_a: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub pool_b: Account<Token>,
+    pub pool_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub liquidity_provider_token: Account<Token>,
+    pub liquidity_provider_token: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = payer,
-        token(mint = mint_a, authority = depositor, token_program = token_program),
+        init(payer = payer, idempotent),
+        token(mint = mint_a, authority = depositor),
     )]
-    pub token_a: Account<Token>,
+    pub token_a: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = payer,
-        token(mint = mint_b, authority = depositor, token_program = token_program),
+        init(payer = payer, idempotent),
+        token(mint = mint_b, authority = depositor),
     )]
-    pub token_b: Account<Token>,
+    pub token_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
     pub payer: Signer,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -66,18 +56,7 @@ pub fn handle_withdraw_liquidity(
     amount: u64,
     minimum_token_a_out: u64,
     minimum_token_b_out: u64,
-    bumps: &WithdrawLiquidityAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
-    // `pool_config` owns the reserves and signs the transfers out of them.
-    // Seed order matches PoolPda: [config, mint_a, mint_b, bump].
-    let bump = [bumps.pool_config];
-    let seeds: &[Seed] = &[
-        Seed::from(accounts.config.address().as_ref()),
-        Seed::from(accounts.mint_a.address().as_ref()),
-        Seed::from(accounts.mint_b.address().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-
+) -> Result<()> {
     // Compute proportional amounts. LPs withdraw a share of the *effective*
     // reserves (vault balance minus the admin's accumulated fee claim).
     // The admin's owed slice physically stays in the vaults but is not
@@ -128,42 +107,48 @@ pub fn handle_withdraw_liquidity(
         AmmError::WithdrawalBelowMinimum
     );
 
+    // `pool_config` owns the reserves and signs the transfers out of them.
+    // Seed order matches PoolPda: [config, mint_a, mint_b, bump].
+    let config = *accounts.config.address();
+    let mint_a = *accounts.mint_a.address();
+    let mint_b = *accounts.mint_b.address();
+    let signer = PoolPda::seeds(&config, &mint_a, &mint_b).with_bump(accounts.pool_config.bump());
+
     // Transfer token A from pool to depositor.
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.pool_a,
-            &accounts.mint_a,
-            &accounts.token_a,
-            &accounts.pool_config,
-            amount_a,
-            accounts.mint_a.decimals(),
-        )
-        .invoke_signed(seeds)?;
+    let decimals = accounts.mint_a.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.pool_a,
+        &accounts.mint_a,
+        &mut accounts.token_a,
+        &accounts.pool_config,
+        amount_a,
+        decimals,
+    )
+    .invoke_signed(&signer)?;
 
     // Transfer token B from pool to depositor.
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.pool_b,
-            &accounts.mint_b,
-            &accounts.token_b,
-            &accounts.pool_config,
-            amount_b,
-            accounts.mint_b.decimals(),
-        )
-        .invoke_signed(seeds)?;
+    let decimals = accounts.mint_b.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.pool_b,
+        &accounts.mint_b,
+        &mut accounts.token_b,
+        &accounts.pool_config,
+        amount_b,
+        decimals,
+    )
+    .invoke_signed(&signer)?;
 
     // Burn LP tokens.
-    accounts
-        .token_program
-        .burn(
-            &accounts.liquidity_provider_token,
-            &accounts.liquidity_provider_mint,
-            &accounts.depositor,
-            amount,
-        )
-        .invoke()?;
+    token::burn(
+        &accounts.token_program,
+        &mut accounts.liquidity_provider_token,
+        &mut accounts.liquidity_provider_mint,
+        &accounts.depositor,
+        amount,
+    )
+    .invoke()?;
 
     Ok(())
 }

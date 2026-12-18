@@ -40,10 +40,12 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+In-process tests via **Mollusk** (`framework = "mollusk"` in `Quasar.toml`). They run the
+program that `quasar build` writes to `target/deploy/`, so build first:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
 Tests invoke instruction handlers and assert onchain state. No local validator.

@@ -1,9 +1,10 @@
-use quasar_lang::prelude::*;
-use quasar_lang::sysvars::Sysvar as _;
+use quasar_lang::{prelude::*, system, sysvar::RentSource, wrapper::ProgramId};
 use quasar_spl::prelude::*;
 
+use crate::InitializeFundArgs;
 use crate::errors::FundError;
-use crate::state::{Fund, FundInner, Registry, ShareMintPda, UsdcVaultPda, ASSET_HOLDINGS_BYTES};
+use crate::state::{Fund, Registry, ShareMintPda, UsdcVaultPda};
+use crate::token_calls::{MINT_LEN, TOKEN_ACCOUNT_LEN, initialize_account3, initialize_mint2};
 
 /// Highest annual management fee a manager may set (10%). `collect_fees` mints
 /// shares to the manager and dilutes every depositor, so an uncapped fee would
@@ -23,37 +24,37 @@ pub const MIN_REBALANCE_THRESHOLD_BPS: u16 = 100;
 /// Past that, the target weights stop describing what the fund holds.
 pub const MAX_REBALANCE_THRESHOLD_BPS: u16 = 2_000;
 
+/// The share mint's decimals.
+const SHARE_DECIMALS: u8 = 6;
+
 #[derive(Accounts)]
-#[instruction(index: u64)]
+#[data(InitializeFundArgs)]
 pub struct InitializeFundAccountConstraints {
     #[account(mut)]
     pub manager: Signer,
 
-    pub usdc_mint: Account<Mint>,
+    // Mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL
+    // build cannot describe the classic layout's `COption` fields.
+    // `Program<Token>` still limits every call to classic SPL Token.
+    pub usdc_mint: InterfaceAccount<Mint>,
 
     pub registry: Account<Registry>,
 
-    #[account(init, payer = manager, address = Fund::seeds(index))]
-    pub fund: Account<Fund>,
+    #[account(init(payer = manager), seeds(data.index))]
+    pub fund: Pda<Account<Fund>>,
 
-    #[account(
-        init,
-        payer = manager,
-        mint(decimals = 6, authority = fund, freeze_authority = None, token_program = token_program),
-        address = ShareMintPda::seeds(fund.address()),
-    )]
-    pub share_mint: Account<Mint>,
+    // The share mint and the USDC vault sit at PDAs of the fund. Quasar
+    // 0.2.0's `init(..), mint(..)` and `init(..), token(..)` take no `seeds`,
+    // so `seeds(fund)` only checks each address here, and the handler creates
+    // and initializes both with hand-built calls.
+    #[account(mut, seeds(fund))]
+    pub share_mint: Pda<UncheckedAccount, ShareMintPda>,
 
-    #[account(
-        init,
-        payer = manager,
-        token(mint = usdc_mint, authority = fund, token_program = token_program),
-        address = UsdcVaultPda::seeds(fund.address()),
-    )]
-    pub vault_usdc: InterfaceAccount<Token>,
+    #[account(mut, seeds(fund))]
+    pub vault_usdc: Pda<UncheckedAccount, UsdcVaultPda>,
 
     pub rent: Sysvar<Rent>,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -65,8 +66,7 @@ pub fn handle_initialize_fund(
     max_slippage_bps: u16,
     rebalance_threshold_bps: u16,
     swap_router: Address,
-    bumps: &InitializeFundAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(fee_bps <= MAX_FEE_BPS, FundError::FeeTooHigh);
     require!(
         max_slippage_bps <= MAX_SLIPPAGE_BPS,
@@ -78,26 +78,67 @@ pub fn handle_initialize_fund(
         FundError::RebalanceThresholdOutOfRange
     );
 
-    let now = i64::from(Clock::get()?.unix_timestamp);
+    let now = Clock::get()?.unix_timestamp;
+    let fund = *accounts.fund.address();
+    let rent = RentSource::new(Some(accounts.rent.entry()));
 
-    accounts.fund.set_inner(FundInner {
+    // The share mint: six decimals, the fund as its mint authority, and no
+    // freeze authority.
+    let share_mint_signer = ShareMintPda::seeds(&fund).with_bump(accounts.share_mint.bump());
+    system::create(
+        &accounts.system_program,
+        &accounts.manager,
+        &mut accounts.share_mint,
+        MINT_LEN,
+        &Token::ID,
+        Some(&share_mint_signer),
+        &rent,
+    )?;
+    initialize_mint2(
+        &accounts.token_program,
+        &mut accounts.share_mint,
+        SHARE_DECIMALS,
+        &fund,
+    )
+    .invoke()?;
+
+    // The USDC vault: a token account of the USDC mint owned by the fund.
+    let vault_signer = UsdcVaultPda::seeds(&fund).with_bump(accounts.vault_usdc.bump());
+    system::create(
+        &accounts.system_program,
+        &accounts.manager,
+        &mut accounts.vault_usdc,
+        TOKEN_ACCOUNT_LEN,
+        &Token::ID,
+        Some(&vault_signer),
+        &rent,
+    )?;
+    initialize_account3(
+        &accounts.token_program,
+        &mut accounts.vault_usdc,
+        &accounts.usdc_mint,
+        &fund,
+    )
+    .invoke()?;
+
+    let bump = accounts.fund.bump();
+    accounts.fund.set_inner(&Fund {
         index,
         manager: *accounts.manager.address(),
         registry: *accounts.registry.address(),
         share_mint: *accounts.share_mint.address(),
         usdc_mint: *accounts.usdc_mint.address(),
-        usdc_decimals: accounts.usdc_mint.decimals,
+        usdc_decimals: accounts.usdc_mint.decimals(),
         swap_router,
         fee_bps,
         max_slippage_bps,
         rebalance_threshold_bps,
         total_shares: 0,
         usdc_holdings: 0,
-        asset_holdings: [0; ASSET_HOLDINGS_BYTES],
+        asset_holdings: [0; 128],
         last_fee_accrual_timestamp: now,
         asset_count: 0,
         total_weight_bps: 0,
-        bump: bumps.fund,
-    });
-    Ok(())
+        bump,
+    })
 }

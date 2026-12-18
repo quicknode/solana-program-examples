@@ -4,7 +4,7 @@ use quasar_lang::prelude::*;
 /// associated mint/token-account addresses. The `id` seed lets one maker
 /// keep multiple offers open at once (matching the Anchor variant's
 /// `["offer", maker, id]` seeds).
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"offer", maker: Address, id: u64)]
 pub struct Offer {
     pub id: u64,

@@ -1,12 +1,11 @@
 use quasar_lang::prelude::*;
 
-/// Program errors. Codes start at 6000, the Anchor-compatible offset, so the
-/// two builds report the same numbers (Quasar's `#[error_code]` starts at 0
-/// unless told otherwise; framework errors occupy 3000+).
+/// Program errors. `#[error_code]` numbers the variants from 6000, the
+/// Anchor-compatible offset, so the two builds report the same numbers.
 #[error_code]
 pub enum OptionsError {
     /// Market or option parameter is outside the allowed range.
-    InvalidParameter = 6000,
+    InvalidParameter,
     /// Option expiry must be in the future.
     ExpiryInPast,
     /// Arithmetic overflow.

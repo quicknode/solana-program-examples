@@ -1,12 +1,11 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, wrapper::ProgramId, zeropod::ArrayString};
 
 mod bubblegum_types;
 pub mod instructions;
-use instructions::*;
-#[cfg(test)]
-mod tests;
+mod proof;
+pub use instructions::{MintAccountConstraints, VerifyAccountConstraints};
 
 /// SPL Account Compression program ID (cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK).
 const SPL_ACCOUNT_COMPRESSION_ID: Address = Address::new_from_array([
@@ -20,44 +19,56 @@ const MPL_BUBBLEGUM_ID: Address = Address::new_from_array([
     0x26, 0x58, 0xca, 0x13, 0xdc, 0x68, 0x81, 0x21, 0x26, 0x35, 0x1c, 0xae, 0x07, 0xc1, 0xa5, 0xa5,
 ]);
 
+/// The mpl-bubblegum program, for `Program<Bubblegum>`.
+pub struct Bubblegum;
+
+impl ProgramId for Bubblegum {
+    const ID: Address = MPL_BUBBLEGUM_ID;
+}
+
+/// The SPL Account Compression program, for `Program<AccountCompression>`.
+pub struct AccountCompression;
+
+impl ProgramId for AccountCompression {
+    const ID: Address = SPL_ACCOUNT_COMPRESSION_ID;
+}
+
 declare_id!("BuFyrgRYzg2nPhqYrxZ7d9uYUs4VXtxH71U8EcoAfTQZ");
+
+/// The new cNFT's metadata URI, at most 256 bytes. Instruction data has one
+/// size in Quasar 0.2, so it is a `u32` length followed by all 256 bytes of
+/// room.
+#[derive(InstructionData)]
+pub struct MintArgs {
+    pub uri: ArrayString<256>,
+}
+
+/// The leaf to verify, in Bubblegum's own argument order.
+#[derive(InstructionData)]
+pub struct LeafArgs {
+    pub root: [u8; 32],
+    pub data_hash: [u8; 32],
+    pub creator_hash: [u8; 32],
+    pub nonce: u64,
+    pub index: u32,
+}
 
 #[program]
 mod quasar_cutils {
     use super::*;
 
     /// Mint a compressed NFT to a collection via MintToCollectionV1.
-    ///
-    /// The URI arrives as a typed instruction argument: 0.1.0 clears
-    /// `ctx.data` after decoding declared args (the instruction argument
-    /// zero-copy boundary), so the pre-0.1.0 raw-tail pattern reads an empty
-    /// slice. `String<256, 2>` bounds it to 256 bytes with a u16 prefix.
-    #[instruction(discriminator = 0)]
-    pub fn mint(ctx: Ctx<MintAccountConstraints>, uri: String<256, 2>) -> Result<(), ProgramError> {
-        instructions::handle_mint(&mut ctx.accounts, uri)
+    #[instruction(0)]
+    pub fn mint(mut ctx: Ctx<MintAccountConstraints, MintArgs>) -> Result<()> {
+        let MintArgs { uri } = ctx.data;
+        instructions::handle_mint(&mut ctx.accounts, &uri)
     }
 
-    /// Verify a compressed NFT leaf exists in the merkle tree. The leaf args
-    /// are typed instruction arguments; the proof stays dynamic, as
+    /// Verify a compressed NFT leaf exists in the merkle tree. The leaf
+    /// arrives as instruction data; the proof stays dynamic, as the
     /// remaining accounts.
-    #[instruction(discriminator = 1)]
-    pub fn verify(
-        ctx: CtxWithRemaining<VerifyAccountConstraints>,
-        root: [u8; 32],
-        data_hash: [u8; 32],
-        creator_hash: [u8; 32],
-        nonce: u64,
-        index: u32,
-    ) -> Result<(), ProgramError> {
-        let remaining = ctx.remaining_accounts();
-        instructions::handle_verify(
-            &mut ctx.accounts,
-            root,
-            data_hash,
-            creator_hash,
-            nonce,
-            index,
-            remaining,
-        )
+    #[instruction(1)]
+    pub fn verify(ctx: Ctx<VerifyAccountConstraints, LeafArgs>) -> Result<()> {
+        instructions::handle_verify(ctx.accounts, &ctx.data)
     }
 }

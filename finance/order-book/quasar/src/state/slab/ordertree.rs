@@ -281,23 +281,22 @@ impl OrderTreeNodes {
             // Exact-key collision: only possible if the existing slot is a
             // leaf (inner nodes' `key` is just a shared prefix). Overwrite
             // and bail.
-            if parent_key == new_leaf.key {
-                if let Some(NodeRef::Leaf(&old_leaf)) = parent_contents.case() {
-                    *self.node_mut(parent_handle).unwrap() = *new_leaf.as_ref();
-                    return Ok((parent_handle, Some(old_leaf)));
-                }
+            if parent_key == new_leaf.key
+                && let Some(NodeRef::Leaf(&old_leaf)) = parent_contents.case()
+            {
+                *self.node_mut(parent_handle).unwrap() = *new_leaf.as_ref();
+                return Ok((parent_handle, Some(old_leaf)));
             }
 
             let shared_prefix_len: u32 = (parent_key ^ new_leaf.key).leading_zeros();
 
-            if let Some(NodeRef::Inner(inner)) = parent_contents.case() {
-                if shared_prefix_len >= inner.prefix_len {
-                    // The new key shares at least this node's prefix -
-                    // descend.
-                    let (child, _crit_bit) = inner.walk_down(new_leaf.key);
-                    parent_handle = child;
-                    continue;
-                }
+            if let Some(NodeRef::Inner(inner)) = parent_contents.case()
+                && shared_prefix_len >= inner.prefix_len
+            {
+                // The new key shares at least this node's prefix - descend.
+                let (child, _crit_bit) = inner.walk_down(new_leaf.key);
+                parent_handle = child;
+                continue;
             }
 
             // Split: parent (leaf or inner with shorter shared prefix) and

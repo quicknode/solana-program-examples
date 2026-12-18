@@ -10,16 +10,14 @@ use crate::state::Market;
 /// the market.
 #[derive(Accounts)]
 pub struct PauseMarketAccountConstraints {
-    #[account(mut, has_one(authority) @ OrderBookError::NotMarketAuthority)]
+    #[account(mut, has_one(authority @ OrderBookError::NotMarketAuthority))]
     pub market: Account<Market>,
 
     pub authority: Signer,
 }
 
 #[inline(always)]
-pub fn handle_pause_market(
-    accounts: &mut PauseMarketAccountConstraints,
-) -> Result<(), ProgramError> {
-    accounts.market.is_active = PodBool::from(false);
+pub fn handle_pause_market(accounts: &mut PauseMarketAccountConstraints) -> Result<()> {
+    accounts.market.set_is_active(false)?;
     Ok(())
 }

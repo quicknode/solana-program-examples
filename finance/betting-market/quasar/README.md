@@ -133,9 +133,12 @@ differences follow from Quasar being zero-copy and fixed-layout:
 
 - **Variable-length text is fixed-capacity.** The Anchor build stores
   `Event.description` and `Outcome.label` as borsh `String`s. This port stores
-  them as fixed byte buffers plus a length (`[u8; 200]` and `[u8; 64]`). Keeping every account fixed-size makes each mutation a plain
-  in-place write, with no reallocation and no read-your-own-buffer aliasing when
-  an account is updated after creation.
+  them as fixed byte buffers plus a length (`[u8; 200]` and `[u8; 64]`).
+  Keeping every account fixed-size makes each mutation a plain in-place write,
+  with no reallocation and no read-your-own-buffer aliasing when an account is
+  updated after creation. In instruction data the description and label are
+  `ArrayString`s: a `u32` length followed by the full 200 or 64 bytes of room,
+  whatever the text's length.
 - **The pool vault is a program-derived token account** (`["vault", event]`)
   rather than an associated token account, matching how the other Quasar finance
   examples (lending, perpetual-futures) hold pool funds.
@@ -150,12 +153,12 @@ Requires the [Solana toolchain](https://docs.anza.xyz/cli/install) and the
 ```sh
 cargo install --git https://github.com/blueshift-gg/quasar quasar-cli --locked
 quasar build          # compiles the program to target/deploy/quasar_betting_market.so
-cargo test            # QuasarSVM integration tests (they load the compiled .so)
+quasar test           # integration tests (they load the compiled .so)
 ```
 
-`quasar build` must run before `cargo test`, which loads the compiled `.so` into
-[QuasarSVM](https://github.com/blueshift-gg/quasar-svm), an in-process SVM. The
-suite in `src/tests.rs` drives the full lifecycle (create a market, add outcomes,
+`quasar build` must run before `cargo test` (`quasar test` builds first), because
+the tests load the compiled `.so` into `quasar-test`, Quasar's in-process test
+harness. The suite in `tests/betting_market.rs` drives the full lifecycle (create a market, add outcomes,
 open betting, place opposing bets, settle after the close, claim the winnings,
 close the losing bet) and the cancel-and-refund path, asserting onchain state,
 token balances, and fee accounting at each step. It also checks the admin

@@ -1,42 +1,29 @@
 use {
-    crate::{state::Collection, MintAuthorityPda},
-    quasar_lang::{
-        cpi::{CpiCall, InstructionAccount, Seed},
-        prelude::*,
-    },
+    crate::{MintAuthorityPda, state::Collection},
+    quasar_lang::prelude::*,
     quasar_metadata::prelude::*,
+    solana_msg::sol_log,
 };
-
-/// Instruction discriminator of VerifySizedCollectionItem within the
-/// Metaplex Token Metadata program - the verify instruction for sized
-/// collections (the collection NFT carries `CollectionDetails::V1`).
-const VERIFY_SIZED_COLLECTION_ITEM_DISCRIMINATOR: u8 = 30;
-
-/// Accounts taken by VerifySizedCollectionItem.
-const VERIFY_ACCOUNT_COUNT: usize = 6;
 
 /// Accounts for verifying an NFT as part of a collection.
 ///
 /// The Anchor version uses typed `MetadataAccount` / `MasterEditionAccount`
-/// wrappers for owner and discriminant validation. In Quasar we use
-/// `UncheckedAccount` and rely on the Metaplex program itself to validate
-/// the accounts during CPI - the onchain program enforces correctness.
+/// wrappers for owner and discriminant validation. Here they are
+/// `UncheckedAccount`s, and the Metaplex program itself validates them
+/// during the CPI.
 #[derive(Accounts)]
 pub struct VerifyCollectionMintAccountConstraints {
     /// The wallet that created the collection.
     #[account(mut)]
     pub authority: Signer,
-    #[account(
-        address = Collection::seeds(collection_mint.address()),
-        has_one(authority),
-    )]
-    pub collection: Account<Collection>,
+    #[account(has_one(authority), seeds(collection_mint, bump = collection.bump()))]
+    pub collection: Pda<Account<Collection>>,
     /// The NFT's metadata account (will be updated with verified=true).
     #[account(mut)]
     pub metadata: UncheckedAccount,
     /// PDA used as collection authority.
-    #[account(address = MintAuthorityPda::seeds())]
-    pub mint_authority: UncheckedAccount,
+    #[account(seeds())]
+    pub mint_authority: Pda<UncheckedAccount, MintAuthorityPda>,
     /// The collection mint.
     pub collection_mint: UncheckedAccount,
     /// The collection's metadata account. Writable: verifying a sized
@@ -49,52 +36,25 @@ pub struct VerifyCollectionMintAccountConstraints {
 }
 
 /// Verifies the NFT's collection membership via a VerifySizedCollectionItem
-/// CPI signed by the PDA collection authority.
-///
-/// The CPI is built here rather than with `quasar_metadata`'s
-/// `verify_sized_collection_item` helper because the helper marks
-/// `collection_metadata` readonly, while the Metaplex program writes the
-/// incremented collection size to it.
+/// CPI (the verify instruction for sized collections, whose collection NFT
+/// carries `CollectionDetails::V1`) signed by the PDA collection authority.
 #[inline(always)]
 pub fn handle_verify_collection(
     accounts: &mut VerifyCollectionMintAccountConstraints,
-    bumps: &VerifyCollectionMintAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
-    let bump = [bumps.mint_authority];
-    let seeds: &[Seed] = &[
-        Seed::from(b"authority" as &[u8]),
-        Seed::from(&bump as &[u8]),
-    ];
+) -> Result<()> {
+    let signer = MintAuthorityPda::seeds().with_bump(accounts.mint_authority.bump());
 
-    let metadata = accounts.metadata.to_account_view();
-    let collection_authority = accounts.mint_authority.to_account_view();
-    let payer = accounts.authority.to_account_view();
-    let collection_mint = accounts.collection_mint.to_account_view();
-    let collection_metadata = accounts.collection_metadata.to_account_view();
-    let collection_master_edition = accounts.collection_master_edition.to_account_view();
-
-    CpiCall::<VERIFY_ACCOUNT_COUNT, 1>::new(
-        accounts.token_metadata_program.to_account_view().address(),
-        [
-            InstructionAccount::writable(metadata.address()),
-            InstructionAccount::readonly_signer(collection_authority.address()),
-            InstructionAccount::writable_signer(payer.address()),
-            InstructionAccount::readonly(collection_mint.address()),
-            InstructionAccount::writable(collection_metadata.address()),
-            InstructionAccount::readonly(collection_master_edition.address()),
-        ],
-        [
-            metadata,
-            collection_authority,
-            payer,
-            collection_mint,
-            collection_metadata,
-            collection_master_edition,
-        ],
-        [VERIFY_SIZED_COLLECTION_ITEM_DISCRIMINATOR],
+    instructions::verify_sized_collection_item(
+        &accounts.token_metadata_program,
+        &mut accounts.metadata,
+        &accounts.mint_authority,
+        &accounts.authority, // payer
+        &accounts.collection_mint,
+        &mut accounts.collection_metadata,
+        &accounts.collection_master_edition,
     )
-    .invoke_signed(seeds)?;
+    .invoke_signed(&signer)?;
 
-    log("Collection Verified!");
+    sol_log("Collection Verified!");
     Ok(())
 }

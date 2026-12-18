@@ -1,41 +1,46 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, zeropod::ArrayString};
 
 pub mod instructions;
-use instructions::*;
+pub use instructions::CreateAddressInfoAccountConstraints;
 pub mod state;
-#[cfg(test)]
-mod tests;
+pub use state::*;
 
 declare_id!("GpVcgWdgVErgLqsn8VYUch6EqDerMgNqoLSmGyKrd6MR");
+
+/// The `create_address_info` instruction's data. Instruction data has one
+/// size in Quasar 0.2, so each string is a `u32` length followed by all 50
+/// bytes of room.
+#[derive(InstructionData)]
+pub struct CreateAddressInfoArgs {
+    pub house_number: u8,
+    pub name: ArrayString<50>,
+    pub street: ArrayString<50>,
+    pub city: ArrayString<50>,
+}
 
 #[program]
 mod quasar_account_data {
     use super::*;
 
     /// Create an address info account with name, house number, street, and city.
-    ///
-    /// Uses Quasar's `String` marker type for instruction args to get u32 length
-    /// prefixes in the wire format. `&str` would be a Tail type (no prefix) which
-    /// only works for a single dynamic argument.
-    ///
-    /// After macro expansion, `String` args become `&str` local bindings, so we
-    /// pass them directly (not by reference) to the handler.
-    #[instruction(discriminator = 0)]
+    #[instruction(0)]
     pub fn create_address_info(
-        ctx: Ctx<CreateAddressInfoAccountConstraints>,
-        house_number: u8,
-        name: String<50>,
-        street: String<50>,
-        city: String<50>,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_create_address_info(
-            &mut ctx.accounts,
-            name,
+        mut ctx: Ctx<CreateAddressInfoAccountConstraints, CreateAddressInfoArgs>,
+    ) -> Result<()> {
+        let CreateAddressInfoArgs {
             house_number,
+            name,
             street,
             city,
+        } = ctx.data;
+        instructions::handle_create_address_info(
+            &mut ctx.accounts,
+            &name,
+            house_number,
+            &street,
+            &city,
         )
     }
 }

@@ -18,19 +18,23 @@ Build the hand program **after** the lever, since its tests load the lever's com
 
 ## Testing
 
+Tests run the built programs under [Mollusk](https://github.com/anza-xyz/mollusk) with the
+`quasar-test` harness, so build each program first:
+
 ```bash
-cd lever && cargo test
-cd hand && cargo test
+cd lever && quasar build && quasar test
+cd hand && quasar build && quasar test
 ```
 
-The hand tests load **both** programs into `QuasarSvm` and verify that the CPI correctly toggles the lever's power state.
+The hand tests load **both** programs, the lever from `../lever/target/deploy/quasar_lever.so`,
+and verify that the CPI correctly toggles the lever's power state.
 
 ## CPI pattern
 
 Quasar doesn't have a `declare_program!` equivalent for importing arbitrary program [instruction](https://solana.com/docs/terminology#instruction) types (unlike [Anchor](https://solana.com/docs/terminology#anchor)). Instead, the hand program:
 
-1. Defines a **marker type** (`LeverProgram`) that implements the `Id` trait with the lever's program address.
-2. Uses `Program<LeverProgram>` in the [accounts](https://solana.com/docs/terminology#account) struct for compile-time address and executable validation.
-3. Builds the CPI instruction data **manually** using `BufCpiCall`, constructing the lever's wire format directly.
+1. Defines a **marker type** (`LeverProgram`) that implements the `ProgramId` trait with the lever's program address.
+2. Uses `Program<LeverProgram>` in the [accounts](https://solana.com/docs/terminology#account) struct. Quasar checks that the account is executable, and the CPI always goes to `LeverProgram::ID`: the runtime fails the call unless the lever program is among the instruction's accounts.
+3. Builds the CPI instruction data **manually** and sends it with `Cpi::new(..).invoke()`, constructing the lever's wire format directly.
 
 This is lower-level than Anchor's CPI pattern but gives full control and works with any program.

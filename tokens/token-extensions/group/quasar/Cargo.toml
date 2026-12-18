@@ -1,7 +1,7 @@
 [package]
 name = "quasar-token-2022-group"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 # Standalone workspace - not part of the root program-examples workspace.
 # Quasar uses a different resolver and dependency tree.
@@ -14,28 +14,21 @@ check-cfg = [
 ]
 
 [lib]
-# "lib" is required alongside "cdylib": the 0.1.0 IDL build compiles the
-# crate as a host library.
+# "cdylib" is the deployable program; "lib" lets the IDL build and the tests
+# link the crate on the host.
 crate-type = ["cdylib", "lib"]
 
 [features]
-alloc = []
-client = []
-debug = []
-idl-build = ["quasar-lang/idl-build"]
+no-entrypoint = []
+debug = ["quasar-lang/debug"]
 
 [dependencies]
-# Quasar 0.1.0-release, pinned by rev: crates.io still hosts 0.0.0
-# placeholders for quasar-lang/quasar-cli, so the release line installs from
-# git. Keep this rev in lockstep with the CLI rev installed by
+# Quasar 0.2.0-release, pinned by rev: the 0.2.0 crates are not on crates.io
+# yet. Keep this rev in lockstep with the CLI rev installed by
 # .github/workflows/quasar.yml.
-quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "be60fca" }
-# Pinned: quasar-lang asks for zeropod "0.3.3" and wincode 0.4, but zeropod
-# 0.3.4 moved to wincode 0.5, so a fresh resolve (no lockfile is committed)
-# splits the graph across two wincode versions and every Pod* trait bound
-# fails. Unpin when quasar-lang's pinned rev accepts zeropod 0.3.4+.
-zeropod = "=0.3.3"
-solana-instruction = { version = "3.2.0" }
+quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
 
 [dev-dependencies]
-quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "be60fca" }
+quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+mollusk-svm-programs-token = "0.16.2"
