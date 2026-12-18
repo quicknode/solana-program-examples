@@ -10,14 +10,19 @@ const SOURCE_TOKEN: Pubkey = Pubkey::new_from_array([3; 32]);
 const DESTINATION_TOKEN: Pubkey = Pubkey::new_from_array([4; 32]);
 const OWNER: Pubkey = Pubkey::new_from_array([5; 32]);
 
-/// (extra_account_meta_list, counter) PDAs. The program derives these with
+/// (extra_account_meta_list, counter) PDAs for `mint`. Each token has its own
+/// counter. The program derives these with
 /// raw seed literals, so the test mirrors the derivation directly.
-fn pdas() -> (Pubkey, Pubkey) {
+fn pdas_for(mint: Pubkey) -> (Pubkey, Pubkey) {
     let program_id: Pubkey = crate::ID.into();
     let (meta_list, _) =
-        Pubkey::find_program_address(&[b"extra-account-metas", MINT.as_ref()], &program_id);
-    let (counter, _) = Pubkey::find_program_address(&[b"counter"], &program_id);
+        Pubkey::find_program_address(&[b"extra-account-metas", mint.as_ref()], &program_id);
+    let (counter, _) = Pubkey::find_program_address(&[b"counter", mint.as_ref()], &program_id);
     (meta_list, counter)
+}
+
+fn pdas() -> (Pubkey, Pubkey) {
+    pdas_for(MINT)
 }
 
 fn initialize(test: &mut Test) -> (Pubkey, Pubkey) {
@@ -98,4 +103,43 @@ fn hook_refuses_a_counter_account_that_is_not_the_counter(test: &mut Test) {
         meta_list_before,
         "the mint's ExtraAccountMetaList was overwritten"
     );
+}
+
+/// Two tokens use this hook program. With one counter shared by the whole
+/// program, whoever set up their token first owned the only counter: setting
+/// up a second token failed because the counter already existed, so no other
+/// token could ever use the program. Each token now has its own counter.
+#[quasar_test]
+fn a_second_token_sets_up_its_own_counter(test: &mut Test) {
+    const SECOND_MINT: Pubkey = Pubkey::new_from_array([6; 32]);
+    test.add(Wallet::new().at(PAYER));
+
+    let (first_meta_list, first_counter) = pdas_for(MINT);
+    let (second_meta_list, second_counter) = pdas_for(SECOND_MINT);
+    assert_ne!(first_counter, second_counter);
+
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: first_meta_list,
+        mint: MINT,
+        counter_account: first_counter,
+    })
+    .succeeds();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: second_meta_list,
+        mint: SECOND_MINT,
+        counter_account: second_counter,
+    })
+    .succeeds();
+    assert!(test.account(second_counter).is_some());
+
+    // The list tells the Token Extensions program how to find the counter:
+    // a PDA of this program (1) from the literal "counter" (type 1, length
+    // 7) and the address of account 1, the mint (type 3, index 1).
+    let meta_list = test.account(first_meta_list).unwrap();
+    assert_eq!(meta_list.data[16], 1);
+    assert_eq!(&meta_list.data[17..19], &[1, 7]);
+    assert_eq!(&meta_list.data[19..26], b"counter");
+    assert_eq!(&meta_list.data[26..28], &[3, 1]);
 }

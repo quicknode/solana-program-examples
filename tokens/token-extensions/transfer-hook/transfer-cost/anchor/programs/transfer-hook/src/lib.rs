@@ -153,9 +153,14 @@ pub fn handle_extra_account_metas() -> Result<Vec<ExtraAccountMeta>> {
         )
         .map_err(|_| ProgramError::InvalidArgument)?,
         ExtraAccountMeta::new_with_seeds(
-            &[Seed::Literal {
-                bytes: b"counter".to_vec(),
-            }],
+            &[
+                // Each token has its own counter: the seeds are "counter"
+                // and the address of the mint (account index 1).
+                Seed::Literal {
+                    bytes: b"counter".to_vec(),
+                },
+                Seed::AccountKey { index: 1 },
+            ],
             false, // is_signer
             true,  // is_writable
         )

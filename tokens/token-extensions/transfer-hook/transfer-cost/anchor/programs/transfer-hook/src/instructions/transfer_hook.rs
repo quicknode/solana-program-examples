@@ -44,7 +44,7 @@ pub struct TransferHookAccountConstraints {
         token::authority = owner,
     )]
     pub sender_wsol_token_account: InterfaceAccount<TokenAccount>,
-    #[account(mut, seeds = [b"counter"], bump = counter_account.bump)]
+    #[account(mut, seeds = [b"counter", mint.address().as_ref()], bump = counter_account.bump)]
     pub counter_account: BorshAccount<CounterAccount>,
 }
 

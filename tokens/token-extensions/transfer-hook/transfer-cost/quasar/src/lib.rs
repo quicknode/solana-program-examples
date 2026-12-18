@@ -107,10 +107,14 @@ fn handle_initialize_extra_account_meta_list(
     // ExtraAccountMeta: counter PDA with seeds = [Literal("counter")]
     data[16] = 1;
     let mut config = [0u8; 32];
-    config[0] = 1;
-    config[1] = 0; // literal
-    config[2] = 7;
-    config[3..10].copy_from_slice(b"counter");
+    // Seeds for the counter, packed the way the Token Extensions program
+    // reads them: a literal (type 1, length, bytes), then the address of
+    // the account at index 1 of the transfer, the mint (type 3, index).
+    config[0] = 1; // seed type: literal
+    config[1] = 7; // literal length
+    config[2..9].copy_from_slice(b"counter");
+    config[9] = 3; // seed type: account address
+    config[10] = 1; // account index: the mint
     data[17..49].copy_from_slice(&config);
     data[49] = 0;
     data[50] = 1; // writable
@@ -119,8 +123,10 @@ fn handle_initialize_extra_account_meta_list(
     let counter_size: u64 = 9; // 8 discriminator + 1 counter
     let counter_lamports = Rent::get()?.try_minimum_balance(counter_size as usize)?;
 
-    let (counter_pda, counter_bump) =
-        quasar_lang::pda::try_find_program_address(&[b"counter"], &crate::ID)?;
+    let (counter_pda, counter_bump) = quasar_lang::pda::try_find_program_address(
+        &[b"counter", mint_address.as_ref()],
+        &crate::ID,
+    )?;
     if accounts.counter_account.to_account_view().address() != &counter_pda {
         return Err(ProgramError::InvalidSeeds);
     }
@@ -128,6 +134,7 @@ fn handle_initialize_extra_account_meta_list(
     let counter_bump_bytes = [counter_bump];
     let counter_seeds = [
         Seed::from(b"counter" as &[u8]),
+        Seed::from(mint_address.as_ref()),
         Seed::from(&counter_bump_bytes as &[u8]),
     ];
     accounts
@@ -171,10 +178,14 @@ fn handle_transfer_hook(
     }
 
     // Increment transfer counter
-    // The counter is this program's `counter` account. The hook writes to it,
+    // The counter is this token's `counter` account. The hook writes to it,
     // so any other account of this program passed here, such as a mint's
     // ExtraAccountMetaList, would have its bytes overwritten.
-    let (counter_pda, _) = quasar_lang::pda::try_find_program_address(&[b"counter"], &crate::ID)?;
+    let mint_address = accounts.mint.to_account_view().address();
+    let (counter_pda, _) = quasar_lang::pda::try_find_program_address(
+        &[b"counter", mint_address.as_ref()],
+        &crate::ID,
+    )?;
     let counter_view = accounts.counter_account.to_account_view();
     if counter_view.address() != &counter_pda {
         return Err(ProgramError::InvalidSeeds);

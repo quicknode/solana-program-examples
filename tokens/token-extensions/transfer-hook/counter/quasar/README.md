@@ -9,6 +9,14 @@ See also: the [repository catalog](../../../../../README.md).
 - Transfer hook
 - Counter PDA
 
+## One counter per token
+
+Each token that uses this hook has its own counter account, at the address derived from the seeds
+`"counter"` and the token's mint address. Setting up the hook accounts for a token creates that
+token's counter, and the hook adds to it on each transfer of that token. Any number of tokens can
+use one deployed copy of the program, and a transfer of one token does not change another token's
+count.
+
 ## Setup
 
 From `tokens/token-extensions/transfer-hook/counter/quasar/`:
