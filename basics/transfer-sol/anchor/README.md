@@ -14,6 +14,7 @@ See also: [Transfer Sol overview](../README.md) and the [repository catalog](../
 
 - System Program transfer
 - Signer-funded lamport movement
+- Direct lamport moves (`transfer_sol_with_program`) take SOL from an account this program owns. That account must sign, so nobody else can move its SOL
 
 ## Setup
 

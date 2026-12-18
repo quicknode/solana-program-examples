@@ -91,3 +91,29 @@ fn transfer_with_program_rejects_insufficient_funds(test: &mut Test) {
     // No lamports moved.
     assert_eq!(test.lamports(PAYER), payer_lamports);
 }
+
+/// Alice holds 2 SOL in an account this program owns. Mallory asks the program
+/// to move some of it to her own account, and Alice's account does not sign.
+/// The program can take lamports from any account it owns, so it must refuse
+/// unless the account being debited signed.
+#[quasar_test]
+fn transfer_with_program_requires_the_payer_to_sign(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([3; 32]);
+    let amount = 500_000_000; // 0.5 SOL
+
+    add_program_owned_account(test, PAYER, 2_000_000_000);
+    test.add(Wallet::new().at(MALLORY));
+
+    let mut instruction: Instruction = TransferSolWithProgramInstruction {
+        payer: PAYER,
+        recipient: MALLORY,
+        amount,
+    }
+    .into();
+    // Mallory cannot sign for Alice's account, so she marks it as not signing.
+    instruction.accounts[0].is_signer = false;
+
+    test.send(instruction)
+        .fails(ProgramError::MissingRequiredSignature);
+    assert_eq!(test.lamports(PAYER), 2_000_000_000);
+}

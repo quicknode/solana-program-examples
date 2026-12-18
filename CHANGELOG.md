@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Transfer SOL: the account being debited must sign
+
+- **`transfer_sol_with_program` took SOL from any account the program owns, with no signature.**
+  The instruction moves lamports directly, which a program can do for any account it owns. It
+  checked the owner and nothing else, so anyone could name someone's program-owned account as the
+  payer and their own wallet as the recipient. The payer must now sign, in all three versions.
+  Each version has a test where another wallet tries to move the SOL.
+
 ## [2026-12-18] - Allow block list (Quasar): `remove_wallet` only closes wallet entries
 
 - **`remove_wallet` closed any account the program owns.** The Quasar version's accounts carry no

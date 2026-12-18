@@ -10,9 +10,14 @@ pub enum TransferSolError {
 
 #[derive(Accounts)]
 pub struct TransferSolWithProgramAccountConstraints<'info> {
-    /// CHECK: Use owner constraint to check account is owned by our program
+    /// The account the SOL leaves. It must be owned by this program, because
+    /// a program can only take lamports from accounts it owns, and it must
+    /// sign, because otherwise anyone could move SOL out of any account this
+    /// program owns.
+    /// CHECK: the constraints check the signature and the owner
     #[account(
         mut,
+        signer,
         owner = crate::ID // value of declare_id!()
     )]
     pub payer: UncheckedAccount<'info>,
