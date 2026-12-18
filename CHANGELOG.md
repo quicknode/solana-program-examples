@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Quasar counting hooks refuse calls outside a transfer
+
+- **Anyone could add to a hook's count without moving a token.** The Quasar versions of the
+  counter, transfer cost and account-data-as-seed transfer hooks ran for any caller. A wallet
+  could send the hook instruction directly and be counted as a transfer. The hooks now check that
+  the source token account is owned by the Token Extensions program, belongs to the mint and owner
+  passed in, and has its `transferring` flag set, as the Anchor versions already do. A direct call
+  fails with `TransferError::IsNotCurrentlyTransferring`. Each has a test that calls the hook
+  outside a transfer.
+
 ## [2026-12-18] - CPI Guard: one recipient token account per token
 
 - **`cpi_transfer` worked for the first token only.** Both Anchor versions of the CPI Guard example

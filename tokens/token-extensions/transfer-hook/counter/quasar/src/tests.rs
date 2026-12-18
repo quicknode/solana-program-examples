@@ -10,6 +10,30 @@ const SOURCE_TOKEN: Pubkey = Pubkey::new_from_array([3; 32]);
 const DESTINATION_TOKEN: Pubkey = Pubkey::new_from_array([4; 32]);
 const OWNER: Pubkey = Pubkey::new_from_array([5; 32]);
 
+/// The Token Extensions program.
+const TOKEN_EXTENSIONS_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+
+/// Install `SOURCE_TOKEN` as a Token Extensions token account of `MINT` owned
+/// by `owner`. `transferring` is the flag the Token Extensions program sets
+/// on the account for the length of a transfer, and clears afterwards.
+fn add_source_token(test: &mut Test, owner: Pubkey, transferring: bool) {
+    // 165 base bytes: mint, owner, amount, delegate, state, and the rest.
+    let mut data = vec![0u8; 165];
+    data[..32].copy_from_slice(MINT.as_ref());
+    data[32..64].copy_from_slice(owner.as_ref());
+    data[108] = 1; // state: initialized
+    data.push(2); // account type: token account
+                  // TransferHookAccount extension: type 15, length 1, the flag.
+    data.extend_from_slice(&[15, 0, 1, 0, transferring as u8]);
+    test.set_account(Account::new(
+        SOURCE_TOKEN,
+        TOKEN_EXTENSIONS_PROGRAM_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
 /// (extra_account_meta_list, counter) PDAs for `mint`. Each token has its own
 /// counter. The program derives these with
 /// raw seed literals, so the test mirrors the derivation directly.
@@ -49,6 +73,7 @@ fn initialize_creates_meta_list_and_counter(test: &mut Test) {
 fn transfer_hook_increments_counter(test: &mut Test) {
     let (meta_list, counter) = initialize(test);
 
+    add_source_token(test, OWNER, true);
     test.send(TransferHookInstruction {
         source_token: SOURCE_TOKEN,
         mint: MINT,
@@ -86,6 +111,7 @@ fn hook_refuses_a_counter_account_that_is_not_the_counter(test: &mut Test) {
     .succeeds();
     let meta_list_before = test.account(meta_list).unwrap().data.clone();
 
+    add_source_token(test, OWNER, true);
     test.send(TransferHookInstruction {
         source_token: SOURCE_TOKEN,
         mint: MINT,
@@ -142,4 +168,44 @@ fn a_second_token_sets_up_its_own_counter(test: &mut Test) {
     assert_eq!(&meta_list.data[17..19], &[1, 7]);
     assert_eq!(&meta_list.data[19..26], b"counter");
     assert_eq!(&meta_list.data[26..28], &[3, 1]);
+}
+
+/// No transfer is happening. Mallory sends the hook instruction herself,
+/// naming a real token account. The hook must refuse: only the Token
+/// Extensions program, in the middle of a transfer, may run it. Otherwise
+/// anyone could add to the count without moving a token.
+#[quasar_test]
+fn hook_refuses_a_call_outside_a_transfer(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let (meta_list, counter) = pdas();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list,
+        mint: MINT,
+        counter_account: counter,
+    })
+    .succeeds();
+
+    // The token account exists but is not being transferred from.
+    add_source_token(test, OWNER, false);
+    test.send(TransferHookInstruction {
+        source_token: SOURCE_TOKEN,
+        mint: MINT,
+        destination_token: DESTINATION_TOKEN,
+        owner: OWNER,
+        extra_account_meta_list: meta_list,
+        counter_account: counter,
+        _amount: 1,
+    })
+    .fails_with(crate::TransferError::IsNotCurrentlyTransferring);
+
+    assert_eq!(
+        u64::from_le_bytes(
+            test.account(counter).unwrap().data[8..16]
+                .try_into()
+                .unwrap()
+        ),
+        0,
+        "a direct call was counted as a transfer"
+    );
 }
