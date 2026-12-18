@@ -13,4 +13,7 @@ pub enum ABListError {
 
     #[msg("Wallet blocked")]
     WalletBlocked,
+
+    #[msg("Only the program's upgrade authority can create the config")]
+    NotUpgradeAuthority,
 }

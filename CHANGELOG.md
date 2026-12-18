@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Allow block list: only the upgrade authority creates the config
+
+- **The first wallet to call `init_config` became the list authority.** In all three versions of
+  the allow block list example, anyone could call `init_config` before the deployer did and decide
+  which wallets are allowed or blocked for every token that uses the program. `init_config` must
+  now be signed by the program's upgrade authority. It takes the program's `ProgramData` account
+  and reads the authority from it. Each version has a test where another wallet calls first and is
+  refused; the Quasar version had no test that sent an instruction before this one. The example
+  app passes the new account.
+
 ## [2026-12-18] - Lean proofs for the lending market
 
 - `finance/lending/anchor/lean-proofs/` is a Lean 4 model of the lending market's handlers, written from

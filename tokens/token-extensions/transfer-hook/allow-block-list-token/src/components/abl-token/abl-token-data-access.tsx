@@ -21,6 +21,8 @@ import { useCluster } from "../cluster/cluster-data-access";
 import { useAnchorProvider } from "../solana/solana-provider";
 import { useTransactionToast } from "../use-transaction-toast";
 
+const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+
 export function useHasTransferHookEnabled(mint: PublicKey) {
   const { connection } = useConnection();
   const { cluster } = useCluster();
@@ -256,7 +258,14 @@ export function useAblTokenProgram() {
   const initConfig = useMutation({
     mutationKey: ["abl-token", "init-config", { cluster }],
     mutationFn: () => {
-      return program.methods.initConfig().rpc();
+      // Only the program's upgrade authority can create the config. The
+      // program reads that authority from its ProgramData account, which the
+      // loader keeps at the address derived from the program's address.
+      const [programData] = PublicKey.findProgramAddressSync(
+        [program.programId.toBuffer()],
+        BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+      );
+      return program.methods.initConfig().accountsPartial({ programData }).rpc();
     },
   });
 
