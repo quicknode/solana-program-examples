@@ -396,3 +396,37 @@ fn test_a_second_token_sets_up_its_own_counter() {
     }
     assert_ne!(counters[0], counters[1]);
 }
+
+/// The counter used to be one byte. After 255 transfers of a token the next
+/// transfer made the count overflow, the hook failed, and the token could not
+/// be transferred again by anyone. Here the count already stands at 255 and
+/// the hook runs for one more transfer.
+#[test]
+fn test_hook_still_runs_after_255_transfers() {
+    let mut scenario = fee_scenario();
+    let this_program = scenario.program_id;
+    let instruction = hook_call_naming_bob_as_sender(&mut scenario, this_program, 40);
+
+    // The counter is the last account of the hook call. Its count follows the
+    // 8-byte discriminator, lowest byte first.
+    let counter_account = instruction.accounts.last().unwrap().pubkey;
+    let mut counter = scenario.svm.get_account(&counter_account).unwrap();
+    counter.data[8] = 255;
+    scenario.svm.set_account(counter_account, counter).unwrap();
+
+    let mallory = scenario.mallory.insecure_clone();
+    send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .expect("the 256th transfer goes through");
+
+    let counter = scenario.svm.get_account(&counter_account).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(counter.data[8..16].try_into().unwrap()),
+        256
+    );
+}

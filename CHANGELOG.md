@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Transfer cost hook: transfers no longer stop after 255
+
+- **A token using the transfer cost hook could be transferred 255 times, then never again.** The
+  hook's counter was one byte, and the hook fails when adding one would overflow it. The 256th
+  transfer of a token, and every transfer after it, failed. The count is now a `u64` in all three
+  versions. Each version has a test that runs the hook with the count at 255.
+
 ## [2026-12-18] - Quasar counting hooks refuse calls outside a transfer
 
 - **Anyone could add to a hook's count without moving a token.** The Quasar versions of the

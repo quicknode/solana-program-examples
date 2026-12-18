@@ -5,7 +5,7 @@ use anchor_spl::{
     token_interface::{transfer_checked, Mint, TokenAccount, TransferChecked},
 };
 
-use crate::{check_is_transferring, check_mint_uses_this_hook, CounterAccount};
+use crate::{check_is_transferring, check_mint_uses_this_hook, CounterAccount, TransferError};
 
 // Order of accounts matters for this struct.
 // The first 4 accounts are the accounts required for token transfer (source, mint, destination, owner)
@@ -58,7 +58,12 @@ pub fn handler(context: &mut Context<TransferHookAccountConstraints>, amount: u6
         msg!("The amount is too big {0}", amount);
     }
 
-    context.accounts.counter_account.counter += 1;
+    context.accounts.counter_account.counter = context
+        .accounts
+        .counter_account
+        .counter
+        .checked_add(1)
+        .ok_or(TransferError::CounterOverflow)?;
 
     msg!(
         "This token has been transferred {0} times",

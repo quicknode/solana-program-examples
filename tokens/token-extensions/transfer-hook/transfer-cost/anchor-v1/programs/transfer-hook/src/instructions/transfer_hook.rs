@@ -63,7 +63,12 @@ pub fn handler(context: Context<TransferHookAccountConstraints>, amount: u64) ->
         msg!("The amount is too big {0}", amount);
     }
 
-    context.accounts.counter_account.counter += 1;
+    context.accounts.counter_account.counter = context
+        .accounts
+        .counter_account
+        .counter
+        .checked_add(1)
+        .ok_or(TransferError::CounterOverflow)?;
 
     msg!(
         "This token has been transferred {0} times",
