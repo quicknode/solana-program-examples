@@ -115,3 +115,101 @@ mod init_config {
         assert_eq!(read_config_authority(&config.data), MARIA.as_ref());
     }
 }
+
+/// Tests that send `remove_wallet` to the built program.
+mod remove_wallet {
+    use {
+        crate::cpi::{InitWalletInstruction, RemoveWalletInstruction},
+        quasar_test::prelude::*,
+    };
+
+    // Deterministic addresses keep tests independent of discovery order.
+    const MARIA: Pubkey = Pubkey::new_from_array([1; 32]);
+    const ALICE: Pubkey = Pubkey::new_from_array([3; 32]);
+    const MINT: Pubkey = Pubkey::new_from_array([4; 32]);
+
+    fn program_id() -> Pubkey {
+        crate::ID.into()
+    }
+
+    fn config_address() -> Pubkey {
+        Pubkey::find_program_address(&[b"config"], &program_id()).0
+    }
+
+    fn wallet_entry_address(wallet: Pubkey) -> Pubkey {
+        Pubkey::find_program_address(&[b"ab_wallet", wallet.as_ref()], &program_id()).0
+    }
+
+    /// Install the config with Maria as the list authority. The layout is the
+    /// authority's address followed by the bump.
+    fn add_config(test: &mut Test) {
+        let (config, bump) = Pubkey::find_program_address(&[b"config"], &program_id());
+        let mut data = MARIA.as_ref().to_vec();
+        data.push(bump);
+        test.set_account(Account::new(config, program_id(), 1_000_000_000, data));
+    }
+
+    /// `remove_wallet` closes a wallet entry and sends its SOL to the list
+    /// authority. The program's accounts carry no type tag, so the handler
+    /// has to check that the account it closes is a wallet entry. Here Maria,
+    /// the list authority, passes the ExtraAccountMetaList of a token that
+    /// uses this hook. Closing it would break that token's transfers, and the
+    /// token's issuer never agreed to that. The handler must refuse.
+    #[quasar_test]
+    fn remove_wallet_refuses_an_account_that_is_not_a_wallet_entry(test: &mut Test) {
+        test.add(Wallet::new().at(MARIA));
+        add_config(test);
+
+        let meta_list =
+            Pubkey::find_program_address(&[b"extra-account-metas", MINT.as_ref()], &program_id()).0;
+        let meta_list_data = vec![7u8; 51];
+        test.set_account(Account::new(
+            meta_list,
+            program_id(),
+            1_000_000_000,
+            meta_list_data.clone(),
+        ));
+
+        test.send(RemoveWalletInstruction {
+            authority: MARIA,
+            config: config_address(),
+            ab_wallet: meta_list,
+        })
+        .fails(ProgramError::InvalidAccountData);
+
+        let after = test.account(meta_list).expect("the list still exists");
+        assert_eq!(after.lamports, 1_000_000_000);
+        assert_eq!(after.data, meta_list_data);
+    }
+
+    /// A real wallet entry is still removed, and its SOL goes to Maria.
+    #[quasar_test]
+    fn remove_wallet_closes_a_wallet_entry(test: &mut Test) {
+        test.add(Wallet::new().at(MARIA));
+        test.add(Wallet::new().at(ALICE));
+        add_config(test);
+        let entry = wallet_entry_address(ALICE);
+
+        test.send(InitWalletInstruction {
+            authority: MARIA,
+            config: config_address(),
+            wallet: ALICE,
+            ab_wallet: entry,
+            allowed: true,
+        })
+        .succeeds();
+        assert!(test.account(entry).is_some());
+
+        test.send(RemoveWalletInstruction {
+            authority: MARIA,
+            config: config_address(),
+            ab_wallet: entry,
+        })
+        .succeeds();
+        let closed = test.account(entry);
+        assert!(
+            closed.is_none() || closed.unwrap().lamports == 0,
+            "the wallet entry still holds SOL"
+        );
+    }
+}
