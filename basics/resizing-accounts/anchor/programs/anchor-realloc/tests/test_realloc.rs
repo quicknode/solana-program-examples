@@ -10,6 +10,7 @@ use {
 #[derive(BorshDeserialize)]
 struct MessageAccount {
     _discriminator: [u8; 8],
+    _authority: [u8; 32],
     message: String,
 }
 
@@ -55,9 +56,9 @@ fn test_initialize() {
     let msg_text = fetch_message(&svm, &message_keypair.pubkey());
     assert_eq!(msg_text, "hello");
 
-    // Verify account size: 8 (discriminator) + 4 (string length) + 5 ("hello")
+    // Verify account size: 8 (discriminator) + 32 (authority) + 4 (string length) + 5 ("hello")
     let account = svm.get_account(&message_keypair.pubkey()).unwrap();
-    assert_eq!(account.data.len(), 8 + 4 + 5);
+    assert_eq!(account.data.len(), 8 + 32 + 4 + 5);
 }
 
 #[test]
@@ -102,7 +103,7 @@ fn test_update_grows() {
         }
         .data(),
         anchor_realloc::accounts::UpdateAccountConstraints {
-            payer: payer.pubkey(),
+            authority: payer.pubkey(),
             message_account: message_keypair.pubkey(),
             system_program: system_program::ID,
         }
@@ -115,7 +116,7 @@ fn test_update_grows() {
     assert_eq!(msg_text, "hello world");
 
     let account = svm.get_account(&message_keypair.pubkey()).unwrap();
-    assert_eq!(account.data.len(), 8 + 4 + 11);
+    assert_eq!(account.data.len(), 8 + 32 + 4 + 11);
 }
 
 #[test]
@@ -160,7 +161,7 @@ fn test_update_shrinks() {
         }
         .data(),
         anchor_realloc::accounts::UpdateAccountConstraints {
-            payer: payer.pubkey(),
+            authority: payer.pubkey(),
             message_account: message_keypair.pubkey(),
             system_program: system_program::ID,
         }
@@ -173,5 +174,86 @@ fn test_update_shrinks() {
     assert_eq!(msg_text, "hi");
 
     let account = svm.get_account(&message_keypair.pubkey()).unwrap();
-    assert_eq!(account.data.len(), 8 + 4 + 2);
+    assert_eq!(account.data.len(), 8 + 32 + 4 + 2);
+}
+
+/// Alice stores a message. Mallory then tries to replace it with an empty
+/// string, which would also shrink the account and pay the freed rent to
+/// Mallory. Only the wallet stored on the message account may update it.
+#[test]
+fn test_update_by_another_wallet_is_refused() {
+    let program_id = anchor_realloc::id();
+    let mut svm = anchor_v2_testing::svm();
+    let bytes = include_bytes!("../../../target/deploy/anchor_realloc.so");
+    svm.add_program(program_id, bytes).unwrap();
+    let alice = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+
+    let message_keypair = Keypair::new();
+    let alice_message = "a long message that Alice paid rent for";
+
+    let init_ix = Instruction::new_with_bytes(
+        program_id,
+        &anchor_realloc::instruction::Initialize {
+            input: alice_message.to_string(),
+        }
+        .data(),
+        anchor_realloc::accounts::InitializeAccountConstraints {
+            payer: alice.pubkey(),
+            message_account: message_keypair.pubkey(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_ix],
+        &[&alice, &message_keypair],
+        &alice.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let message_lamports_before = svm.get_account(&message_keypair.pubkey()).unwrap().lamports;
+    let mallory_lamports_before = svm.get_account(&mallory.pubkey()).unwrap().lamports;
+
+    svm.expire_blockhash();
+    let update_ix = Instruction::new_with_bytes(
+        program_id,
+        &anchor_realloc::instruction::Update {
+            input: String::new(),
+        }
+        .data(),
+        anchor_realloc::accounts::UpdateAccountConstraints {
+            authority: mallory.pubkey(),
+            message_account: message_keypair.pubkey(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![update_ix],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    // Anchor v2 reports a failed `address` constraint as ConstraintAddress (2012).
+    let error = format!(
+        "{:?}",
+        result.expect_err("Mallory is not the message's authority")
+    );
+    assert!(error.contains("Custom(2012)"), "unexpected error: {error}");
+
+    // Alice's message and its rent are untouched, and Mallory gained nothing.
+    assert_eq!(
+        fetch_message(&svm, &message_keypair.pubkey()),
+        alice_message
+    );
+    assert_eq!(
+        svm.get_account(&message_keypair.pubkey()).unwrap().lamports,
+        message_lamports_before
+    );
+    assert!(svm.get_account(&mallory.pubkey()).unwrap().lamports <= mallory_lamports_before);
 }

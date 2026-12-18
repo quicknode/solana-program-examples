@@ -57,9 +57,13 @@ fn player_pda(program_id: &Pubkey, authority: &Pubkey) -> Pubkey {
     .0
 }
 
-/// Derive the game-data PDA: seeds = [level_seed].
+/// Derive the game-data PDA: seeds = [b"game_data", level_seed].
 fn game_data_pda(program_id: &Pubkey, level_seed: &str) -> Pubkey {
-    get_pda_and_bump(&[Seed::from(level_seed)], program_id).0
+    get_pda_and_bump(
+        &[Seed::from(b"game_data".as_ref()), Seed::from(level_seed)],
+        program_id,
+    )
+    .0
 }
 
 /// Derive the NFT-authority PDA: seeds = [b"nft_authority"].
@@ -77,17 +81,33 @@ fn associated_token_address(wallet: &Pubkey, mint: &Pubkey) -> Pubkey {
 }
 
 fn init_player_ix(program_id: &Pubkey, signer: &Pubkey) -> Instruction {
+    init_player_with_game_data_ix(
+        program_id,
+        signer,
+        LEVEL_SEED,
+        &game_data_pda(program_id, LEVEL_SEED),
+    )
+}
+
+/// `init_player` for `signer`, naming `level_seed` as the level and
+/// `game_data` as the account that stores the level's game data.
+fn init_player_with_game_data_ix(
+    program_id: &Pubkey,
+    signer: &Pubkey,
+    level_seed: &str,
+    game_data: &Pubkey,
+) -> Instruction {
     Instruction {
         program_id: *program_id,
         accounts: extension_nft::accounts::InitPlayerAccountConstraints {
             player: player_pda(program_id, signer),
-            game_data: game_data_pda(program_id, LEVEL_SEED),
+            game_data: *game_data,
             signer: *signer,
             system_program: system_program::id(),
         }
         .to_account_metas(None),
         data: extension_nft::instruction::InitPlayer {
-            _level_seed: LEVEL_SEED.to_string(),
+            _level_seed: level_seed.to_string(),
         }
         .data(),
     }
@@ -112,6 +132,24 @@ fn mint_nft_ix(program_id: &Pubkey, signer: &Pubkey, mint: &Pubkey) -> Instructi
 }
 
 fn chop_tree_ix(program_id: &Pubkey, signer: &Pubkey, mint: &Pubkey, counter: u16) -> Instruction {
+    chop_tree_with_token_account_ix(
+        program_id,
+        signer,
+        mint,
+        &associated_token_address(signer, mint),
+        counter,
+    )
+}
+
+/// `chop_tree` for `signer`'s player, writing to `mint` and naming
+/// `token_account` as the account that holds the NFT.
+fn chop_tree_with_token_account_ix(
+    program_id: &Pubkey,
+    signer: &Pubkey,
+    mint: &Pubkey,
+    token_account: &Pubkey,
+    counter: u16,
+) -> Instruction {
     Instruction {
         program_id: *program_id,
         accounts: extension_nft::accounts::ChopTreeAccountConstraints {
@@ -123,6 +161,7 @@ fn chop_tree_ix(program_id: &Pubkey, signer: &Pubkey, mint: &Pubkey, counter: u1
             signer: *signer,
             system_program: system_program::id(),
             mint: *mint,
+            token_account: *token_account,
             nft_authority: nft_authority_pda(program_id),
             token_program: TOKEN_2022_ID,
         }
@@ -228,4 +267,145 @@ fn test_init_player_mint_and_chop() {
     let player = fetch_player(&svm, &player_addr);
     assert_eq!(player.wood, 1, "player gained 1 wood from chopping");
     assert_eq!(player.energy, 99, "player spent 1 energy chopping");
+}
+
+/// `GameErrorCode::PlayerDoesNotHoldNft`: Anchor numbers custom errors from 6000.
+const PLAYER_DOES_NOT_HOLD_NFT: u32 = 6004;
+
+/// Alice and Mallory both play. Alice mints an NFT; Mallory has none. Mallory
+/// chops a tree with her own player account and names Alice's NFT as the one
+/// to update. The program's `nft_authority` account can write to every NFT it
+/// has minted, so without a check on who holds the NFT it would write
+/// Mallory's wood count into Alice's NFT.
+#[test]
+fn test_chop_tree_refuses_an_nft_the_player_does_not_hold() {
+    let (mut svm, program_id) = setup();
+    let alice = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+
+    for player in [&alice, &mallory] {
+        send_transaction_from_instructions(
+            &mut svm,
+            vec![init_player_ix(&program_id, &player.pubkey())],
+            &[player],
+            &player.pubkey(),
+            None,
+        )
+        .expect("init_player should succeed");
+    }
+
+    let alice_mint = Keypair::new();
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![mint_nft_ix(
+            &program_id,
+            &alice.pubkey(),
+            &alice_mint.pubkey(),
+        )],
+        &[&alice, &alice_mint],
+        &alice.pubkey(),
+        None,
+    )
+    .expect("mint_nft should succeed");
+    let alice_nft_before = svm.get_account(&alice_mint.pubkey()).unwrap().data;
+    let alice_token_account = associated_token_address(&alice.pubkey(), &alice_mint.pubkey());
+
+    // Mallory names Alice's mint, and Alice's own token account as the holder.
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![chop_tree_with_token_account_ix(
+            &program_id,
+            &mallory.pubkey(),
+            &alice_mint.pubkey(),
+            &alice_token_account,
+            1,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("Mallory does not hold Alice's NFT")
+    );
+    assert!(
+        error.contains(&format!("Custom({PLAYER_DOES_NOT_HOLD_NFT})")),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        svm.get_account(&alice_mint.pubkey()).unwrap().data,
+        alice_nft_before,
+        "Mallory rewrote the metadata of Alice's NFT"
+    );
+    let mallory_player = fetch_player(&svm, &player_pda(&program_id, &mallory.pubkey()));
+    assert_eq!(mallory_player.wood, 0);
+}
+
+/// Anchor's `ConstraintSeeds`: the account is not at the address its seeds give.
+const CONSTRAINT_SEEDS: u32 = 2006;
+
+/// The level's game data account and the program's `nft_authority` account
+/// are both program derived addresses. If the level name were the only seed
+/// of the game data account, the level name "nft_authority" would give the
+/// same address as the `nft_authority` account. Mallory could then start that
+/// "level" before anyone mints, filling the address with game data, and
+/// `mint_nft` would fail for every player from then on.
+#[test]
+fn test_init_player_refuses_a_level_name_that_lands_on_the_nft_authority_account() {
+    let (mut svm, program_id) = setup();
+    let alice = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let nft_authority = nft_authority_pda(&program_id);
+
+    // Mallory names the level "nft_authority" and passes the `nft_authority`
+    // address as the game data account.
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![init_player_with_game_data_ix(
+            &program_id,
+            &mallory.pubkey(),
+            "nft_authority",
+            &nft_authority,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("game data must not be created at the nft_authority address")
+    );
+    assert!(
+        error.contains(&format!("Custom({CONSTRAINT_SEEDS})")),
+        "unexpected error: {error}"
+    );
+    assert!(
+        svm.get_account(&nft_authority).is_none(),
+        "Mallory created an account at the nft_authority address"
+    );
+
+    // Alice can still play and mint.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_player_ix(&program_id, &alice.pubkey())],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    )
+    .expect("init_player should succeed");
+    let alice_mint = Keypair::new();
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![mint_nft_ix(
+            &program_id,
+            &alice.pubkey(),
+            &alice_mint.pubkey(),
+        )],
+        &[&alice, &alice_mint],
+        &alice.pubkey(),
+        None,
+    )
+    .expect("mint_nft should succeed");
 }

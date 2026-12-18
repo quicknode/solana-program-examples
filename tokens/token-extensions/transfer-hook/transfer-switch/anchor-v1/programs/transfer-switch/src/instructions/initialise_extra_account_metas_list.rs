@@ -36,11 +36,16 @@ pub fn handle_initialize_extra_account_metas_list(
     // .map_err() needed because spl-tlv-account-resolution uses solana-program-error 2.x
     // while anchor-lang 1.0 uses 3.x - structurally identical but different semver types
     let account_metas = vec![
-        // 5 - wallet (sender) config account
+        // 5 - the switch of the wallet that owns the source token account.
+        // The owner is read from the token account's data (bytes 32..64), not
+        // taken from the transfer authority at index 3: the authority can be
+        // a delegate, and a delegate's switch says nothing about the owner.
         ExtraAccountMeta::new_with_seeds(
-            &[
-                Seed::AccountKey { index: 3 }, // sender index
-            ],
+            &[Seed::AccountData {
+                account_index: 0, // source token account
+                data_index: 32,   // offset of the `owner` field
+                length: 32,
+            }],
             false, // is_signer
             false, // is_writable
         )

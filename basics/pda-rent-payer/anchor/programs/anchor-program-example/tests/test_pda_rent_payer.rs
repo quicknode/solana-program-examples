@@ -7,6 +7,12 @@ use {
     solana_kite::{create_wallet, send_transaction_from_instructions},
 };
 
+/// Anchor's `ConstraintAddress`/`ConstraintHasOne` error for a signer that is
+/// not the vault's authority.
+const NOT_THE_VAULT_AUTHORITY: u32 = 2012;
+
+const FUND_LAMPORTS: u64 = 1_000_000_000;
+
 fn setup() -> (LiteSVM, Keypair) {
     let program_id = pda_rent_payer::id();
     let mut svm = anchor_v2_testing::svm();
@@ -16,83 +22,97 @@ fn setup() -> (LiteSVM, Keypair) {
     (svm, payer)
 }
 
-#[test]
-fn test_init_rent_vault() {
-    let (mut svm, payer) = setup();
-    let program_id = pda_rent_payer::id();
+fn rent_vault_address() -> Address {
+    Address::find_program_address(&[b"rent_vault"], &pda_rent_payer::id()).0
+}
 
-    let (rent_vault_pda, _bump) = Address::find_program_address(&[b"rent_vault"], &program_id);
+fn rent_vault_config_address() -> Address {
+    Address::find_program_address(&[b"rent_vault_config"], &pda_rent_payer::id()).0
+}
 
-    // Fund the rent vault with 1 SOL
-    let fund_amount: u64 = 1_000_000_000;
-    let init_ix = Instruction::new_with_bytes(
-        program_id,
-        &pda_rent_payer::instruction::InitRentVault {
-            fund_lamports: fund_amount,
-        }
-        .data(),
+/// `payer` sets up the vault, becomes its authority, and funds it.
+fn init_rent_vault_instruction(payer: &Address, fund_lamports: u64) -> Instruction {
+    Instruction::new_with_bytes(
+        pda_rent_payer::id(),
+        &pda_rent_payer::instruction::InitRentVault { fund_lamports }.data(),
         pda_rent_payer::accounts::InitRentVaultAccountConstraints {
-            payer: payer.pubkey(),
-            rent_vault: rent_vault_pda,
+            payer: *payer,
+            rent_vault: rent_vault_address(),
+            rent_vault_config: rent_vault_config_address(),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-    );
-    send_transaction_from_instructions(&mut svm, vec![init_ix], &[&payer], &payer.pubkey(), None)
-        .unwrap();
+    )
+}
 
-    // Verify the rent vault has the correct balance
+/// `authority` asks the vault to pay the rent for `new_account`.
+fn create_new_account_instruction(authority: &Address, new_account: &Address) -> Instruction {
+    Instruction::new_with_bytes(
+        pda_rent_payer::id(),
+        &pda_rent_payer::instruction::CreateNewAccount {}.data(),
+        pda_rent_payer::accounts::CreateNewAccountAccountConstraints {
+            authority: *authority,
+            new_account: *new_account,
+            rent_vault: rent_vault_address(),
+            rent_vault_config: rent_vault_config_address(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
+#[test]
+fn test_init_rent_vault() {
+    let (mut svm, payer) = setup();
+
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_rent_vault_instruction(&payer.pubkey(), FUND_LAMPORTS)],
+        &[&payer],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+
     let account = svm
-        .get_account(&rent_vault_pda)
+        .get_account(&rent_vault_address())
         .expect("Rent vault should exist");
     assert_eq!(
-        account.lamports, fund_amount,
+        account.lamports, FUND_LAMPORTS,
         "Rent vault should have 1 SOL"
     );
+
+    // The config account records the payer as the vault's authority, right
+    // after the 8-byte discriminator.
+    let config = svm
+        .get_account(&rent_vault_config_address())
+        .expect("Rent vault config should exist");
+    assert_eq!(&config.data[8..40], payer.pubkey().as_ref());
 }
 
 #[test]
 fn test_create_new_account_from_rent_vault() {
     let (mut svm, payer) = setup();
-    let program_id = pda_rent_payer::id();
 
-    let (rent_vault_pda, _bump) = Address::find_program_address(&[b"rent_vault"], &program_id);
-
-    // Fund the rent vault with 1 SOL
-    let fund_amount: u64 = 1_000_000_000;
-    let init_ix = Instruction::new_with_bytes(
-        program_id,
-        &pda_rent_payer::instruction::InitRentVault {
-            fund_lamports: fund_amount,
-        }
-        .data(),
-        pda_rent_payer::accounts::InitRentVaultAccountConstraints {
-            payer: payer.pubkey(),
-            rent_vault: rent_vault_pda,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-    );
-    send_transaction_from_instructions(&mut svm, vec![init_ix], &[&payer], &payer.pubkey(), None)
-        .unwrap();
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_rent_vault_instruction(&payer.pubkey(), FUND_LAMPORTS)],
+        &[&payer],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
 
     svm.expire_blockhash();
 
     // Create a new account using the rent vault
     let new_account = Keypair::new();
-    let create_ix = Instruction::new_with_bytes(
-        program_id,
-        &pda_rent_payer::instruction::CreateNewAccount {}.data(),
-        pda_rent_payer::accounts::CreateNewAccountAccountConstraints {
-            new_account: new_account.pubkey(),
-            rent_vault: rent_vault_pda,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-    );
     send_transaction_from_instructions(
         &mut svm,
-        vec![create_ix],
+        vec![create_new_account_instruction(
+            &payer.pubkey(),
+            &new_account.pubkey(),
+        )],
         &[&payer, &new_account],
         &payer.pubkey(),
         None,
@@ -107,5 +127,93 @@ fn test_create_new_account_from_rent_vault() {
     assert_eq!(
         account.lamports, rent_exempt_balance,
         "New account should have rent-exempt balance"
+    );
+    assert_eq!(
+        svm.get_account(&rent_vault_address()).unwrap().lamports,
+        FUND_LAMPORTS - rent_exempt_balance,
+        "the vault paid the new account's rent"
+    );
+}
+
+/// Alice sets up and funds the vault. Mallory generates a keypair and asks the
+/// vault to pay the rent for it. The new account would be an ordinary System
+/// Program account that Mallory's keypair controls, so she could move the
+/// lamports straight out and repeat until the vault is empty. Only the vault's
+/// authority may spend from it.
+#[test]
+fn test_create_new_account_refuses_a_wallet_that_is_not_the_vault_authority() {
+    let (mut svm, alice) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_rent_vault_instruction(&alice.pubkey(), FUND_LAMPORTS)],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let mallory_new_account = Keypair::new();
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![create_new_account_instruction(
+            &mallory.pubkey(),
+            &mallory_new_account.pubkey(),
+        )],
+        &[&mallory, &mallory_new_account],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("Mallory is not the vault's authority")
+    );
+    assert!(
+        error.contains(&format!("Custom({NOT_THE_VAULT_AUTHORITY})")),
+        "unexpected error: {error}"
+    );
+    assert!(
+        svm.get_account(&mallory_new_account.pubkey()).is_none(),
+        "the vault paid for Mallory's account"
+    );
+    assert_eq!(
+        svm.get_account(&rent_vault_address()).unwrap().lamports,
+        FUND_LAMPORTS,
+        "lamports left the vault"
+    );
+}
+
+/// The vault is set up once. A second `init_rent_vault` would otherwise let
+/// Mallory replace Alice as the authority.
+#[test]
+fn test_init_rent_vault_cannot_be_called_twice() {
+    let (mut svm, alice) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![init_rent_vault_instruction(&alice.pubkey(), FUND_LAMPORTS)],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![init_rent_vault_instruction(&mallory.pubkey(), 1)],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    assert!(result.is_err(), "the vault config already exists");
+
+    let config = svm.get_account(&rent_vault_config_address()).unwrap();
+    assert_eq!(
+        &config.data[8..40],
+        alice.pubkey().as_ref(),
+        "Alice is still the authority"
     );
 }

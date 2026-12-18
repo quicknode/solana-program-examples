@@ -2,7 +2,7 @@
 
 [Lean 4](https://lean-lang.org/) proofs about the lending program, for **every** amount, price and **every** sequence of its sixteen instructions, by anyone, across any number of markets, reserves, obligations and wallets.
 
-Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../kani-proofs/) crate checks the program's arithmetic by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
+Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../../kani-proofs/) crate checks the program's arithmetic by model checking; the two are compared [below](#compared-with-the-kani-harnesses).
 
 ## What is proved
 
@@ -57,13 +57,13 @@ where `T` and `TS` are the collateral reserve's `total_liquidity` and `total_sha
 
 ## Compared with the Kani harnesses
 
-The [`kani-proofs`](../kani-proofs/) crate checks the program's formulas on bounded inputs: the rounding helpers, the accumulation factor, the fee, utilization, the rate curve, a deposit and redeem round trip, and the liquidation repay and bonus. Several harnesses shrink a constant (`FIXED_POINT_SCALE`, the 10000 bps scale) to keep the solver fast.
+The [`kani-proofs`](../../kani-proofs/) crate checks the program's formulas on bounded inputs: the rounding helpers, the accumulation factor, the fee, utilization, the rate curve, a deposit and redeem round trip, and the liquidation repay and bonus. Several harnesses shrink a constant (`FIXED_POINT_SCALE`, the 10000 bps scale) to keep the solver fast.
 
 The Lean proofs cover every input, at the real constants, and runs of any length with any number of reserves, obligations and wallets. They also include what the formulas alone do not: the token transfers and the state they touch, conservation of every token, the vault backing `available_liquidity`, collateral backed by its vault, the factor never falling over a run, and the checks each handler makes before it moves tokens.
 
 ## What is modelled
 
-The proofs are about a Lean model of the Anchor v2 program in [`../anchor/`](../anchor/), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../anchor/` needs the same change in [Model.lean](Lending/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, with the same rounding and the same `u64` and `u128` overflow checks, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
+The proofs are about a Lean model of the Anchor v2 program in [`../`](../), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../` needs the same change in [Model.lean](Lending/Model.lean). Each handler there runs the account constraints' checks in the order of the struct's fields, then the handler body, with the same rounding and the same `u64` and `u128` overflow checks, so the two can be read side by side. The tests below check the model against the outcomes the Rust tests assert.
 
 The model makes these choices:
 

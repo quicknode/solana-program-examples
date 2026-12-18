@@ -1,19 +1,28 @@
 use {
     anchor_lang::{
-        solana_program::{instruction::Instruction, pubkey::Pubkey, system_program},
+        solana_program::{
+            instruction::{AccountMeta, Instruction},
+            pubkey::Pubkey,
+            system_program,
+        },
         InstructionData, ToAccountMetas,
     },
     litesvm::LiteSVM,
     solana_keypair::Keypair,
     solana_kite::{
-        create_wallet, send_transaction_from_instructions,
+        create_associated_token_account, create_token_mint, create_wallet,
+        get_token_account_balance, mint_tokens_to_token_account,
+        send_transaction_from_instructions,
         token_extensions::{
-            create_token_extensions_mint, MintExtension, TOKEN_EXTENSIONS_PROGRAM_ID,
+            create_token_extensions_account, create_token_extensions_mint, MintExtension,
         },
         transfer_hook::get_hook_accounts_address,
     },
     solana_signer::Signer,
 };
+
+/// `TransferError::MintDoesNotUseThisHook`: Anchor numbers custom errors from 6000.
+const MINT_DOES_NOT_USE_THIS_HOOK: u32 = 6002;
 
 fn setup() -> (LiteSVM, Pubkey, Keypair) {
     let program_id = transfer_hook::id();
@@ -83,5 +92,270 @@ fn test_initialize_extra_account_meta_list() {
     assert!(
         counter.is_some(),
         "Counter account should exist after initialization"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The hook only charges for transfers of a mint that names this program as
+// its transfer hook.
+// ---------------------------------------------------------------------------
+
+/// What Bob allowed the hook's delegate to take from his fee token account.
+const BOB_FEE_ALLOWANCE: u64 = 1_000_000;
+
+/// Offset of the first extension in a Token Extensions token account: the 165
+/// byte base account, then one account-type byte.
+const TOKEN_ACCOUNT_EXTENSIONS_START: usize = 166;
+/// `ExtensionType::TransferHookAccount`.
+const TRANSFER_HOOK_ACCOUNT_EXTENSION: u16 = 15;
+
+/// Set the `transferring` flag on a token account, as the Token Extensions
+/// program does on the source and destination for the length of its call into
+/// the mint's transfer hook program.
+fn mark_as_transferring(svm: &mut LiteSVM, token_account: &Pubkey) {
+    let mut account = svm.get_account(token_account).unwrap();
+    let mut offset = TOKEN_ACCOUNT_EXTENSIONS_START;
+    loop {
+        let extension_type = u16::from_le_bytes([account.data[offset], account.data[offset + 1]]);
+        let length =
+            u16::from_le_bytes([account.data[offset + 2], account.data[offset + 3]]) as usize;
+        if extension_type == TRANSFER_HOOK_ACCOUNT_EXTENSION {
+            account.data[offset + 4] = 1;
+            break;
+        }
+        offset += 4 + length;
+    }
+    svm.set_account(*token_account, account).unwrap();
+}
+
+struct FeeScenario {
+    svm: LiteSVM,
+    program_id: Pubkey,
+    mallory: Keypair,
+    bob: Pubkey,
+    fee_mint: Pubkey,
+    bob_fee_token_account: Pubkey,
+    delegate: Pubkey,
+    delegate_fee_token_account: Pubkey,
+    counter_account: Pubkey,
+}
+
+/// Bob holds 5_000_000 of the fee token (the token the hook charges in, wSOL in
+/// production) and has approved the hook's delegate for `BOB_FEE_ALLOWANCE`, as
+/// every holder of a token that uses this hook must.
+fn fee_scenario() -> FeeScenario {
+    let (mut svm, program_id, payer) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let bob = create_wallet(&mut svm, 10_000_000_000).unwrap();
+
+    let fee_mint = create_token_mint(&mut svm, &payer, 9, None, None).unwrap();
+    let bob_fee_token_account =
+        create_associated_token_account(&mut svm, &bob.pubkey(), &fee_mint, &payer, None).unwrap();
+    mint_tokens_to_token_account(
+        &mut svm,
+        &fee_mint,
+        &bob_fee_token_account,
+        5_000_000,
+        &payer,
+        None,
+    )
+    .unwrap();
+
+    let (delegate, _) = Pubkey::find_program_address(&[b"delegate"], &program_id);
+    let delegate_fee_token_account =
+        create_associated_token_account(&mut svm, &delegate, &fee_mint, &payer, None).unwrap();
+
+    // Token program `Approve`: instruction 4, then the amount.
+    let mut approve_data = vec![4u8];
+    approve_data.extend_from_slice(&BOB_FEE_ALLOWANCE.to_le_bytes());
+    let approve_instruction = Instruction::new_with_bytes(
+        anchor_spl::token::ID,
+        &approve_data,
+        vec![
+            AccountMeta::new(bob_fee_token_account, false),
+            AccountMeta::new_readonly(delegate, false),
+            AccountMeta::new_readonly(bob.pubkey(), true),
+        ],
+    );
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![approve_instruction],
+        &[&bob],
+        &bob.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    // Initializing any mint's hook accounts creates the shared counter.
+    let setup_mint = create_token_extensions_mint(
+        &mut svm,
+        &payer,
+        9,
+        None,
+        &[MintExtension::TransferHook { program_id }],
+        None,
+    )
+    .unwrap();
+    let (counter_account, _) = Pubkey::find_program_address(&[b"counter"], &program_id);
+    let initialize_instruction = Instruction::new_with_bytes(
+        program_id,
+        &transfer_hook::instruction::InitializeExtraAccountMetaList {}.data(),
+        transfer_hook::accounts::InitializeExtraAccountMetaListAccountConstraints {
+            payer: payer.pubkey(),
+            extra_account_meta_list: get_hook_accounts_address(&setup_mint, &program_id),
+            mint: setup_mint,
+            counter_account,
+            system_program: system_program::id(),
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_instruction],
+        &[&payer],
+        &payer.pubkey(),
+        None,
+    )
+    .unwrap();
+    svm.expire_blockhash();
+
+    FeeScenario {
+        svm,
+        program_id,
+        mallory,
+        bob: bob.pubkey(),
+        fee_mint,
+        bob_fee_token_account,
+        delegate,
+        delegate_fee_token_account,
+        counter_account,
+    }
+}
+
+/// Create a mint whose transfer hook is `hook_program`, give Bob and Mallory a
+/// token account each, and put both accounts in the state they are in while the
+/// Token Extensions program is calling `hook_program` for a transfer between
+/// them. Returns the instruction that calls this program's hook, claiming Bob
+/// is sending `amount`.
+fn hook_call_naming_bob_as_sender(
+    scenario: &mut FeeScenario,
+    hook_program: Pubkey,
+    amount: u64,
+) -> Instruction {
+    let mint = create_token_extensions_mint(
+        &mut scenario.svm,
+        &scenario.mallory,
+        9,
+        None,
+        &[MintExtension::TransferHook {
+            program_id: hook_program,
+        }],
+        None,
+    )
+    .unwrap();
+    let bob_token_account = create_token_extensions_account(
+        &mut scenario.svm,
+        &scenario.bob,
+        &mint,
+        &scenario.mallory,
+        None,
+    )
+    .unwrap();
+    let mallory_token_account = create_token_extensions_account(
+        &mut scenario.svm,
+        &scenario.mallory.pubkey(),
+        &mint,
+        &scenario.mallory,
+        None,
+    )
+    .unwrap();
+    mark_as_transferring(&mut scenario.svm, &bob_token_account);
+    mark_as_transferring(&mut scenario.svm, &mallory_token_account);
+    scenario.svm.expire_blockhash();
+
+    Instruction::new_with_bytes(
+        scenario.program_id,
+        &transfer_hook::instruction::TransferHook { amount }.data(),
+        transfer_hook::accounts::TransferHookAccountConstraints {
+            source_token: bob_token_account,
+            mint,
+            destination_token: mallory_token_account,
+            owner: scenario.bob,
+            extra_account_meta_list: get_hook_accounts_address(&mint, &scenario.program_id),
+            wsol_mint: scenario.fee_mint,
+            token_program: anchor_spl::token::ID,
+            associated_token_program: anchor_spl::associated_token::ID,
+            delegate: scenario.delegate,
+            delegate_wsol_token_account: scenario.delegate_fee_token_account,
+            sender_wsol_token_account: scenario.bob_fee_token_account,
+            counter_account: scenario.counter_account,
+        }
+        .to_account_metas(None),
+    )
+}
+
+/// Mallory creates her own token, with her own program as its transfer hook,
+/// and opens an account for it in Bob's name. When she sends that token to
+/// Bob's account, the Token Extensions program marks both accounts as
+/// transferring and calls her program, which calls this hook claiming Bob is
+/// paying to transfer `BOB_FEE_ALLOWANCE` tokens. Bob signed nothing. The hook
+/// must refuse, because the token being transferred does not use this hook.
+#[test]
+fn test_hook_refuses_a_mint_that_uses_another_hook_program() {
+    let mut scenario = fee_scenario();
+    let mallory_hook_program = Pubkey::new_unique();
+    let instruction =
+        hook_call_naming_bob_as_sender(&mut scenario, mallory_hook_program, BOB_FEE_ALLOWANCE);
+
+    let mallory = scenario.mallory.insecure_clone();
+    let result = send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("the mint's transfer hook is not this program")
+    );
+    let expected = MINT_DOES_NOT_USE_THIS_HOOK;
+    assert!(
+        error.contains(&format!("Custom({expected})")),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &scenario.bob_fee_token_account).unwrap(),
+        5_000_000,
+        "Bob paid a fee for a transfer he never made"
+    );
+}
+
+/// The same call for a mint that does use this hook is the call the Token
+/// Extensions program makes during a real transfer, and it charges the fee.
+#[test]
+fn test_hook_charges_the_sender_of_a_mint_that_uses_this_hook() {
+    let mut scenario = fee_scenario();
+    let this_program = scenario.program_id;
+    let instruction = hook_call_naming_bob_as_sender(&mut scenario, this_program, 40);
+
+    let mallory = scenario.mallory.insecure_clone();
+    send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &scenario.bob_fee_token_account).unwrap(),
+        5_000_000 - 40
+    );
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &scenario.delegate_fee_token_account).unwrap(),
+        40
     );
 }

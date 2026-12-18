@@ -4,7 +4,7 @@ use crate::{state::player_data::PlayerData, NftAuthority};
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::token_2022_extensions::spl_token_metadata_interface;
-use anchor_spl::token_interface::{spl_token_2022, Token2022};
+use anchor_spl::token_interface::{spl_token_2022, Token2022, TokenAccount};
 use session_keys::{Session, SessionToken};
 
 pub fn chop_tree(
@@ -16,6 +16,17 @@ pub fn chop_tree(
     // for the same pattern.
     let game_data_bump = context.bumps.game_data;
     let account: &mut ChopTreeAccountConstraints<'_> = context.accounts;
+
+    // The wood count is written into the NFT's metadata, and the program's
+    // `nft_authority` account can write to every NFT this program has minted.
+    // Only write to the one the player holds.
+    require!(
+        account.token_account.mint == account.mint.key()
+            && account.token_account.owner == account.player.authority
+            && account.token_account.amount == 1,
+        GameErrorCode::PlayerDoesNotHoldNft
+    );
+
     account.player.update_energy()?;
     account.player.print()?;
 
@@ -87,7 +98,7 @@ pub struct ChopTreeAccountConstraints<'info> {
         init_if_needed,
         payer = signer,
         space = GameData::DISCRIMINATOR.len() + GameData::INIT_SPACE,
-        seeds = [level_seed.as_ref()],
+        seeds = [b"game_data".as_ref(), level_seed.as_bytes()],
         bump,
     )]
     pub game_data: Account<'info, GameData>,
@@ -95,9 +106,11 @@ pub struct ChopTreeAccountConstraints<'info> {
     #[account(mut)]
     pub signer: Signer<'info>,
     pub system_program: Program<'info, System>,
-    /// CHECK: Make sure the ata to the mint is actually owned by the signer
+    /// CHECK: the handler requires `token_account` to hold this mint's NFT
     #[account(mut)]
     pub mint: UncheckedAccount<'info>,
+    /// The player's token account for `mint`. It must hold the NFT.
+    pub token_account: InterfaceAccount<'info, TokenAccount>,
     #[account(
         init_if_needed,
         seeds = [b"nft_authority".as_ref()],

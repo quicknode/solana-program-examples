@@ -120,6 +120,14 @@ impl Obligation {
         Ok(self.borrows.len() - 1)
     }
 
+    pub fn has_collateral_in(&self, reserve: Address) -> bool {
+        self.deposits.iter().any(|entry| entry.reserve == reserve)
+    }
+
+    pub fn has_borrow_from(&self, reserve: Address) -> bool {
+        self.borrows.iter().any(|entry| entry.reserve == reserve)
+    }
+
     pub fn find_collateral(&self, reserve: Address) -> Result<usize> {
         self.deposits
             .iter()

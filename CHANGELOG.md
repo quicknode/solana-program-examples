@@ -4,10 +4,10 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [2026-12-11] - Lean proofs for the lending market
+## [2026-12-18] - Lean proofs for the lending market
 
-- `finance/lending/lean-proofs/` is a Lean 4 model of the lending market's handlers, written from
-  the Anchor program with its exact `u128` rounding (`mul_div_floor`, `mul_div_ceil`, the kinked
+- `finance/lending/anchor/lean-proofs/` is a Lean 4 model of the lending market's handlers, written from
+  the Anchor v2 program with its exact `u128` rounding (`mul_div_floor`, `mul_div_ceil`, the kinked
   rate curve and `accrue_interest`), and theorems about it. Over any sequence of calls, across any
   number of reserves, obligations and wallets, and whatever the price feeds and health checks say:
   no liquidity token is created or destroyed, each reserve's share tokens add up to its
@@ -19,6 +19,181 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bonus, and the borrow rate stays between the configured minimum and maximum. The project uses
   core Lean only, and `#guard` checks replay the Anchor tests' numbers on the model.
 - The `lean.yml` workflow builds it alongside the other Lean projects and checks its axioms.
+
+## [2026-12-17] - PDA rent payer: only the vault's authority spends from the vault
+
+- **Any wallet could empty the rent vault.** In all three versions of the PDA rent payer example,
+  `create_new_account` let any signer have the shared vault pay the rent for a new account. The new
+  account is an ordinary System Program account that the caller's keypair controls, so the caller
+  could move the lamports out and repeat. `init_rent_vault` now records the calling wallet as the
+  vault's authority in a new `RentVaultConfig` account and can be called once, and
+  `create_new_account` requires that wallet's signature. Each version has a test that runs the
+  attack.
+
+## [2026-12-17] - Pyth example reads only fully verified price updates
+
+- **The programs read price updates that the guardian set had not vouched for.** Anyone can post a
+  price update to the Pyth Receiver with fewer guardian signatures than a quorum. The receiver
+  stores it with the verification level `Partial`. All three versions of the Pyth example read such
+  an update like any other. `read_price` now requires the level `Full`.
+- The Quasar version read the account at fixed byte offsets without checking it was a
+  `PriceUpdateV2`, and a `Partial` update has its fields one byte later, so it read the price and
+  publish time from the wrong bytes. It now checks the discriminator first.
+- Each version has a test with a partially verified update, and the Quasar version has one with a
+  Pyth Receiver account that is not a price update.
+
+## [2026-12-17] - Transfer switch checks the switch of the wallet that owns the tokens
+
+- **A wallet whose switch was off could still move its tokens through a delegate.** In all three
+  versions of the transfer switch example, the hook checked the switch of the transfer authority.
+  A wallet with its switch off could approve a delegate whose switch was on, and the delegate's
+  transfer passed. The extra account list now derives the switch from the `owner` field of the
+  source token account, the hook checks the switch belongs to that owner, and each version has a
+  test that runs the attack. Extra account lists created by an older build name the old switch and
+  need to be created again.
+- The Quasar version wrote its extra account list with the wrong seed encoding, so Token Extensions
+  could not resolve a wallet's switch from it. It now writes the account data seed in the
+  `spl-tlv-account-resolution` format.
+
+## [2026-12-17] - PDA mint authority: the token can be created at an address that already holds SOL
+
+- **Anyone could stop the token from ever being created by sending SOL to the mint address
+  first.** In the Anchor and Quasar PDA mint authority example, the mint is at a program derived
+  address that anyone can work out, and the program created it with the System Program's
+  `CreateAccount`, which refuses an address that already holds lamports. The Anchor program now
+  falls back to a top-up, `Allocate` and `Assign` when the address holds lamports, and the Quasar
+  program uses `init_account`, which does the same. Each has a test that funds the address first.
+  The Anchor v1 version uses Anchor's `init`, which already handles this.
+
+## [2026-12-17] - Metadata pointer game data accounts get their own address prefix
+
+- **A player could block NFT minting for everyone by starting a level named `nft_authority`.** In
+  the Anchor and Anchor v1 metadata pointer example, a level's `GameData` account was at the
+  program derived address with the level name as its only seed, and the caller picks the level
+  name. The level name `nft_authority` gave the address of the program's `nft_authority` account.
+  Before the first mint, `init_player` or `chop_tree` with that level name created a `GameData`
+  account there, and `mint_nft` and `chop_tree` then failed for every player. The `GameData` seeds
+  are now `["game_data", level_seed]`, and
+  `test_init_player_refuses_a_level_name_that_lands_on_the_nft_authority_account` runs the attack.
+  The example app derives the new address.
+
+## [2026-12-17] - Metadata pointer game writes only to the player's own NFT
+
+- **Any player could rewrite the `wood` field of any NFT the program had minted.** In the Anchor
+  and Anchor v1 metadata pointer example, `chop_tree` wrote the caller's wood count into whatever
+  mint the caller passed. The program's `nft_authority` account is the metadata update authority of
+  every NFT it mints, so it signed the write for an NFT held by someone else. `chop_tree` now takes
+  the player's token account and requires it to hold the NFT, and
+  `test_chop_tree_refuses_an_nft_the_player_does_not_hold` runs the attack. The example app passes
+  the new account.
+
+## [2026-12-17] - NFT operations: only a collection's creator verifies NFTs into it
+
+- **Anyone could verify their own NFT as a member of someone else's collection.** In all three
+  versions of the NFT operations example, `verify_collection` accepted any signer. The program's
+  shared `authority` account is the Metaplex update authority of every collection made through
+  it, so it signed the verification whoever asked. `create_collection` now records the creating
+  wallet in a `collection` account, `verify_collection` requires that wallet's signature, and each
+  version has a test that runs the attack.
+
+## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
+
+- The Lean 4 projects for the escrow, the fundraiser and the token swap moved from
+  `finance/<program>/lean-proofs/` to `finance/<program>/anchor/lean-proofs/`. Each is a model of
+  the Anchor v2 program only, not of the Anchor v1 or Quasar versions, and the old location beside
+  `anchor/`, `anchor-v1/` and `quasar/` made it look as if it covered all three. The `lean.yml`
+  workflow, the proofs' own READMEs and every README that links to them follow the new paths.
+  Closes #244.
+
+## [2026-12-16] - Quasar transfer hooks check the counter account
+
+- **Anyone could break transfers of a mint that uses a Quasar counting hook.** The Quasar
+  `counter`, `account-data-as-seed` and `transfer-cost` transfer hooks added one to whatever
+  account the caller passed as `counter_account`. Called directly with a mint's
+  ExtraAccountMetaList in that position, the hook raised the list's length field past the end of
+  the account, after which the Token Extensions program could not read the list and every transfer
+  of that mint failed. Each hook now requires the counter account at its derived address, owned by
+  the program, and `hook_refuses_a_counter_account_that_is_not_the_counter` runs the attack in
+  each.
+
+## [2026-12-16] - Resizing accounts example checks who updates a message
+
+- **Anyone could overwrite another wallet's message and take its rent.** In all three versions of
+  the resizing accounts example, `update` accepted any signer for any message account. Replacing a
+  long message with an empty one shrank the account and paid the freed rent to the caller. The
+  message account now stores the wallet that created it as `authority`, `update` requires that
+  wallet's signature, and each version has a test that runs the attack.
+
+## [2026-12-16] - Transfer cost hook charges only for its own mints
+
+- **Another token's hook program could charge any holder's wrapped SOL.** The Anchor and Anchor v1
+  transfer cost hooks collect their fee through an approval each holder gives the hook's
+  `delegate` account, and refused calls made outside a transfer by reading the source account's
+  `transferring` flag. That flag is also set while a different mint's hook program is being called.
+  An attacker could create a token with their own hook program, send it to an account they opened
+  in the victim's name, and have that program call this hook with the victim's accounts and an
+  amount of the attacker's choosing, moving the victim's approved wrapped SOL into the hook's fee
+  account. The hook now also requires the mint to name this program as its transfer hook, and
+  `test_hook_refuses_a_mint_that_uses_another_hook_program` runs the attack.
+- **The transfer counter is writable.** `counter_account` was not marked `mut`, so the Anchor hook
+  failed on every transfer and the Anchor v1 hook never saved the count.
+
+## [2026-12-16] - Quasar transfer switch checks the admin config account
+
+- **Any wallet could act as the transfer switch admin.** The Quasar transfer switch's `switch`
+  read the admin's public key from whatever account the caller passed as `admin_config`. A wallet
+  whose switch was on could pass its own switch account, which has the same layout, and turn any
+  wallet's transfers on or off. `switch` now requires the program's `admin-config` account, and
+  `switch_refuses_an_admin_config_that_is_not_the_admin_config_account` runs the attack. The Anchor
+  versions already bound the account to its seeds.
+
+## [2026-12-16] - Lending obligations keep collateral and debt in different reserves
+
+- **A position could be opened that nobody could liquidate.** The Anchor lending program let an
+  obligation borrow from the reserve it had posted as collateral. `liquidate_obligation` takes the
+  repay reserve and the collateral reserve as two accounts, and Anchor v2 refuses one account in
+  both places, so every liquidation of that position failed with `AccountBorrowFailed`.
+  `borrow_obligation_liquidity` and `deposit_obligation_collateral` now fail with
+  `ReserveIsBothCollateralAndBorrow` when they would put one reserve on both sides of an obligation,
+  in the Anchor and Anchor v1 versions; the Quasar version already refused.
+  `obligation_cannot_borrow_from_its_collateral_reserve` runs the attack, and the lending Kani crate
+  gains `proof_reserve_is_never_both_collateral_and_borrow`.
+
+## [2026-12-16] - Managed fund deposits cannot inflate the share price
+
+- **`finance/managed-fund` accepted a deposit that minted zero shares**, in the Anchor v2,
+  Anchor v1 and Quasar copies. The fund prices shares from recorded holdings, which keeps a transfer
+  straight into a vault out of the share price, but a deposit worth less than one share went
+  through `deposit`, was recorded, and minted nothing. An attacker holding a supply of one share
+  could double that share's price with each such deposit at no cost, since they owned every share,
+  until the next depositor's USDC was itself worth less than a share and minted zero: a 1,000 USDC
+  deposit with no `minimum_shares` floor went to the attacker whole. `deposit` now refuses a
+  deposit that mints no shares (`ZeroSharesMinted`), and a fund's first deposit locks
+  `MINIMUM_SHARES` (1,000), counted in the supply and minted to nobody, so the supply cannot be
+  brought down to a few shares (`FirstDepositTooSmall` for a first deposit below that). A first
+  depositor now receives `deposit - 1,000` shares. `test_share_price_cannot_be_inflated_through_deposits`
+  runs the attack in each copy, and the Kani crate gains
+  `proof_deposit_overpays_by_less_than_one_share` and
+  `proof_inflating_share_price_costs_more_than_it_takes`.
+
+## [2026-12-16] - Perpetual futures liquidation cannot be blocked by the trader
+
+- **A trader could make their own position impossible to liquidate.** In the Anchor and Anchor v1
+  perpetual futures, `liquidate_position` required the refund account, `trader_collateral`, to be
+  the position owner's associated token account. The trader controls that account: after one
+  `SetAuthority` handing it to another wallet, no account could pass the check, every liquidation
+  failed, and the liquidity providers carried the position's loss. `trader_collateral` is now any
+  token account of the collateral mint owned by the position's owner, and
+  `test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account` runs the attack.
+
+## [2026-12-16] - Quasar perpetual futures liquidation refunds only the trader
+
+- **A liquidator could take the trader's refund.** The Quasar perpetual futures'
+  `liquidate_position` accepted any token account as `trader_collateral`, the account a liquidated
+  position's remaining equity is paid into, so a liquidator could name an account of their own and
+  collect that equity on top of the liquidation fee. It now requires a token account for the collateral token,
+  owned by the position's owner, and `liquidation_refund_must_go_to_the_position_owner` runs the
+  attack. The Anchor versions already bound the account to the owner.
 
 ## [2026-12-10] - Fundraiser claims check the mint
 

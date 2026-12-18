@@ -17,8 +17,22 @@ fn pyth_receiver_program_id() -> anchor_lang::Address {
     pythexample::PYTH_RECEIVER_PROGRAM_ID
 }
 
+/// `VerificationLevel::Full` in borsh: enum variant 1, no fields.
+const VERIFICATION_LEVEL_FULL: &[u8] = &[1];
+
+/// `VerificationLevel::Partial { num_signatures: 5 }` in borsh: enum variant
+/// 0, then the signature count.
+const VERIFICATION_LEVEL_PARTIAL: &[u8] = &[0, 5];
+
+/// `PythExampleError::PriceUpdateNotFullyVerified`: Anchor numbers custom
+/// errors from 6000.
+const PRICE_UPDATE_NOT_FULLY_VERIFIED: u32 = 6002;
+
 /// Build mock PriceUpdateV2 account data with Anchor discriminator.
-fn build_mock_price_update_account(write_authority: &anchor_lang::Address) -> Vec<u8> {
+fn build_mock_price_update_account(
+    write_authority: &anchor_lang::Address,
+    verification_level: &[u8],
+) -> Vec<u8> {
     // Discriminator: sha256("account:PriceUpdateV2")[..8]
     let discriminator: [u8; 8] = [34, 241, 35, 99, 157, 126, 244, 205];
 
@@ -30,8 +44,8 @@ fn build_mock_price_update_account(write_authority: &anchor_lang::Address) -> Ve
     // write_authority: Pubkey (32 bytes)
     data.extend_from_slice(write_authority.as_ref());
 
-    // verification_level: Full = borsh enum variant 1
-    data.push(1u8);
+    // verification_level: a borsh enum, see the constants above.
+    data.extend_from_slice(verification_level);
 
     // PriceFeedMessage fields:
     // feed_id: [u8; 32]
@@ -82,6 +96,13 @@ fn set_clock_to_price_age(svm: &mut LiteSVM, age_seconds: i64) {
 fn setup_with_price_account(
     owner: anchor_lang::Address,
 ) -> (LiteSVM, anchor_v2_testing::Keypair, Keypair) {
+    setup_with_price_account_verified_as(owner, VERIFICATION_LEVEL_FULL)
+}
+
+fn setup_with_price_account_verified_as(
+    owner: anchor_lang::Address,
+    verification_level: &[u8],
+) -> (LiteSVM, anchor_v2_testing::Keypair, Keypair) {
     let program_id = pythexample::id();
     let mut svm = anchor_v2_testing::svm();
     let bytes = include_bytes!("../../../target/deploy/pythexample.so");
@@ -90,7 +111,7 @@ fn setup_with_price_account(
 
     // Create a mock PriceUpdateV2 account with the given owner.
     let price_update_key = Keypair::new();
-    let account_data = build_mock_price_update_account(&payer.pubkey());
+    let account_data = build_mock_price_update_account(&payer.pubkey(), verification_level);
     let rent = svm.minimum_balance_for_rent_exemption(account_data.len());
 
     svm.set_account(
@@ -172,5 +193,36 @@ fn test_read_price_rejects_wrong_owner() {
     assert!(
         result.is_err(),
         "a price account not owned by the Pyth Receiver must be rejected"
+    );
+}
+
+/// Mallory posts a price update to the Pyth Receiver with five guardian
+/// signatures, fewer than a quorum. The receiver stores it as `Partial`, in an
+/// account it owns. The price in it has not been vouched for by the guardian
+/// set, so the program must not read it.
+#[test]
+fn test_read_price_rejects_a_partially_verified_price_update() {
+    let (mut svm, payer, price_update_key) = setup_with_price_account_verified_as(
+        pyth_receiver_program_id(),
+        VERIFICATION_LEVEL_PARTIAL,
+    );
+
+    set_clock_to_price_age(&mut svm, 0);
+
+    let instruction = read_price_instruction(price_update_key.pubkey());
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![instruction],
+        &[&payer],
+        &payer.pubkey(),
+        None,
+    );
+    let error = format!(
+        "{:?}",
+        result.expect_err("a partially verified price update must be rejected")
+    );
+    assert!(
+        error.contains(&format!("Custom({PRICE_UPDATE_NOT_FULLY_VERIFIED})")),
+        "unexpected error: {error}"
     );
 }

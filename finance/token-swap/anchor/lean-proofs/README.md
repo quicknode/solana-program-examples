@@ -2,7 +2,7 @@
 
 [Lean 4](https://lean-lang.org/) proofs about the token swap's arithmetic and handlers, for **every** `u64` amount rather than a bounded range.
 
-Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../kani-proofs/) crate checks much of the same arithmetic by model checking, over bounded inputs; the two are compared [below](#compared-with-the-kani-harnesses).
+Lean is a proof assistant: a theorem in it is a statement plus a proof, and `lake build` has Lean's kernel check every proof. A false statement cannot be proved, so a build that passes means every theorem below holds for all inputs the theorem's hypotheses allow. The [`kani-proofs/`](../../kani-proofs/) crate checks much of the same arithmetic by model checking, over bounded inputs; the two are compared [below](#compared-with-the-kani-harnesses).
 
 ## What is proved
 
@@ -34,7 +34,7 @@ Each handler's own step is a separate theorem: `initializePool_inv`, `depositLiq
 
 ## Compared with the Kani harnesses
 
-The [`kani-proofs`](../kani-proofs/) crate model-checks the same arithmetic, with each harness's inputs bounded so the SAT solver finishes:
+The [`kani-proofs`](../../kani-proofs/) crate model-checks the same arithmetic, with each harness's inputs bounded so the SAT solver finishes:
 
 - the fee split, for inputs up to 4095
 - `k` never decreasing, for reserves and input up to 63
@@ -53,7 +53,7 @@ The Kani crate also checks two bounds the Lean proofs do not state. One is a low
 
 ## What the model covers, and what it does not
 
-The proofs are about a Lean model of the Anchor v2 program in [`../anchor/`](../anchor/), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../anchor/` needs the same change in [Program.lean](TokenSwap/Program.lean). [Program.lean](TokenSwap/Program.lean) follows each handler statement by statement, in the order the Rust runs them, so the two can be read side by side. The tests below check the model against the numbers the Rust tests assert.
+The proofs are about a Lean model of the Anchor v2 program in the parent directory, [`../`](../), written by hand from its source. They are not about the compiled program that runs onchain. If the model differs from the Rust, a theorem says nothing about the Rust where they differ, so a change to a handler in `../programs/` needs the same change in [Program.lean](TokenSwap/Program.lean). [Program.lean](TokenSwap/Program.lean) follows each handler statement by statement, in the order the Rust runs them, so the two can be read side by side. The tests below check the model against the numbers the Rust tests assert.
 
 The model makes these choices:
 

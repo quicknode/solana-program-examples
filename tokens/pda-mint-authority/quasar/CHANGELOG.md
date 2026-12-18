@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026-12-17]
+
+### Fixed
+
+- `create_mint` works when the mint address already holds lamports. It used the System Program's
+  `CreateAccount` only, which refuses such an address, so anyone could block the mint by sending
+  SOL to the mint address first. It now calls `init_account`, which tops the address up to the
+  rent minimum, then calls `Allocate` and `Assign`.
+
 ## [2026-07-22]
 
 ### Changed

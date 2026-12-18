@@ -16,6 +16,7 @@ use anchor_spl::metadata::{
 };
 
 use super::validate_metadata_strings;
+use crate::Collection;
 
 #[derive(Accounts)]
 pub struct CreateCollectionAccountConstraints {
@@ -30,6 +31,15 @@ pub struct CreateCollectionAccountConstraints {
         mint::freeze_authority = mint_authority,
     )]
     pub mint: Account<Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [b"collection", mint.address().as_ref()],
+        bump,
+        space = Collection::DISCRIMINATOR.len() + Collection::INIT_SPACE,
+    )]
+    pub collection: BorshAccount<Collection>,
 
     #[account(
         seeds = [b"authority"],
@@ -72,6 +82,9 @@ pub fn handle_create_collection(
     uri: String,
 ) -> Result<()> {
     validate_metadata_strings(&name, &symbol, &uri)?;
+
+    accounts.collection.authority = *accounts.user.address();
+    accounts.collection.bump = bumps.collection;
 
     let seeds = &[&b"authority"[..], &[bumps.mint_authority]];
     let signer_seeds = &[&seeds[..]];

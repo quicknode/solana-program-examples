@@ -12,6 +12,10 @@ See also: the [repository catalog](../../../README.md).
 - `verify_collection` verifies the NFT's collection membership through a `VerifySizedCollectionItem` CPI signed by the PDA authority.
 - The metadata-creation and verification CPIs are built in the program (`src/instructions/mod.rs` and `verify_collection.rs`) rather than with `quasar_metadata`'s helpers, because the helpers cannot encode creators, collection references, or sized-collection details, and mark the collection metadata readonly during verification.
 
+## Who can verify
+
+Every collection made through this program has the same Metaplex update authority, the program's `authority` account, so Metaplex alone cannot tell one collection's creator from another's. The `collection` account records the wallet that created each collection, and `verify_collection` only signs for that wallet. Anyone can still mint an NFT that names a collection; the reference stays unverified until the collection's creator verifies it.
+
 ## Setup
 
 From `nft/operations/quasar/`:

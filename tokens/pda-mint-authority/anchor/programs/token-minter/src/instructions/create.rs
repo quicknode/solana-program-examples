@@ -2,7 +2,9 @@
 // This is to demonstrate that the same PDA can be used for both the address of an account and CPI signing
 use {
     anchor_lang::prelude::*,
-    anchor_lang::system_program::{create_account, CreateAccount},
+    anchor_lang::system_program::{
+        allocate, assign, create_account, transfer, Allocate, Assign, CreateAccount, Transfer,
+    },
     anchor_spl::{
         metadata::{
             create_metadata_accounts_v3, mpl_token_metadata::types::DataV2,
@@ -60,23 +62,64 @@ pub fn handle_create_token(
     msg!("Creating mint account");
 
     // Allocate and initialize the mint, naming the mint PDA as both mint and
-    // freeze authority. `create_account` is signed by the PDA because the PDA
-    // is the account being created.
+    // freeze authority. The System Program CPIs that create the account are
+    // signed by the PDA because the PDA is the account being created.
     let mint_address = *context.accounts.mint_account.address();
     let lamports = Rent::get()?.try_minimum_balance(MintState::LEN)?;
-    create_account(
-        CpiContext::<_, 2>::new(
-            context.accounts.system_program.address(),
-            CreateAccount {
-                from: context.accounts.payer.cpi_handle_mut(),
-                to: context.accounts.mint_account.cpi_handle_mut(),
-            },
-        )
-        .with_signer(signer_seeds),
-        lamports,
-        MintState::LEN as u64,
-        context.accounts.token_program.address(),
-    )?;
+    let lamports_already_held = context.accounts.mint_account.account().lamports();
+    if lamports_already_held == 0 {
+        create_account(
+            CpiContext::<_, 2>::new(
+                context.accounts.system_program.address(),
+                CreateAccount {
+                    from: context.accounts.payer.cpi_handle_mut(),
+                    to: context.accounts.mint_account.cpi_handle_mut(),
+                },
+            )
+            .with_signer(signer_seeds),
+            lamports,
+            MintState::LEN as u64,
+            context.accounts.token_program.address(),
+        )?;
+    } else {
+        // Anyone can send lamports to the mint address before the mint exists,
+        // and `CreateAccount` refuses an address that holds lamports. Top the
+        // address up to the rent minimum, then `Allocate` and `Assign` it,
+        // which together do the same as `CreateAccount`.
+        let lamports_missing = lamports.saturating_sub(lamports_already_held);
+        if lamports_missing > 0 {
+            transfer(
+                CpiContext::<_, 2>::new(
+                    context.accounts.system_program.address(),
+                    Transfer {
+                        from: context.accounts.payer.cpi_handle_mut(),
+                        to: context.accounts.mint_account.cpi_handle_mut(),
+                    },
+                ),
+                lamports_missing,
+            )?;
+        }
+        allocate(
+            CpiContext::<_, 1>::new(
+                context.accounts.system_program.address(),
+                Allocate {
+                    account_to_allocate: context.accounts.mint_account.cpi_handle_mut(),
+                },
+            )
+            .with_signer(signer_seeds),
+            MintState::LEN as u64,
+        )?;
+        assign(
+            CpiContext::<_, 1>::new(
+                context.accounts.system_program.address(),
+                Assign {
+                    account_to_assign: context.accounts.mint_account.cpi_handle_mut(),
+                },
+            )
+            .with_signer(signer_seeds),
+            context.accounts.token_program.address(),
+        )?;
+    }
 
     initialize_mint2(
         CpiContext::<_, 1>::new(

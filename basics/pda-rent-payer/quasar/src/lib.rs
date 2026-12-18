@@ -3,6 +3,7 @@
 use quasar_lang::prelude::*;
 
 pub mod instructions;
+pub mod state;
 use instructions::*;
 #[cfg(test)]
 mod tests;
@@ -13,17 +14,19 @@ declare_id!("7Hm9nsYVuBZ9rf8z9AMUHreZRv8Q4vLhqwdVTCawRZtA");
 mod quasar_pda_rent_payer {
     use super::*;
 
-    /// Fund a PDA "rent vault" by transferring lamports from the payer.
+    /// Set up the PDA "rent vault": record the payer as its authority and
+    /// fund it by transferring lamports from the payer.
     #[instruction(discriminator = 0)]
     pub fn init_rent_vault(
         ctx: Ctx<InitRentVaultAccountConstraints>,
         fund_lamports: u64,
     ) -> Result<(), ProgramError> {
-        instructions::handle_init_rent_vault(&mut ctx.accounts, fund_lamports)
+        instructions::handle_init_rent_vault(&mut ctx.accounts, &ctx.bumps, fund_lamports)
     }
 
     /// Create a new account using the rent vault PDA as the funding source.
-    /// The vault signs the CPI via PDA seeds.
+    /// The vault signs the CPI via PDA seeds. Only the vault's authority may
+    /// call this.
     #[instruction(discriminator = 1)]
     pub fn create_new_account(
         ctx: Ctx<CreateNewAccountAccountConstraints>,

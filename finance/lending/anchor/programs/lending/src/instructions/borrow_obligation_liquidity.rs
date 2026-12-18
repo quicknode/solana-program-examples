@@ -22,6 +22,13 @@ pub fn handle_borrow_obligation_liquidity(
 
     context.accounts.obligation.require_refreshed()?;
     context.accounts.reserve.require_refreshed()?;
+    // `liquidate_obligation` takes the repay reserve and the collateral reserve
+    // as two accounts, so a reserve on both sides of one obligation could not
+    // be liquidated against itself.
+    require!(
+        !context.accounts.obligation.has_collateral_in(reserve_key),
+        LendingError::ReserveIsBothCollateralAndBorrow
+    );
 
     let decimals = context.accounts.reserve.liquidity_decimals;
     let max_confidence_bps = context.accounts.reserve.config.max_confidence_bps;

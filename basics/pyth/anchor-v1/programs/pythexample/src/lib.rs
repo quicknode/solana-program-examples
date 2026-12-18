@@ -18,6 +18,8 @@ pub enum PythExampleError {
     PriceTooOld,
     #[msg("Computing the price update's age overflowed an i64")]
     MathOverflow,
+    #[msg("The price update was not verified against a quorum of the guardian set")]
+    PriceUpdateNotFullyVerified,
 }
 
 #[program]
@@ -26,6 +28,15 @@ pub mod pythexample {
 
     pub fn read_price(context: Context<ReadPriceAccountConstraints>) -> Result<()> {
         let price_update = &context.accounts.price_update;
+
+        // Anyone can post a price update to the Pyth Receiver with fewer
+        // guardian signatures than a quorum. The receiver stores it as
+        // `Partial`. Only a `Full` update carries the guardian set's word
+        // that the price is real.
+        require!(
+            price_update.verification_level == VerificationLevel::Full,
+            PythExampleError::PriceUpdateNotFullyVerified
+        );
 
         // Reject stale prices: a price that stopped updating is wrong.
         let price_age_seconds = Clock::get()?

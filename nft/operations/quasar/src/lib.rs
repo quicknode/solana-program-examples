@@ -4,6 +4,7 @@ use quasar_lang::prelude::*;
 
 pub mod instructions;
 use instructions::*;
+pub mod state;
 #[cfg(test)]
 mod tests;
 
@@ -51,7 +52,8 @@ mod quasar_nft_operations {
         instructions::handle_mint_nft(&mut ctx.accounts, &ctx.bumps, name, symbol, uri)
     }
 
-    /// Verify the NFT as a member of the collection.
+    /// Verify the NFT as a member of the collection. Only the wallet that
+    /// created the collection may call this.
     #[instruction(discriminator = 2)]
     pub fn verify_collection(
         ctx: Ctx<VerifyCollectionMintAccountConstraints>,

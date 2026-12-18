@@ -1,7 +1,7 @@
 /-!
 # A model of the lending program
 
-A hand-written Lean model of the Anchor v2 program in `../anchor/programs/lending/src/`. Each
+A hand-written Lean model of the Anchor v2 program in `../programs/lending/src/`. Each
 handler follows the Rust statement by statement: first the checks the account constraints make,
 in the order of the fields in the `#[derive(Accounts)]` struct, then the handler body, with the
 same rounding (`mul_div_floor`, `mul_div_ceil`) and the same overflow checks on `u64` and `u128`.

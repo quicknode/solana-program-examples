@@ -427,3 +427,68 @@ fn redeposit_after_full_liquidation_recreates_the_vault() {
     );
     assert_eq!(env.sol_balance(obligation), obligation_rent + vault_rent);
 }
+
+/// `liquidate_obligation` repays debt in one reserve and seizes collateral
+/// held in another, and takes the two reserves as separate accounts. A
+/// position with its collateral and its debt in the same reserve could not be
+/// liquidated against itself, so the program refuses to open one:
+/// `borrow_obligation_liquidity` fails for a reserve the obligation has posted
+/// as collateral.
+#[test]
+fn obligation_cannot_borrow_from_its_collateral_reserve() {
+    let mut env = Env::new();
+    let usdc = env.add_reserve(6, dollars(1), default_config());
+
+    let borrower = env.create_user();
+    let borrower_usdc = env.fund(&borrower, usdc.mint, 1_000_000_000);
+    let borrower_shares = env.supply(&borrower, &usdc, 1_000_000_000);
+    let shares = env.token_balance(borrower_shares);
+    let obligation = env.initialize_obligation(&borrower);
+    env.post_collateral(&borrower, obligation, &usdc, shares);
+    let available_before = env.reserve(&usdc).available_liquidity;
+
+    // 740 USDC is inside the 75% loan-to-value limit, so only the same-reserve
+    // rule can refuse it.
+    let result = env.try_borrow(&borrower, obligation, &[&usdc], &[], &usdc, 740_000_000);
+    assert!(result
+        .unwrap_err()
+        .contains("ReserveIsBothCollateralAndBorrow"));
+
+    assert!(env.obligation(obligation).borrows.is_empty());
+    assert_eq!(env.reserve(&usdc).available_liquidity, available_before);
+    assert_eq!(env.token_balance(borrower_usdc), 0);
+}
+
+/// The same rule from the other side: `deposit_obligation_collateral` fails
+/// for a reserve the obligation has borrowed from. The position stays one that
+/// `liquidate_obligation` can close.
+#[test]
+fn obligation_cannot_post_collateral_in_a_reserve_it_borrowed_from() {
+    let (mut env, collateral, borrow, borrower, obligation, liquidator) = setup();
+
+    // The borrower supplies 100 of the 700 tokens they borrowed back to the
+    // borrow reserve and tries to post the shares.
+    let borrower_shares = env.supply(&borrower, &borrow, 100_000_000);
+    let shares = env.token_balance(borrower_shares);
+    let result = env.try_post_collateral(&borrower, obligation, &borrow, shares);
+    assert!(result
+        .unwrap_err()
+        .contains("ReserveIsBothCollateralAndBorrow"));
+
+    assert_eq!(env.obligation(obligation).deposits.len(), 1);
+    assert_eq!(env.token_balance(borrower_shares), shares);
+
+    // Collateral falls to $0.80: $800 of collateral at an 80% threshold covers
+    // $640 of the $700 debt, and the liquidation goes through.
+    env.set_price(collateral.mint, cents(80));
+    env.try_liquidate(
+        &liquidator,
+        obligation,
+        &[&collateral],
+        &[&borrow],
+        &borrow,
+        &collateral,
+        350_000_000,
+    )
+    .unwrap();
+}

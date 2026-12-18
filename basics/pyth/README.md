@@ -15,3 +15,10 @@ To use a feed, pass its account into your [instruction handler](https://solana.c
 - An exponent.
 
 See the [Pyth Solana docs](https://docs.pyth.network/price-feeds/core/use-real-time-data/pull-integration/solana) for the full data layout and integration guide.
+
+## What the programs check before reading a price
+
+- The account is owned by the Pyth Receiver program.
+- The account is a `PriceUpdateV2` (its first 8 bytes are that account type's discriminator).
+- The update is fully verified. Anyone can post a price update with fewer guardian signatures than a quorum, and the receiver stores it with the verification level `Partial`. The programs read only updates with the level `Full`.
+- The price is no more than 60 seconds old.

@@ -11,6 +11,22 @@ pub const ASSET_CONFIG_SEED: &[u8] = b"asset";
 /// single transaction.
 pub const MAX_ASSETS: u8 = 16;
 
+/// Shares withheld from a fund's first deposit and never minted to anyone. The
+/// first depositor receives `deposit - MINIMUM_SHARES` shares while
+/// `Fund::total_shares` counts the whole deposit, the convention Uniswap V2
+/// uses, so the withheld shares belong to nobody and their slice of the fund
+/// never leaves.
+///
+/// Recorded holdings already keep a transfer straight into a vault out of the
+/// share price. This closes the same attack made through `deposit` itself:
+/// with a supply of one share, a deposit worth just under that share mints
+/// nothing and is recorded, so the share's price doubles at no cost to the
+/// holder of the whole supply, until the next depositor's USDC mints zero
+/// shares. With these shares outstanding the supply never falls below
+/// `MINIMUM_SHARES`, and whoever raises the share price pays that many times
+/// the increase to shares they cannot redeem.
+pub const MINIMUM_SHARES: u64 = 1_000;
+
 /// Bytes of `Fund::asset_holdings`: one little-endian u64 per asset index.
 pub const ASSET_HOLDINGS_BYTES: usize = MAX_ASSETS as usize * 8;
 

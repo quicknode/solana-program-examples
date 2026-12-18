@@ -15,6 +15,12 @@ See also: [Realloc overview](../README.md) and the [repository catalog](../../..
 - Account reallocation
 - Rent adjustment on size change
 
+## Who can update a message
+
+`initialize` stores the wallet that paid for the message account as its `authority`. `update`
+requires that wallet to sign: it pays the extra rent when the message grows and receives the freed
+rent when the message shrinks.
+
 ## Setup
 
 From this directory (`basics/resizing-accounts/anchor-v1/`):

@@ -7,4 +7,7 @@ pub enum TransferError {
 
     #[msg("The transfer switch is currently not on")]
     SwitchNotOn,
+
+    #[msg("The transfer switch does not belong to the wallet that owns the tokens")]
+    SwitchNotForTokenOwner,
 }

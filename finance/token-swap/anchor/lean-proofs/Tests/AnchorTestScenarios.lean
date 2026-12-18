@@ -3,7 +3,7 @@ import TokenSwap
 /-!
 # The model reproduces the Rust tests' numbers
 
-Each `#guard` replays a scenario from `anchor/programs/token-swap/tests/test_swap.rs` on the Lean
+Each `#guard` replays a scenario from `../programs/token-swap/tests/test_swap.rs` on the Lean
 model and checks the balances that test asserts. `lake build` fails if any check fails.
 -/
 

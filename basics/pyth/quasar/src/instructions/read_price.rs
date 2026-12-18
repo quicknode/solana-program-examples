@@ -23,12 +23,28 @@ pub enum PythExampleError {
     PriceTooOld,
     /// Computing the price update's age overflowed an i64.
     MathOverflow,
+    /// The account does not start with the `PriceUpdateV2` discriminator, so
+    /// it is some other account of the Pyth Receiver program.
+    NotAPriceUpdateAccount,
+    /// The price update was not verified against a quorum of the guardian
+    /// set.
+    PriceUpdateNotFullyVerified,
 }
 
-/// Byte layout offsets for a Pyth PriceUpdateV2 account:
+/// Anchor's 8-byte discriminator for the Pyth Receiver's `PriceUpdateV2`
+/// account: sha256("account:PriceUpdateV2")[..8].
+const PRICE_UPDATE_V2_DISCRIMINATOR: [u8; 8] = [34, 241, 35, 99, 157, 126, 244, 205];
+
+/// `verification_level` is a borsh enum. `Full` is the single byte 1.
+/// `Partial { num_signatures }` is the byte 0 followed by the signature
+/// count, which moves every later field along by one byte.
+const VERIFICATION_LEVEL_OFFSET: usize = 40;
+const VERIFICATION_LEVEL_FULL: u8 = 1;
+
+/// Byte layout offsets for a fully verified Pyth PriceUpdateV2 account:
 ///   [0..8]    Anchor discriminator
 ///   [8..40]   write_authority (Pubkey)
-///   [40]      verification_level (u8)
+///   [40]      verification_level (borsh enum, 1 = Full)
 ///   [41..73]  feed_id ([u8; 32])
 ///   [73..81]  price (i64 LE)
 ///   [81..89]  conf (u64 LE)
@@ -62,6 +78,20 @@ pub fn handle_read_price(accounts: &mut ReadPriceAccountConstraints) -> Result<(
 
     if data.len() < MIN_DATA_LEN {
         return Err(ProgramError::InvalidAccountData);
+    }
+
+    // The Pyth Receiver owns other kinds of account too. Only a
+    // `PriceUpdateV2` has the layout the offsets below assume.
+    if data[..PRICE_UPDATE_V2_DISCRIMINATOR.len()] != PRICE_UPDATE_V2_DISCRIMINATOR {
+        return Err(PythExampleError::NotAPriceUpdateAccount.into());
+    }
+
+    // Anyone can post a price update to the Pyth Receiver with fewer guardian
+    // signatures than a quorum. The receiver stores it as `Partial`. Only a
+    // `Full` update carries the guardian set's word that the price is real,
+    // and only a `Full` update has its fields at the offsets below.
+    if data[VERIFICATION_LEVEL_OFFSET] != VERIFICATION_LEVEL_FULL {
+        return Err(PythExampleError::PriceUpdateNotFullyVerified.into());
     }
 
     let _price = i64::from_le_bytes(

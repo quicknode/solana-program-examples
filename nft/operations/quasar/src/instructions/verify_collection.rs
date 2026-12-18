@@ -1,5 +1,5 @@
 use {
-    crate::MintAuthorityPda,
+    crate::{state::Collection, MintAuthorityPda},
     quasar_lang::{
         cpi::{CpiCall, InstructionAccount, Seed},
         prelude::*,
@@ -23,8 +23,14 @@ const VERIFY_ACCOUNT_COUNT: usize = 6;
 /// the accounts during CPI - the onchain program enforces correctness.
 #[derive(Accounts)]
 pub struct VerifyCollectionMintAccountConstraints {
+    /// The wallet that created the collection.
     #[account(mut)]
     pub authority: Signer,
+    #[account(
+        address = Collection::seeds(collection_mint.address()),
+        has_one(authority),
+    )]
+    pub collection: Account<Collection>,
     /// The NFT's metadata account (will be updated with verified=true).
     #[account(mut)]
     pub metadata: UncheckedAccount,

@@ -3,7 +3,7 @@ import Fundraiser
 /-!
 # The model reproduces the Rust tests' outcomes
 
-Each `#guard` replays a scenario from `anchor/programs/fundraiser/tests/test_fundraiser.rs` on the
+Each `#guard` replays a scenario from `../programs/fundraiser/tests/test_fundraiser.rs` on the
 Lean model and checks the balances, fundraiser fields or error that test asserts. `lake build`
 fails if any check fails. Where a test mints tokens straight into the vault, the model has a
 `payer` wallet send them with `donate`.

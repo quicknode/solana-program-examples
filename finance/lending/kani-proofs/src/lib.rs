@@ -364,12 +364,129 @@ fn proof_seize_value_includes_bonus() {
 }
 
 // ===========================================================================
+// 6. Collateral and borrow reserves stay distinct  (state::obligation)
+// ===========================================================================
+
+/// How many reserves the obligation model tracks. Three is enough for a
+/// reserve to be collateral, another to be borrowed from, and a third to be
+/// neither.
+pub const MODEL_RESERVES: usize = 3;
+
+/// Which reserves an obligation has an entry for in `Obligation::deposits`
+/// and in `Obligation::borrows`. The amounts are left out: the rule checked
+/// here depends only on which entries exist.
+#[derive(Clone, Copy, Default)]
+pub struct ObligationReserves {
+    pub has_collateral_in: [bool; MODEL_RESERVES],
+    pub has_borrow_from: [bool; MODEL_RESERVES],
+}
+
+/// One instruction handler that adds or removes an obligation entry.
+#[derive(Clone, Copy)]
+pub enum ObligationChange {
+    /// `deposit_obligation_collateral`.
+    DepositCollateral,
+    /// `borrow_obligation_liquidity`.
+    Borrow,
+    /// `withdraw_obligation_collateral` of every share, or a
+    /// `liquidate_obligation` that seizes every share.
+    RemoveCollateral,
+    /// `repay_obligation_liquidity` or `liquidate_obligation` repaying the
+    /// whole debt.
+    RemoveBorrow,
+}
+
+impl ObligationReserves {
+    /// Apply `change` for `reserve`. Returns `false`, changing nothing, where
+    /// the program fails with `ReserveIsBothCollateralAndBorrow`.
+    pub fn apply(&mut self, change: ObligationChange, reserve: usize) -> bool {
+        match change {
+            ObligationChange::DepositCollateral => {
+                if self.has_borrow_from[reserve] {
+                    return false;
+                }
+                self.has_collateral_in[reserve] = true;
+            }
+            ObligationChange::Borrow => {
+                if self.has_collateral_in[reserve] {
+                    return false;
+                }
+                self.has_borrow_from[reserve] = true;
+            }
+            ObligationChange::RemoveCollateral => self.has_collateral_in[reserve] = false,
+            ObligationChange::RemoveBorrow => self.has_borrow_from[reserve] = false,
+        }
+        true
+    }
+
+    /// No reserve is both collateral and debt of this obligation.
+    pub fn reserves_are_distinct(&self) -> bool {
+        (0..MODEL_RESERVES)
+            .all(|reserve| !(self.has_collateral_in[reserve] && self.has_borrow_from[reserve]))
+    }
+}
+
+/// `liquidate_obligation` takes the repay reserve and the collateral reserve
+/// as two accounts, so it can only close a position whose debt and collateral
+/// are in different reserves. From any obligation where they are, every
+/// handler that adds or removes an entry leaves them different, for any
+/// reserve. An obligation starts with no entries, so by induction no sequence
+/// of handlers reaches one that holds a reserve on both sides.
+#[cfg(kani)]
+#[kani::proof]
+fn proof_reserve_is_never_both_collateral_and_borrow() {
+    let mut obligation = ObligationReserves {
+        has_collateral_in: kani::any(),
+        has_borrow_from: kani::any(),
+    };
+    kani::assume(obligation.reserves_are_distinct());
+
+    let change = match kani::any::<u8>() % 4 {
+        0 => ObligationChange::DepositCollateral,
+        1 => ObligationChange::Borrow,
+        2 => ObligationChange::RemoveCollateral,
+        _ => ObligationChange::RemoveBorrow,
+    };
+    let reserve: usize = kani::any();
+    kani::assume(reserve < MODEL_RESERVES);
+
+    let before = obligation;
+    let accepted = obligation.apply(change, reserve);
+    assert!(obligation.reserves_are_distinct());
+    if !accepted {
+        assert!(obligation.has_collateral_in == before.has_collateral_in);
+        assert!(obligation.has_borrow_from == before.has_borrow_from);
+    }
+
+    // Whatever debt and collateral a liquidator names are two reserves.
+    let (repay, collateral): (usize, usize) = (kani::any(), kani::any());
+    kani::assume(repay < MODEL_RESERVES && collateral < MODEL_RESERVES);
+    if obligation.has_borrow_from[repay] && obligation.has_collateral_in[collateral] {
+        assert!(repay != collateral);
+    }
+}
+
+// ===========================================================================
 // Plain unit tests (meaningful without Kani installed).
 // ===========================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obligation_refuses_a_reserve_on_both_sides() {
+        let mut obligation = ObligationReserves::default();
+        assert!(obligation.apply(ObligationChange::DepositCollateral, 0));
+        // Borrowing from the collateral reserve is refused; another reserve is fine.
+        assert!(!obligation.apply(ObligationChange::Borrow, 0));
+        assert!(obligation.apply(ObligationChange::Borrow, 1));
+        // Posting the borrowed reserve as collateral is refused while the debt is open.
+        assert!(!obligation.apply(ObligationChange::DepositCollateral, 1));
+        assert!(obligation.apply(ObligationChange::RemoveBorrow, 1));
+        assert!(obligation.apply(ObligationChange::DepositCollateral, 1));
+        assert!(obligation.reserves_are_distinct());
+    }
 
     #[test]
     fn floor_ceil() {

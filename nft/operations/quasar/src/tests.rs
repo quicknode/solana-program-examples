@@ -167,3 +167,53 @@ fn verify_collection_updates_the_nft_metadata(test: &mut Test) {
         "verify_collection should update the NFT metadata"
     );
 }
+
+/// PAYER creates a collection. Mallory mints her own NFT that names it, then
+/// asks the program to verify it. The program's shared `authority` account is
+/// the update authority of every collection, so without a check on the caller
+/// it would sign the verification and Mallory's NFT would carry the verified
+/// flag of a collection she has no part in.
+#[quasar_test]
+fn verify_collection_refuses_a_wallet_that_did_not_create_the_collection(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([9; 32]);
+    const MALLORY_NFT_MINT: Pubkey = Pubkey::new_from_array([10; 32]);
+    const MALLORY_NFT_DESTINATION: Pubkey = Pubkey::new_from_array([11; 32]);
+
+    base_world(test);
+    test.add(Wallet::new().at(MALLORY));
+    create_collection(test).succeeds();
+
+    test.send(MintNftInstruction {
+        owner: MALLORY,
+        mint: MALLORY_NFT_MINT,
+        destination: MALLORY_NFT_DESTINATION,
+        metadata: derive_metadata_pda(&MALLORY_NFT_MINT),
+        master_edition: derive_edition_pda(&MALLORY_NFT_MINT),
+        collection_mint: COLLECTION_MINT,
+        name: NFT_NAME.into(),
+        symbol: NFT_SYMBOL.into(),
+        uri: NFT_URI.into(),
+    })
+    .succeeds();
+    let unverified_metadata = test
+        .account(derive_metadata_pda(&MALLORY_NFT_MINT))
+        .unwrap()
+        .data;
+
+    test.send(VerifyCollectionInstruction {
+        authority: MALLORY,
+        metadata: derive_metadata_pda(&MALLORY_NFT_MINT),
+        collection_mint: COLLECTION_MINT,
+        collection_metadata: derive_metadata_pda(&COLLECTION_MINT),
+        collection_master_edition: derive_edition_pda(&COLLECTION_MINT),
+    })
+    .fails_with(quasar_lang::error::QuasarError::HasOneMismatch);
+
+    assert_eq!(
+        test.account(derive_metadata_pda(&MALLORY_NFT_MINT))
+            .unwrap()
+            .data,
+        unverified_metadata,
+        "Mallory's NFT is a verified member of a collection she did not create"
+    );
+}
