@@ -1,4 +1,7 @@
-use {crate::state::AdminConfig, anchor_lang::prelude::*};
+use {
+    crate::{error::TransferError, state::AdminConfig},
+    anchor_lang::{prelude::*, solana_program::bpf_loader_upgradeable},
+};
 
 #[derive(Accounts)]
 pub struct ConfigureAdminAccountConstraints<'info> {
@@ -19,6 +22,16 @@ pub struct ConfigureAdminAccountConstraints<'info> {
     )]
     pub admin_config: Account<'info, AdminConfig>,
 
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+    )]
+    pub program_data: Account<'info, ProgramData>,
+
     pub system_program: Program<'info, System>,
 }
 
@@ -34,6 +47,15 @@ pub fn handle_is_admin(accounts: &mut ConfigureAdminAccountConstraints) -> Resul
         // make sure the admin is not reentering their key
         //
         require_keys_neq!(accounts.admin.key(), accounts.new_admin.key());
+    } else {
+        // Nobody is admin yet. Only the wallet that can upgrade the program
+        // may name the first one: it already controls the program's code, so
+        // this trusts nobody new. Without this check the first wallet to call
+        // would become admin.
+        require!(
+            accounts.program_data.upgrade_authority_address == Some(accounts.admin.key()),
+            TransferError::NotUpgradeAuthority
+        );
     }
     Ok(())
 }
