@@ -71,7 +71,7 @@ fn transfer_switch_gates_transfers_per_wallet(test: &mut Test) {
     test.add(TokenAccount::new(MINT, WALLET).at(SOURCE_TOKEN));
     let (admin_config, meta_list, wallet_switch) = pdas();
 
-    // 1. Configure admin: the first caller installs NEW_ADMIN as the admin.
+    // 1. Configure admin: the upgrade authority installs NEW_ADMIN as the admin.
     add_program_data(test, ADMIN);
     test.send(ConfigureAdminInstruction {
         admin: ADMIN,
