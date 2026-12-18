@@ -33,6 +33,11 @@ fn read_counter(svm: &LiteSVM, counter_pda: &Pubkey) -> u64 {
         .counter
 }
 
+/// The counter for one token: seeds "counter" and the mint address.
+fn counter_address(mint: &Pubkey, program_id: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"counter", mint.as_ref()], program_id).0
+}
+
 fn associated_token_program_id() -> Pubkey {
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         .parse()
@@ -55,9 +60,6 @@ fn test_transfer_hook_counter() {
     let (mut svm, program_id, payer) = setup();
     let decimals: u8 = 9;
 
-    // PDAs
-    let (counter_pda, _) = Pubkey::find_program_address(&[b"counter"], &program_id);
-
     // Step 1: Create mint with TransferHook extension via kite
     let mint = create_token_extensions_mint(
         &mut svm,
@@ -73,6 +75,8 @@ fn test_transfer_hook_counter() {
     svm.expire_blockhash();
 
     let extra_account_meta_list = get_hook_accounts_address(&mint, &program_id);
+    // Each token has its own counter, at seeds "counter" and the mint address.
+    let counter_pda = counter_address(&mint, &program_id);
 
     // Step 2: Create token accounts and mint tokens
     let recipient = Keypair::new();
@@ -169,5 +173,123 @@ fn test_transfer_hook_counter() {
     assert!(
         result.is_err(),
         "Calling transfer_hook directly should fail because token is not transferring"
+    );
+}
+
+/// Create a token that uses the hook and set up its hook accounts. Returns
+/// the mint, a funded token account owned by `payer`, and an empty token
+/// account to receive transfers.
+fn create_token_with_hook(
+    svm: &mut LiteSVM,
+    program_id: &Pubkey,
+    payer: &Keypair,
+    decimals: u8,
+) -> Result<(Pubkey, Pubkey, Pubkey), String> {
+    let mint = create_token_extensions_mint(
+        svm,
+        payer,
+        decimals,
+        None,
+        &[MintExtension::TransferHook {
+            program_id: *program_id,
+        }],
+        None,
+    )
+    .unwrap();
+    svm.expire_blockhash();
+
+    let recipient = Keypair::new();
+    let source = create_token_extensions_account(svm, &payer.pubkey(), &mint, payer, None).unwrap();
+    svm.expire_blockhash();
+    let destination =
+        create_token_extensions_account(svm, &recipient.pubkey(), &mint, payer, None).unwrap();
+    svm.expire_blockhash();
+    mint_tokens_to_token_extensions_account(
+        svm,
+        &mint,
+        &source,
+        100 * 10u64.pow(decimals as u32),
+        payer,
+        None,
+    )
+    .unwrap();
+    svm.expire_blockhash();
+
+    let initialize_instruction = Instruction::new_with_bytes(
+        *program_id,
+        &transfer_hook::instruction::InitializeExtraAccountMetaList {}.data(),
+        transfer_hook::accounts::InitializeExtraAccountMetaListAccountConstraints {
+            payer: payer.pubkey(),
+            extra_account_meta_list: get_hook_accounts_address(&mint, program_id),
+            mint,
+            counter_account: counter_address(&mint, program_id),
+            token_program: TOKEN_EXTENSIONS_PROGRAM_ID,
+            associated_token_program: associated_token_program_id(),
+            system_program: system_program::id(),
+        }
+        .to_account_metas(None),
+    );
+    send_transaction_from_instructions(
+        svm,
+        vec![initialize_instruction],
+        &[payer],
+        &payer.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    svm.expire_blockhash();
+
+    Ok((mint, source, destination))
+}
+
+/// Two tokens use this hook program. With one counter shared by the whole
+/// program, whoever set up their token first owned the only counter: setting
+/// up a second token failed because the counter already existed, so no other
+/// token could ever use the program. Each token now has its own counter, and
+/// a transfer of one token leaves the other token's count alone.
+#[test]
+fn test_each_token_has_its_own_counter() {
+    let (mut svm, program_id, payer) = setup();
+    let decimals: u8 = 9;
+
+    let (first_mint, first_source, first_destination) =
+        create_token_with_hook(&mut svm, &program_id, &payer, decimals)
+            .expect("the first token sets up its hook accounts");
+    let (second_mint, _second_source, _second_destination) =
+        create_token_with_hook(&mut svm, &program_id, &payer, decimals)
+            .expect("a second token sets up its hook accounts too");
+
+    let first_counter = counter_address(&first_mint, &program_id);
+    let second_counter = counter_address(&second_mint, &program_id);
+    assert_ne!(first_counter, second_counter);
+
+    // Transfer the first token once.
+    let extra_accounts = build_hook_accounts(
+        &first_mint,
+        &program_id,
+        &[HookAccount {
+            pubkey: first_counter,
+            is_signer: false,
+            is_writable: true,
+        }],
+    );
+    transfer_checked_token_extensions(
+        &mut svm,
+        &first_source,
+        &first_mint,
+        &first_destination,
+        &payer,
+        10u64.pow(decimals as u32),
+        decimals,
+        &extra_accounts,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(read_counter(&svm, &first_counter), 1);
+    assert_eq!(
+        read_counter(&svm, &second_counter),
+        0,
+        "a transfer of the first token changed the second token's count"
     );
 }

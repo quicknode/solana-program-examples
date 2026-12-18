@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-18] - Transfer hook counters: one counter per token
+
+- **Only the first token set up could ever use the counter and transfer cost hooks.** Both example
+  programs kept one counter for the whole program, at the seed `"counter"`, and created it while
+  setting up a token's hook accounts. Setting up a second token failed because the counter already
+  existed, so whoever set up a token first, on a shared deployment, shut every other token out. The
+  counter is now at the seeds `"counter"` and the mint address, in all three versions of both
+  programs, so each token has its own. Each version has a test that sets up two tokens.
+- The Quasar versions now write the counter's seeds into the ExtraAccountMetaList in the layout
+  the Token Extensions program reads. The old bytes did not decode to the counter's address.
+
 ## [2026-12-18] - cNFT vault: only the upgrade authority creates the vault
 
 - **The first wallet to call `initialize_vault` became the vault's authority.** In all three

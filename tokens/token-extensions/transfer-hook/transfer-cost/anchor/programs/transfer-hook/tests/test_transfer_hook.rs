@@ -18,6 +18,11 @@ use {
 /// `TransferError::MintDoesNotUseThisHook`: Anchor numbers custom errors from 6000.
 const MINT_DOES_NOT_USE_THIS_HOOK: u32 = 6002;
 
+/// The counter for one token: seeds "counter" and the mint address.
+fn counter_address(mint: &Address, program_id: &Address) -> Address {
+    Address::find_program_address(&[b"counter", mint.as_ref()], program_id).0
+}
+
 fn setup() -> (LiteSVM, Address, Keypair) {
     let program_id = transfer_hook::id();
     let mut svm = anchor_v2_testing::svm();
@@ -50,7 +55,8 @@ fn test_initialize_extra_account_meta_list() {
 
     // PDAs
     let extra_account_meta_list = get_hook_accounts_address(&mint, &program_id);
-    let (counter_pda, _) = Address::find_program_address(&[b"counter"], &program_id);
+    // Each token has its own counter, at seeds "counter" and the mint address.
+    let counter_pda = counter_address(&mint, &program_id);
 
     // Step 2: Initialize ExtraAccountMetaList (also creates counter PDA)
     let init_extra_ix = Instruction::new_with_bytes(
@@ -131,7 +137,6 @@ struct FeeScenario {
     bob_fee_token_account: Address,
     delegate: Address,
     delegate_fee_token_account: Address,
-    counter_account: Address,
 }
 
 /// Bob holds 5_000_000 of the fee token (the token the hook charges in, wSOL in
@@ -180,39 +185,6 @@ fn fee_scenario() -> FeeScenario {
     )
     .unwrap();
 
-    // Initializing any mint's hook accounts creates the shared counter.
-    let setup_mint = create_token_extensions_mint(
-        &mut svm,
-        &payer,
-        9,
-        None,
-        &[MintExtension::TransferHook { program_id }],
-        None,
-    )
-    .unwrap();
-    let (counter_account, _) = Address::find_program_address(&[b"counter"], &program_id);
-    let initialize_instruction = Instruction::new_with_bytes(
-        program_id,
-        &transfer_hook::instruction::InitializeExtraAccountMetaList {}.data(),
-        transfer_hook::accounts::InitializeExtraAccountMetaListAccountConstraints {
-            payer: payer.pubkey(),
-            extra_account_meta_list: get_hook_accounts_address(&setup_mint, &program_id),
-            mint: setup_mint,
-            counter_account,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-    );
-    send_transaction_from_instructions(
-        &mut svm,
-        vec![initialize_instruction],
-        &[&payer],
-        &payer.pubkey(),
-        None,
-    )
-    .unwrap();
-    svm.expire_blockhash();
-
     FeeScenario {
         svm,
         program_id,
@@ -222,7 +194,6 @@ fn fee_scenario() -> FeeScenario {
         bob_fee_token_account,
         delegate,
         delegate_fee_token_account,
-        counter_account,
     }
 }
 
@@ -263,6 +234,30 @@ fn hook_call_naming_bob_as_sender(
         None,
     )
     .unwrap();
+    // Anyone can set up the hook accounts for a mint, so Mallory creates this
+    // mint's ExtraAccountMetaList and counter.
+    let counter_account = counter_address(&mint, &scenario.program_id);
+    let initialize_instruction = Instruction::new_with_bytes(
+        scenario.program_id,
+        &transfer_hook::instruction::InitializeExtraAccountMetaList {}.data(),
+        transfer_hook::accounts::InitializeExtraAccountMetaListAccountConstraints {
+            payer: scenario.mallory.pubkey(),
+            extra_account_meta_list: get_hook_accounts_address(&mint, &scenario.program_id),
+            mint,
+            counter_account,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    let mallory = scenario.mallory.insecure_clone();
+    send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![initialize_instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .unwrap();
     mark_as_transferring(&mut scenario.svm, &bob_token_account);
     mark_as_transferring(&mut scenario.svm, &mallory_token_account);
     scenario.svm.expire_blockhash();
@@ -282,7 +277,7 @@ fn hook_call_naming_bob_as_sender(
             delegate: scenario.delegate,
             delegate_wsol_token_account: scenario.delegate_fee_token_account,
             sender_wsol_token_account: scenario.bob_fee_token_account,
-            counter_account: scenario.counter_account,
+            counter_account,
         }
         .to_account_metas(None),
     )
@@ -352,4 +347,52 @@ fn test_hook_charges_the_sender_of_a_mint_that_uses_this_hook() {
         get_token_account_balance(&scenario.svm, &scenario.delegate_fee_token_account).unwrap(),
         40
     );
+}
+
+/// Two tokens use this hook program. With one counter shared by the whole
+/// program, whoever set up their token first owned the only counter: setting
+/// up a second token failed because the counter already existed, so no other
+/// token could ever use the program. Each token now has its own counter.
+#[test]
+fn test_a_second_token_sets_up_its_own_counter() {
+    let (mut svm, program_id, payer) = setup();
+
+    let mut counters = Vec::new();
+    for _ in 0..2 {
+        let mint = create_token_extensions_mint(
+            &mut svm,
+            &payer,
+            9,
+            None,
+            &[MintExtension::TransferHook { program_id }],
+            None,
+        )
+        .unwrap();
+        svm.expire_blockhash();
+        let counter_account = counter_address(&mint, &program_id);
+        let initialize_instruction = Instruction::new_with_bytes(
+            program_id,
+            &transfer_hook::instruction::InitializeExtraAccountMetaList {}.data(),
+            transfer_hook::accounts::InitializeExtraAccountMetaListAccountConstraints {
+                payer: payer.pubkey(),
+                extra_account_meta_list: get_hook_accounts_address(&mint, &program_id),
+                mint,
+                counter_account,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send_transaction_from_instructions(
+            &mut svm,
+            vec![initialize_instruction],
+            &[&payer],
+            &payer.pubkey(),
+            None,
+        )
+        .expect("each token sets up its own hook accounts");
+        svm.expire_blockhash();
+        assert!(svm.get_account(&counter_account).is_some());
+        counters.push(counter_account);
+    }
+    assert_ne!(counters[0], counters[1]);
 }

@@ -23,7 +23,7 @@ pub struct InitializeExtraAccountMetaListAccountConstraints {
     )]
     pub extra_account_meta_list: UncheckedAccount,
     pub mint: InterfaceAccount<Mint>,
-    #[account(init, seeds = [b"counter"], bump, payer = payer, space = CounterAccount::DISCRIMINATOR.len() + CounterAccount::INIT_SPACE)]
+    #[account(init, seeds = [b"counter", mint.address().as_ref()], bump, payer = payer, space = CounterAccount::DISCRIMINATOR.len() + CounterAccount::INIT_SPACE)]
     pub counter_account: BorshAccount<CounterAccount>,
     pub system_program: Program<System>,
 }
