@@ -61,8 +61,33 @@ fn setup() -> (LiteSVM, Address, Keypair) {
     let program_bytes = include_bytes!("../../../target/deploy/swap_example.so");
     svm.add_program(program_id, program_bytes).unwrap();
 
+    // `payer` deployed the program, so it is the upgrade authority and the
+    // only wallet that can create the config.
     let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &program_id, &payer.pubkey());
     (svm, program_id, payer)
+}
+
+/// Addresshe `ProgramData` account the loader keeps for the program.
+fn program_data_address(program_id: &Address) -> Address {
+    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Address::find_program_address(&[program_id.as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. Addresshis writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. Addresshe layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Address, upgrade_authority: &Address) {
+    let program_data = program_data_address(program_id);
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
 }
 
 /// Ensure mint_a < mint_b by pubkey ordering (the program may require this).
@@ -191,6 +216,7 @@ fn setup_config_and_mints() -> TestSetup {
             config: config_key,
             admin: admin.pubkey(),
             payer: payer.pubkey(),
+            program_data: program_data_address(&program_id),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -292,6 +318,7 @@ fn test_initialize_config() {
             config: config_key,
             admin: admin.pubkey(),
             payer: payer.pubkey(),
+            program_data: program_data_address(&program_id),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -311,6 +338,64 @@ fn test_initialize_config() {
         .get_account(&config_key)
         .expect("Config account should exist");
     assert!(!config_account.data.is_empty());
+}
+
+/// Maria (`payer`) deployed the program, so she is its upgrade authority.
+/// Before she has created the config, Mallory calls `initialize_config`
+/// naming herself admin with a 99.99% fee and a 99.99% admin share. The
+/// config can only be created once and every pool uses it, so if the first
+/// caller could create it Mallory would collect nearly all of every swap for
+/// good. Only the upgrade authority may create it.
+#[test]
+fn test_only_the_upgrade_authority_creates_the_config() {
+    let (mut svm, program_id, maria) = setup();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let (config_key, _) = Address::find_program_address(&[b"config"], &program_id);
+
+    let initialize_config_instruction = |payer: &Keypair, fee: u16, admin_share_bps: u16| {
+        Instruction::new_with_bytes(
+            program_id,
+            &swap_example::instruction::InitializeConfig {
+                fee,
+                admin_share_bps,
+            }
+            .data(),
+            swap_example::accounts::InitializeConfigAccountConstraints {
+                config: config_key,
+                admin: payer.pubkey(),
+                payer: payer.pubkey(),
+                program_data: program_data_address(&program_id),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        )
+    };
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_config_instruction(&mallory, 9_999, 9_999)],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    assert_error_code(result, AmmError::NotUpgradeAuthority, "NotUpgradeAuthority");
+    assert!(
+        svm.get_account(&config_key).is_none(),
+        "Mallory created the config"
+    );
+
+    // Maria creates the config and is recorded as its admin. The admin's
+    // address follows the 8-byte discriminator.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_config_instruction(&maria, 30, 1_667)],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .expect("the upgrade authority creates the config");
+    let config = svm.get_account(&config_key).expect("config exists");
+    assert_eq!(&config.data[8..40], maria.pubkey().as_ref());
 }
 
 /// The pool config account is the authority for everything the pool holds:

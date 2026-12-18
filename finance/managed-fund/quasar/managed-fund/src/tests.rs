@@ -1053,11 +1053,13 @@ fn donate_token(test: &mut Test, owner: Pubkey, from: Pubkey, vault: Pubkey, amo
 /// Deposit values each asset rounding up, so the NAV it prices shares against
 /// is never understated. A 1 USDC first deposit leaves the fund holding 160,000
 /// TSLAx minor units, worth exactly 400,000 USDC minor units, and 333,333
-/// NVDAx minor units, worth 599,999.4. Floored per asset the NAV would be
-/// 999,999 and a second 1 USDC deposit would mint
-/// floor(1,000,000 * 1,000,000 / 999,999) = 1,000,001 shares, one more than
-/// its USDC buys, taken from the first holder. Rounded up the NAV is 1,000,000
-/// and the deposit mints floor(1,000,000 * 1,000,000 / 1,000,000) = 1,000,000.
+/// NVDAx minor units, worth 599,999.4. A second 1 USDC deposit buys the same
+/// amounts, and the value it adds is floored per asset: 400,000 + 599,999 =
+/// 999,999. Floored per asset the NAV would also be 999,999 and the deposit
+/// would mint floor(999,999 * 1,000,000 / 999,999) = 1,000,000 shares, a full
+/// share for 0.4 of a minor unit it did not add, taken from the first holder.
+/// Rounded up the NAV is 1,000,000 and the deposit mints
+/// floor(999,999 * 1,000,000 / 1,000,000) = 999,999.
 #[quasar_test]
 fn test_deposit_values_assets_rounding_up(test: &mut Test) {
     setup_full(test);
@@ -1076,11 +1078,11 @@ fn test_deposit_values_assets_rounding_up(test: &mut Test) {
     do_deposit(test, &second, amount);
     assert_eq!(
         test.tokens(second.share),
-        1_000_000,
-        "a NAV floored per asset would have minted 1,000,001 shares"
+        999_999,
+        "a NAV floored per asset would have minted 1,000,000 shares"
     );
     let fund = test.read::<Fund>(fund_pda(test));
-    assert_eq!(u64::from(fund.total_shares), 2_000_000);
+    assert_eq!(u64::from(fund.total_shares), 1_999_999);
 }
 
 #[quasar_test]
@@ -2032,4 +2034,68 @@ fn test_first_deposit_locks_minimum_shares(test: &mut Test) {
     let (_, asset_holdings) = read_holdings(test);
     assert!(asset_holdings[0] > 0 && asset_holdings[1] > 0);
     assert_holdings_match_vaults(test);
+}
+
+/// A deposit's swaps can return less than the oracle price says, by up to the
+/// fund's `max_slippage_bps`. Shares priced on the USDC the depositor sent
+/// would give Bob shares for value the fund never received, and every holder
+/// would share the loss. Shares are priced on what the swaps delivered, so the
+/// loss is Bob's alone.
+///
+/// Alice deposits 900 USDC at router rates equal to the oracle prices: 1.44
+/// TSLAx + 3.0 NVDAx, worth 900 USDC, and a supply of 900,000,000 shares. The
+/// router's rates then move 1% above the oracle prices, inside the fund's 1%
+/// slippage limit. Bob deposits 100 USDC:
+///
+/// - 40 USDC buys 0.15841584 TSLAx, worth 39.603960 USDC at the oracle's $250
+/// - 60 USDC buys 0.33003300 NVDAx, worth 59.405940 USDC at the oracle's $180
+///
+/// The fund gained 99.009900 USDC of value, so Bob is minted 99,009,900
+/// shares, not 100,000,000, and the shares that existed before his deposit are
+/// still worth 900 USDC.
+#[quasar_test]
+fn test_deposit_prices_shares_on_value_received(test: &mut Test) {
+    setup_full(test);
+    standard_fund(test);
+
+    let alice = fund_user(test, 900_000_000);
+    do_deposit(test, &alice, 900_000_000);
+    let shares_before = u64::from(test.read::<Fund>(fund_pda(test)).total_shares);
+    assert_eq!(shares_before, 900_000_000);
+
+    // The router now charges 1% more than the oracle price for both assets.
+    set_router_rate(test, TSLA_MINT, 252_500_000);
+    set_router_rate(test, NVDA_MINT, 181_800_000);
+
+    // Bob's `minimum_shares` is checked against the shares his deposit mints
+    // after the swaps: asking for one share more than 99,009,900 is refused.
+    let bob = fund_user(test, 100_000_000);
+    let mut instruction = deposit_instruction(&bob, 100_000_000, deposit_remaining(test));
+    instruction.minimum_shares = 99_009_901;
+    test.send(instruction)
+        .fails_with(FundError::SlippageTooHigh);
+
+    let mut instruction = deposit_instruction(&bob, 100_000_000, deposit_remaining(test));
+    instruction.minimum_shares = 99_009_900;
+    test.send(instruction).succeeds();
+    assert_eq!(test.tokens(bob.share), 99_009_900);
+    assert_eq!(test.tokens(alice.share), 900_000_000 - LOCKED_SHARES);
+
+    // The fund's value at the oracle prices, floored: an eight-decimal asset
+    // priced at exponent -8 into six-decimal USDC.
+    let total_shares = u64::from(test.read::<Fund>(fund_pda(test)).total_shares);
+    assert_eq!(total_shares, 999_009_900);
+    let (usdc_holdings, asset_holdings) = read_holdings(test);
+    assert_eq!(asset_holdings[0], 144_000_000 + 15_841_584);
+    assert_eq!(asset_holdings[1], 300_000_000 + 33_003_300);
+    let scale = 10u128.pow(u32::from(ASSET_DECIMALS) + 8 - u32::from(USDC_DECIMALS));
+    let net_asset_value = usdc_holdings as u128
+        + asset_holdings[0] as u128 * TSLA_PRICE as u128 / scale
+        + asset_holdings[1] as u128 * NVDA_PRICE as u128 / scale;
+    assert_eq!(net_asset_value, 999_009_900);
+
+    // The 900,000,000 shares from before Bob's deposit are worth what they
+    // were: 900 USDC. Bob's slippage did not reduce them.
+    let value_of_earlier_shares = net_asset_value * shares_before as u128 / total_shares as u128;
+    assert_eq!(value_of_earlier_shares, 900_000_000);
 }

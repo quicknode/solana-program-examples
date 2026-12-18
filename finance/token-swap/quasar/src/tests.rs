@@ -106,11 +106,41 @@ struct PoolEnv {
     lp_mint: Pubkey,
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// `PAYER` deployed the program, so it is the upgrade authority and the only
+/// wallet that can create the config.
 fn initialize_config(test: &mut Test, fee: u16, admin_share_bps: u16) -> Outcome {
     test.add(Wallet::new().at(PAYER));
+    add_program_data(test, PAYER);
     test.send(InitializeConfigInstruction {
         admin: ADMIN,
         payer: PAYER,
+        program_data: program_data_address(),
         fee,
         admin_share_bps,
     })
@@ -265,6 +295,43 @@ fn claim_fees(
 }
 
 // ─── initialize_config ───────────────────────────────────────────────────────────
+
+/// Maria (`PAYER`) deployed the program, so she is its upgrade authority.
+/// Before she has created the config, Mallory (`MALLORY`) calls
+/// `initialize_config` naming a second wallet of hers as admin, with a 99.99%
+/// fee and a 99.99% admin share. The config can only be created once and every pool uses it,
+/// so if the first caller could create it Mallory would collect nearly all of
+/// every swap for good. Only the upgrade authority may create it.
+#[quasar_test]
+fn initialize_config_refuses_a_caller_that_is_not_the_upgrade_authority(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([99; 32]);
+    const MALLORY_ADMIN: Pubkey = Pubkey::new_from_array([98; 32]);
+    test.add(Wallet::new().at(PAYER));
+    test.add(Wallet::new().at(MALLORY));
+    add_program_data(test, PAYER);
+    let config = test.derive_pda(ConfigPda::seeds());
+
+    test.send(InitializeConfigInstruction {
+        admin: MALLORY_ADMIN,
+        payer: MALLORY,
+        program_data: program_data_address(),
+        fee: 9_999,
+        admin_share_bps: 9_999,
+    })
+    .fails_with(AmmError::NotUpgradeAuthority);
+    assert!(test.account(config).is_none(), "Mallory created the config");
+
+    // Maria creates the config and the admin she names is recorded.
+    test.send(InitializeConfigInstruction {
+        admin: ADMIN,
+        payer: PAYER,
+        program_data: program_data_address(),
+        fee: 30,
+        admin_share_bps: 1_667,
+    })
+    .succeeds();
+    assert_eq!(test.read::<Config>(config).admin, ADMIN);
+}
 
 #[quasar_test]
 fn initialize_config_records_admin_and_fees(test: &mut Test) {

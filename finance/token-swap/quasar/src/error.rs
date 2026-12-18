@@ -66,4 +66,10 @@ pub enum AmmError {
     /// a pool sets its price (the ratio of its reserves), so a pool is never
     /// created without one.
     EmptyInitialDeposit,
+    /// Only the program's upgrade authority can create the config. Returned
+    /// by `initialize_config` when `payer` is not that wallet. The config can
+    /// only be created once and names the admin and the fees for every pool,
+    /// so only the wallet that already controls the program's code may
+    /// create it.
+    NotUpgradeAuthority,
 }
