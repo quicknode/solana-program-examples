@@ -33,7 +33,12 @@ pub mod cpi_guard {
         {
             let space = ExtensionType::try_calculate_account_len::<PodAccount>(&[])?;
             let lamports = Rent::get()?.try_minimum_balance(space)?;
-            let signer_seeds: &[&[&[u8]]] = &[&[b"pda", &[context.bumps.recipient_token_account]]];
+            let mint_address = *context.accounts.mint_account.address();
+            let signer_seeds: &[&[&[u8]]] = &[&[
+                b"pda",
+                mint_address.as_ref(),
+                &[context.bumps.recipient_token_account],
+            ]];
 
             create_account(
                 CpiContext::<_, 2>::new(
@@ -88,11 +93,14 @@ pub struct CpiTransferAccountConstraints {
         token::mint = mint_account
     )]
     pub sender_token_account: InterfaceAccount<TokenAccount>,
+    /// The program's token account for this token. Each token has its own, at
+    /// the seeds "pda" and the mint address, because a token account holds one
+    /// token only.
     /// CHECK: created and initialized as a token account by this instruction,
     /// with itself as the authority. See `cpi_transfer` above.
     #[account(
         mut,
-        seeds = [b"pda"],
+        seeds = [b"pda", mint_account.address().as_ref()],
         bump,
     )]
     pub recipient_token_account: UncheckedAccount,

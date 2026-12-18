@@ -40,10 +40,13 @@ pub struct CpiTransferAccountConstraints<'info> {
         token::mint = mint_account
     )]
     pub sender_token_account: InterfaceAccount<'info, TokenAccount>,
+    /// The program's token account for this token. Each token has its own, at
+    /// the seeds "pda" and the mint address, because a token account holds one
+    /// token only.
     #[account(
         init_if_needed,
         payer = sender,
-        seeds = [b"pda"],
+        seeds = [b"pda", mint_account.key().as_ref()],
         bump,
         token::mint = mint_account,
         token::authority = recipient_token_account,
