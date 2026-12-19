@@ -12,12 +12,17 @@ use {
 const SYSTEM: Address = Address::new_from_array([0; 32]);
 const PAYER: Address = Address::new_from_array([1; 32]);
 const TOKEN_ACCOUNT: Address = Address::new_from_array([2; 32]);
+const MALLORY: Address = Address::new_from_array([3; 32]);
 
 /// Lamports that keep an account with no data rent exempt.
 const RENT_MINIMUM_FOR_EMPTY_ACCOUNT: u64 = 890_880;
 
 fn mint_pda() -> Address {
     Address::find_program_address(&[b"mint"], &ID).0
+}
+
+fn mint_authority_pda() -> Address {
+    Address::find_program_address(&[b"mint_authority"], &ID).0
 }
 
 /// The program and classic SPL Token, with `PAYER` funded.
@@ -29,7 +34,7 @@ fn setup() -> Test {
 }
 
 fn create_mint(t: &mut Test, decimals: u8) -> quasar_test::Outcome {
-    let accounts = (PAYER, mint_pda(), Token::ID, SYSTEM);
+    let accounts = (PAYER, mint_pda(), mint_authority_pda(), Token::ID, SYSTEM);
     t.run(quasar_pda_mint_authority::create_mint::instruction(
         accounts,
         Decimals { decimals },
@@ -37,12 +42,14 @@ fn create_mint(t: &mut Test, decimals: u8) -> quasar_test::Outcome {
 }
 
 #[test]
-fn create_mint_initializes_the_pda_mint_as_its_own_authority() {
+fn create_mint_initializes_the_pda_mint_with_the_pda_authority() {
     let mut t = setup();
     let mint_pda = mint_pda();
     // The mint enters the transaction as an empty system account; the
-    // program creates and initializes it via CPI.
+    // program creates and initializes it via CPI. The authority PDA holds no
+    // data and stays an empty system account.
     t.set(mint_pda, SYSTEM, 0, vec![]);
+    t.set(mint_authority_pda(), SYSTEM, 0, vec![]);
 
     // Deliberately not 9: proves the decimals instruction argument reaches
     // the initialize_mint2 CPI instead of being hardcoded.
@@ -50,11 +57,14 @@ fn create_mint_initializes_the_pda_mint_as_its_own_authority() {
 
     create_mint(&mut t, requested_decimals).succeeds();
 
-    // The created mint must carry the requested decimals, and be its own
-    // mint authority.
+    // The created mint must carry the requested decimals, with the
+    // authority PDA as its mint authority.
     let mint_state = Mint::unpack(t.data(&mint_pda)).expect("valid mint");
     assert_eq!(mint_state.decimals, requested_decimals);
-    assert_eq!(mint_state.mint_authority, COption::Some(mint_pda));
+    assert_eq!(
+        mint_state.mint_authority,
+        COption::Some(mint_authority_pda())
+    );
 }
 
 /// The mint's address is a program derived address that anyone can work out,
@@ -70,23 +80,25 @@ fn create_mint_succeeds_when_the_mint_address_already_holds_lamports() {
     // Mallory's SOL arrives at the mint address: the smallest balance an
     // address can hold, the rent minimum for an account with no data.
     t.set(mint_pda, SYSTEM, RENT_MINIMUM_FOR_EMPTY_ACCOUNT, vec![]);
+    t.set(mint_authority_pda(), SYSTEM, 0, vec![]);
 
     create_mint(&mut t, 9).succeeds();
 
     let mint_state = Mint::unpack(t.data(&mint_pda)).expect("valid mint");
-    assert_eq!(mint_state.mint_authority, COption::Some(mint_pda));
+    assert_eq!(
+        mint_state.mint_authority,
+        COption::Some(mint_authority_pda())
+    );
     assert_eq!(t.owner(&mint_pda), Token::ID);
 }
 
-#[test]
-fn mint_tokens_mints_with_the_pda_authority() {
-    let mut t = setup();
+/// A mint at the mint PDA whose mint authority is `authority`, and an empty
+/// token account for it owned by `PAYER`.
+fn set_mint_and_token_account(t: &mut Test, authority: Address) {
     let mint_pda = mint_pda();
-
-    // The mint authority is the mint PDA itself.
     let mut data = vec![0; Mint::LEN];
     Mint {
-        mint_authority: COption::Some(mint_pda),
+        mint_authority: COption::Some(authority),
         supply: 0,
         decimals: 9,
         is_initialized: true,
@@ -106,17 +118,28 @@ fn mint_tokens_mints_with_the_pda_authority() {
     .pack_into_slice(&mut data);
     let lamports = t.rent(TokenAccount::LEN);
     t.set(TOKEN_ACCOUNT, Token::ID, lamports, data);
+}
+
+fn mint_tokens(t: &mut Test, mint_authority: Address, amount: u64) -> quasar_test::Outcome {
+    let accounts = (PAYER, mint_pda(), mint_authority, TOKEN_ACCOUNT, Token::ID);
+    t.run(quasar_pda_mint_authority::mint_tokens::instruction(
+        accounts,
+        Amount { amount },
+    ))
+}
+
+#[test]
+fn mint_tokens_mints_with_the_pda_authority() {
+    let mut t = setup();
+    let mint_pda = mint_pda();
+    set_mint_and_token_account(&mut t, mint_authority_pda());
+    t.set(mint_authority_pda(), SYSTEM, 0, vec![]);
 
     let amount = 1_000_000_000u64;
 
     // The handler mints exactly the minor-unit amount passed: no decimal
     // scaling.
-    let accounts = (PAYER, mint_pda, TOKEN_ACCOUNT, Token::ID);
-    t.run(quasar_pda_mint_authority::mint_tokens::instruction(
-        accounts,
-        Amount { amount },
-    ))
-    .succeeds();
+    mint_tokens(&mut t, mint_authority_pda(), amount).succeeds();
 
     let token_account = TokenAccount::unpack(t.data(&TOKEN_ACCOUNT)).expect("a token account");
     assert_eq!(token_account.amount, amount);
@@ -124,4 +147,38 @@ fn mint_tokens_mints_with_the_pda_authority() {
         Mint::unpack(t.data(&mint_pda)).expect("a mint").supply,
         amount
     );
+}
+
+/// The program signs only for the canonical `["mint_authority"]` PDA, so an
+/// account passed in its place is refused before any call to the Token
+/// program.
+#[test]
+fn mint_tokens_refuses_an_account_that_is_not_the_authority_pda() {
+    let mut t = setup();
+    // Mallory makes herself the mint's authority in this test's setup, then
+    // passes her own address where the authority PDA belongs.
+    set_mint_and_token_account(&mut t, MALLORY);
+    t.set(MALLORY, SYSTEM, 1_000_000_000, vec![]);
+
+    mint_tokens(&mut t, MALLORY, 1).fails(quasar_lang::prelude::ProgramError::InvalidSeeds);
+    assert_eq!(
+        TokenAccount::unpack(t.data(&TOKEN_ACCOUNT))
+            .expect("a token account")
+            .amount,
+        0
+    );
+}
+
+/// The Token program, not this program, checks that the signer is the
+/// mint's authority: the authority PDA cannot mint tokens of a mint that
+/// names another authority.
+#[test]
+fn mint_tokens_fails_for_a_mint_with_another_authority() {
+    let mut t = setup();
+    set_mint_and_token_account(&mut t, MALLORY);
+    t.set(mint_authority_pda(), SYSTEM, 0, vec![]);
+
+    // SPL Token's `OwnerMismatch` (custom error 4).
+    mint_tokens(&mut t, mint_authority_pda(), 1)
+        .fails(quasar_lang::prelude::ProgramError::Custom(4));
 }
