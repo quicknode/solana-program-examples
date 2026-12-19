@@ -8,6 +8,10 @@ The same as the [NFT Minter](../nft-minter) example, except the **[mint](https:/
 
 The mint is at a program derived address, so anyone can work the address out and send SOL to it before the token exists. The System Program's `CreateAccount` refuses an address that already holds lamports. The programs handle both cases: `CreateAccount` for an empty address, and otherwise a top-up to the rent minimum followed by `Allocate` and `Assign`. The Anchor v1 version gets this from Anchor's `init`, the Quasar version from `init_account`, and the Anchor version does it by hand in `handle_create_token`.
 
+## One PDA or two
+
+The Anchor versions use one PDA, `["mint"]`, as both the mint and its mint authority. The Quasar version uses a second PDA, `["mint_authority"]`, as the authority, because Quasar 0.2.0 cannot safely pass one account as both the mint and the signer of a `MintTo` call. The [Quasar README](quasar/README.md#why-a-separate-mint-authority) explains why and what Quasar would need.
+
 ## Who can mint
 
 Anyone. The mint instruction (`mint_token` in the Anchor versions, `mint_tokens` in the Quasar version) has no check on the caller: any wallet can call it and receive any amount of the token. The example shows only how a program signs for a mint whose authority is a PDA. It does not decide who is allowed to mint or how much.

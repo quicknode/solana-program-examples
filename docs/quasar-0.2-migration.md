@@ -192,7 +192,15 @@ token::close_account(&token_program, account, &mut destination, &authority).invo
 - One account in two roles of one call, such as a mint that is its own mint authority:
   0.2.0 has no safe way to pass it. `CpiAccount::writable` needs the only `&mut` borrow,
   and `CpiAccount::paying` is `unsafe` and only covers calls that change lamports alone,
-  so it does not cover `MintTo`. Treat this as an open problem, not a pattern to copy.
+  so it does not cover `MintTo`, which changes the mint's data. Do not use `paying` there.
+  The workaround is to split the roles across two accounts: `tokens/pda-mint-authority`
+  makes a second PDA, `["mint_authority"]`, the mint's authority, so `token::mint_to`
+  works with no `unsafe`. This is a breaking change for clients (one more account) and for
+  existing mints, so say so in the CHANGELOG. When the call changes only the account's
+  lamports (a payer that is also the wallet, or the destination of a close that also
+  signs), `paying` is within its contract: see `finance/options` and `finance/lending`.
+  Quasar needs a safe way to pass one account in two roles; until it has one, this split
+  is the only safe form.
 
 `system::create` succeeds on an address that already holds lamports (it tops it up, then
 allocates and assigns, as Anchor does). A raw `CreateAccount` in 0.1.0 failed there, though
