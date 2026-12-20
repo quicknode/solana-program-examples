@@ -64,6 +64,8 @@ wallets, then exercise:
   after an idle window leaving the average where it was
   (`one_manipulated_read_after_idle_does_not_move_average`)
 - liquidation, and fee collection
+- a liquidation charging the close fee before the liquidator's fee and the
+  trader's refund (`liquidation_charges_the_close_fee_first`)
 - the liquidation refund reaching only the trader: `liquidate_position` requires
   `trader_collateral` to be a token account for the collateral token, owned by the
   position's owner, so a liquidator who names an account of their own is

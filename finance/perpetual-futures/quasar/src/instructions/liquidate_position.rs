@@ -3,7 +3,7 @@ use {
         instructions::{
             close_position::remove_open_interest,
             shared::{
-                basis_points_of, err, error, position_funding, position_pnl,
+                basis_points_of, credit_fee, err, error, position_funding, position_pnl,
                 refresh_price_and_funding,
             },
         },
@@ -104,16 +104,24 @@ pub fn handle_liquidate_position(
         return Err(err(error::POSITION_HEALTHY));
     }
 
-    // The liquidator's reward comes out of whatever equity remains. Whatever
-    // part of the fee the equity cannot cover is forgiven: neither the
-    // insurance fund nor the liquidity providers pay it.
+    // What equity remains is split in this order: the close fee, the
+    // liquidator's reward, then the trader's refund. The close fee comes
+    // first so that a trader cannot avoid it by liquidating their own
+    // position from a second wallet and collecting both the reward and the
+    // refund. Whatever part of either fee the equity cannot cover is
+    // forgiven: neither the insurance fund nor the liquidity providers pay it.
     let remaining_equity =
         u64::try_from(equity.max(0)).map_err(|_| ProgramError::ArithmeticOverflow)?;
     let liquidation_fee = basis_points_of(size, accounts.pool.liquidation_fee_bps.get())?;
-    let liquidator_payout = liquidation_fee.min(remaining_equity);
-    let trader_refund = remaining_equity
+    let close_fee = basis_points_of(size, accounts.pool.close_fee_bps.get())?.min(remaining_equity);
+    let equity_after_close_fee = remaining_equity
+        .checked_sub(close_fee)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    let liquidator_payout = liquidation_fee.min(equity_after_close_fee);
+    let trader_refund = equity_after_close_fee
         .checked_sub(liquidator_payout)
         .ok_or(ProgramError::ArithmeticOverflow)?;
+    credit_fee(&mut accounts.pool, close_fee)?;
 
     remove_open_interest(&mut accounts.pool, side, size, size_scaled, entry_funding)?;
 
@@ -140,7 +148,9 @@ pub fn handle_liquidate_position(
     accounts.pool.insurance_fund.set(new_insurance_fund);
 
     // The pool keeps the position's collateral minus whatever equity is paid
-    // out, and the insurance fund's payment toward the deficit moves, inside
+    // out. The close fee is part of that equity: it leaves `liquidity` for
+    // the insurance fund and program fees without leaving the vault. The
+    // insurance fund's payment toward the deficit moves, inside
     // the vault, from `insurance_fund` to `liquidity`.
     let liquidity_delta = (collateral as i128)
         .checked_sub(remaining_equity as i128)

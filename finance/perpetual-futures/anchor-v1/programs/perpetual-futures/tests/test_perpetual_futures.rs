@@ -1472,6 +1472,78 @@ fn test_liquidation_of_underwater_long() {
     assert_eq!(market.pool_state().long_size, 0);
 }
 
+/// A liquidation charges the close fee before it pays anyone.
+///
+/// Mallory opens a 10,000 USDC long with 1,100 USDC, of which 10 is the open
+/// fee. The price falls 9%, the position loses 900 USDC, and 190 USDC of
+/// equity is left: below the 500 USDC maintenance margin, so anyone can
+/// liquidate it. Closing it herself would cost Mallory the 10 USDC close
+/// fee. If a liquidation charged no close fee she would liquidate it from a
+/// second wallet of hers, collect the 100 USDC reward there and the other 90
+/// as her refund, and the pool would earn nothing from the position ending.
+///
+/// The 190 USDC is split close fee first: 10 to the pool's fees, 100 to the
+/// liquidator, 80 back to the trader. Her two wallets together receive 180.
+#[test]
+fn test_liquidation_charges_the_close_fee_first() {
+    let mut market = Market::default_market();
+    market.seed_liquidity(100_000 * ONE_USDC);
+
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (mallory, mallory_collateral) = market.funded_trader(collateral);
+    market
+        .open_position(
+            &mallory,
+            mallory_collateral,
+            Side::Long,
+            collateral,
+            size,
+            0,
+        )
+        .unwrap();
+    market.set_price(dollars(91));
+
+    let second_wallet = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let second_wallet_collateral = create_associated_token_account(
+        &mut market.svm,
+        &second_wallet.pubkey(),
+        &market.collateral_mint,
+        &market.payer,
+        None,
+    )
+    .unwrap();
+
+    let pool_before = market.pool_state();
+    let fees_before = pool_before.insurance_fund + pool_before.program_fees;
+    market
+        .liquidate(
+            &second_wallet,
+            &mallory.pubkey(),
+            mallory_collateral,
+            Side::Long,
+        )
+        .unwrap();
+
+    let pool_after = market.pool_state();
+    let fees_after = pool_after.insurance_fund + pool_after.program_fees;
+    assert_eq!(
+        fees_after - fees_before,
+        10 * ONE_USDC,
+        "the pool collects the close fee"
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &second_wallet_collateral).unwrap(),
+        100 * ONE_USDC,
+        "the liquidator's reward"
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &mallory_collateral).unwrap(),
+        80 * ONE_USDC,
+        "the trader's refund"
+    );
+}
+
 /// A trader must not be able to make their own position unliquidatable.
 ///
 /// The refund of a liquidated position's remaining equity goes to a token
@@ -1547,14 +1619,15 @@ fn test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account() {
         .expect("a trader cannot block their own liquidation");
 
     // 1,100 posted, less the 10 open fee and the 900 loss, leaves 190 of
-    // equity: 100 to the liquidator (1% of notional) and 90 back to the trader.
+    // equity: 10 for the close fee (0.1% of notional), 100 to the liquidator
+    // (1% of notional) and 80 back to the trader.
     assert_eq!(
         get_token_account_balance(&market.svm, &liquidator_collateral).unwrap(),
         100 * ONE_USDC
     );
     assert_eq!(
         get_token_account_balance(&market.svm, &refund_account).unwrap(),
-        90 * ONE_USDC
+        80 * ONE_USDC
     );
     assert!(market
         .svm
@@ -1612,7 +1685,7 @@ fn test_liquidation_refund_must_go_to_the_position_owner() {
         .unwrap();
     assert_eq!(
         get_token_account_balance(&market.svm, &trader_collateral).unwrap(),
-        90 * ONE_USDC
+        80 * ONE_USDC
     );
 }
 
@@ -2580,7 +2653,8 @@ fn test_liquidation_of_bankrupt_position_charges_insurance_before_liquidity() {
 /// position is liquidatable at an equity of 250,000,001 minor units, the
 /// maintenance requirement 250,000,000.05 rounded up, where a requirement
 /// rounded down would have left it one minor unit too healthy, and the
-/// liquidation fee is 50,000,001.
+/// liquidation fee is 50,000,001. The liquidation also charges the 5,000,001
+/// close fee.
 #[test]
 fn test_fees_and_maintenance_requirement_round_up() {
     let mut market = Market::default_market();
@@ -2635,10 +2709,11 @@ fn test_fees_and_maintenance_requirement_round_up() {
         get_token_account_balance(&market.svm, &liquidator_collateral).unwrap(),
         50_000_001
     );
-    // The trader is refunded the equity less the liquidation fee.
+    // The trader is refunded the equity less the close fee and the
+    // liquidation fee.
     assert_eq!(
         get_token_account_balance(&market.svm, &trader_collateral).unwrap(),
-        collateral - fee - fee + (250_000_001 - 50_000_001)
+        collateral - fee - fee + (250_000_001 - fee - 50_000_001)
     );
     market.assert_vault_matches_ledger();
 }
