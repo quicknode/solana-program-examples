@@ -5,6 +5,7 @@ mod errors;
 mod instructions;
 mod liquidity;
 mod state;
+mod transfer_fee;
 
 declare_id!("GahM6PrXesrBkHiGJ5no4EskLNnVBCaSwVKbM4UtzyK6");
 

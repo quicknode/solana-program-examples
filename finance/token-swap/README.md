@@ -101,12 +101,15 @@ The admin's fees are tracked as *virtual* claims on the existing `pool_a` / `poo
 
 Initializes the singleton `Config` account with the supplied `admin`, `fee`, and `admin_share_bps`. The `Config` PDA is derived from the fixed seed `[b"config"]`, so this can only succeed once per deployed program. Enforces `fee < 10000` and `admin_share_bps < 10000`.
 
+Only the program's upgrade authority can call it. `payer` must sign and must be the upgrade authority stored in the program's `ProgramData` account; any other caller gets `NotUpgradeAuthority`. The config names the admin and fixes the fees for every pool, and it cannot be replaced, so the wallet that creates it is the wallet that already controls the program's code. `admin` can be any address the upgrade authority chooses.
+
 ### `initialize_pool`
 
 Initializes a `PoolConfig` account, an LP mint (`liquidity_provider_mint`) whose mint authority is `pool_config`, and the two pool reserve token accounts (`pool_a`, `pool_b`), the associated token accounts of `pool_config` (with `init_if_needed`, because anyone can work out their addresses and create them first; tokens already in them count toward the reserves), then takes the creator's first deposit: `amount_a` of token A and `amount_b` of token B move from the creator's token accounts into the reserves, and the creator's LP tokens are minted to their LP token account, which the handler also creates. Enforces `mint_a < mint_b` for canonical pool addressing.
 
 - The first deposit sets the pool's price (the ratio of its reserves), so both amounts must be nonzero; a zero on either side fails with `EmptyInitialDeposit` and nothing is created. Taking the deposit in the same instruction means no pool ever exists empty, so nobody can set a pool's price for its creator by depositing first. `test_pool_creation_cannot_be_front_run` runs the attack: a deposit at a hostile ratio right after the pool opens is clamped to the creator's price, and a deposit against an empty reserve fails with `EmptyPoolReserve`.
 - The creator is minted `sqrt(amount_a * amount_b) - MINIMUM_LIQUIDITY` LP tokens (`liquidity::initial_lp_amount`), computed with a `u128` integer-sqrt (Newton's method), no floats. If `sqrt(amount_a * amount_b)` is at or below `MINIMUM_LIQUIDITY`, the handler fails with `DepositTooSmall`, so the smallest pool that opens leaves its creator at least 1 LP token (`test_initialize_pool_rejects_sqrt_equal_to_floor` checks both sides of the boundary). The floor is never minted to anyone; from then on `deposit_liquidity` and `withdraw_liquidity` divide by `supply + MINIMUM_LIQUIDITY`, so its share of the reserves stays in the pool and no withdrawal can empty a reserve.
+- In the Anchor versions, tokens with a transfer fee are refused. A token made with the Token Extensions Program can carry the transfer fee extension, and the token program then keeps part of every transfer, so a reserve would receive less than the program records. `initialize_pool` fails with `TransferFeeNotSupported` when either token has that extension, whatever the fee is set to. Token Extensions tokens without it work the same as Classic Token Program tokens. The Quasar version takes Classic Token Program tokens only.
 - The transfers and the LP mint are the same code `deposit_liquidity` ends with (`liquidity::deposit_and_mint_lp_tokens`); only the arithmetic that decides the amounts differs.
 
 ### `deposit_liquidity`
@@ -175,7 +178,8 @@ The singleton `Config` account is set once per deployed program. Every pool inhe
 - **Accounts (`InitializeConfigAccounts`):**
   - `config` (PDA, created) - seeds `[b"config"]`; stores `admin`, `fee`, `admin_share_bps`, `bump`
   - `admin` = Alice
-  - `payer` = Alice
+  - `payer` = Alice, who deployed the program and is its upgrade authority
+  - `program_data` - the program's `ProgramData` account, which stores the upgrade authority
   - `system_program`
 - **Args:** `fee = 30` (0.3%), `admin_share_bps = 1667` (Uniswap V2's classic 1/6 default - Alice keeps 1/6 of the trading fee; LPs keep 5/6)
 

@@ -75,16 +75,20 @@ fn handle_create_mint(
     let rent = Rent::get()?;
     let lamports = rent.minimum_balance_unchecked(MINT_SPACE);
 
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.mint,
-            lamports,
-            MINT_SPACE as u64,
-            accounts.token_program.address(),
-        )
-        .invoke_signed(seeds)?;
+    // Anyone can send lamports to the mint address before the mint exists,
+    // and the System Program's `CreateAccount` refuses an address that holds
+    // lamports. `init_account` handles both cases: `CreateAccount` for an empty
+    // address, otherwise a top-up to the rent minimum, then `Allocate` and
+    // `Assign`.
+    let mut mint_view = accounts.mint.to_account_view().clone();
+    accounts.system_program.init_account(
+        &accounts.payer,
+        &mut mint_view,
+        lamports,
+        MINT_SPACE as u64,
+        accounts.token_program.address(),
+        &[quasar_lang::cpi::Signer::from(seeds)],
+    )?;
 
     accounts
         .token_program

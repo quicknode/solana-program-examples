@@ -15,6 +15,7 @@ use anchor_spl::metadata::mpl_token_metadata::{
 };
 
 use super::validate_metadata_strings;
+use crate::Collection;
 
 #[derive(Accounts)]
 pub struct CreateCollectionAccountConstraints<'info> {
@@ -29,6 +30,15 @@ pub struct CreateCollectionAccountConstraints<'info> {
         mint::freeze_authority = mint_authority,
     )]
     pub mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [b"collection", mint.key().as_ref()],
+        bump,
+        space = Collection::DISCRIMINATOR.len() + Collection::INIT_SPACE,
+    )]
+    pub collection: Account<'info, Collection>,
 
     #[account(
         seeds = [b"authority"],
@@ -71,6 +81,9 @@ pub fn handle_create_collection(
     uri: String,
 ) -> Result<()> {
     validate_metadata_strings(&name, &symbol, &uri)?;
+
+    accounts.collection.authority = accounts.user.key();
+    accounts.collection.bump = bumps.collection;
 
     let metadata = &accounts.metadata.to_account_info();
     let master_edition = &accounts.master_edition.to_account_info();

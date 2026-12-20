@@ -32,6 +32,15 @@ pub struct CreateCollectionAccountConstraints {
     pub mint: Account<Mint>,
 
     #[account(
+        init,
+        payer = user,
+        seeds = [b"collection", mint.address().as_ref()],
+        bump,
+        space = Collection::DISCRIMINATOR.len() + Collection::INIT_SPACE,
+    )]
+    pub collection: BorshAccount<Collection>,
+
+    #[account(
         seeds = [b"authority"],
         bump,
     )]
@@ -65,6 +74,7 @@ pub struct CreateCollectionAccountConstraints {
 
 - `user`: the account creating the collection NFT and the owner of the destination [token account](https://solana.com/docs/terminology#token-account).
 - `mint`: the collection NFT [mint account](https://solana.com/docs/terminology#token-mint). Initialized with 0 decimals; the mint authority and freeze authority are set to `mint_authority`.
+- `collection`: this program's record of the collection, a [PDA](https://solana.com/docs/terminology#program-derived-address-pda) seeded by the collection mint. It stores `user` as the collection's `authority`, the only wallet that may later verify NFTs into the collection.
 - `mint_authority`: the [PDA](https://solana.com/docs/terminology#program-derived-address-pda) authority used to mint tokens from the collection mint.
 - `metadata`: the metadata account of the collection NFT.
 - `master_edition`: the master edition account of the collection NFT.
@@ -99,6 +109,9 @@ pub fn handle_create_collection(
     uri: String,
 ) -> Result<()> {
     validate_metadata_strings(&name, &symbol, &uri)?;
+
+    accounts.collection.authority = *accounts.user.address();
+    accounts.collection.bump = bumps.collection;
 
     let seeds = &[&b"authority"[..], &[bumps.mint_authority]];
     let signer_seeds = &[&seeds[..]];
@@ -309,8 +322,14 @@ The accounts needed to verify an NFT as part of a collection:
 ```rust
 #[derive(Accounts)]
 pub struct VerifyCollectionMintAccountConstraints {
-    #[account(mut)]
+    /// The wallet that created the collection.
+    #[account(mut, address = collection.authority)]
     pub authority: Signer,
+    #[account(
+        seeds = [b"collection", collection_mint.address().as_ref()],
+        bump = collection.bump,
+    )]
+    pub collection: BorshAccount<Collection>,
     #[account(mut)]
     pub metadata: MetadataAccount,
     pub mint: Account<Mint>,
@@ -334,7 +353,8 @@ pub struct VerifyCollectionMintAccountConstraints {
 
 ### Account breakdown
 
-- `authority`: signer of the transaction, and the payer for the verification. You can add constraints to restrict who can verify a collection.
+- `authority`: signer of the transaction, and the payer for the verification. It must be the wallet stored on `collection`, which is the wallet that created the collection.
+- `collection`: this program's record of the collection, created by `create_collection`.
 - `metadata`: the metadata account of the NFT being verified.
 - `mint`: the NFT mint being verified.
 - `mint_authority`: the mint authority of the collection NFT.
@@ -346,6 +366,10 @@ pub struct VerifyCollectionMintAccountConstraints {
 - `token_metadata_program`: MPL Token Metadata, used to perform the verification CPI.
 
 The two metadata accounts are mutable because both are updated: the NFT metadata gets its `verified` boolean flipped to true, and the collection NFT metadata has its collection size incremented. `authority` is mutable because it pays for the rent the size increment needs.
+
+### Who can verify
+
+Every collection made through this program has the same Metaplex update authority, the program's `authority` account, so Metaplex alone cannot tell one collection's creator from another's. The `collection` account records the wallet that created each collection, and `verify_collection` only signs for that wallet. Anyone can still mint an NFT that names a collection; the reference stays unverified until the collection's creator verifies it.
 
 ### Implementation for `verify_collection`
 

@@ -79,7 +79,8 @@ mod quasar_abl_token {
         )
     }
 
-    /// Create the Config PDA with the payer as authority.
+    /// Create the Config PDA with the payer as authority. The payer must be
+    /// the program's upgrade authority.
     #[instruction(discriminator = [0, 0, 0, 0, 0, 0, 0, 1])]
     pub fn init_config(ctx: Ctx<InitConfigAccountConstraints>) -> Result<(), ProgramError> {
         instructions::handle_init_config(&mut ctx.accounts)

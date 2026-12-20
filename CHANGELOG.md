@@ -4,9 +4,7 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] - Perpetual futures
-
-### Fixed
+## [2026-12-20] - Perpetual futures: funding counts in LP share prices and in the close haircut
 
 - Liquidity provider (LP) share prices now include accrued funding in all
   three versions. The `Pool` layout adds `net_entry_funding`. Withdrawals
@@ -14,6 +12,226 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Voluntary closes combine price profit or loss with funding before the
   haircut. The pool reduces only positive net claims and collects net
   charges in full.
+
+## [2026-12-18] - Betting market: claims are paid in the betting token only
+
+- `claim_refund` and `claim_winnings` in the Anchor v2 and Anchor v1 betting market programs did
+  not check `token_mint` against the config, so they paid from the event's token account for
+  whatever token the caller passed. Both now take the `config` account and refuse any token but the
+  config's. Breaking for clients: one new account, `config`, on both instructions.
+- The Quasar version is unchanged: its event has one vault at a fixed address.
+
+## [2026-12-18] - Finance programs refuse tokens with a transfer fee
+
+- The Anchor v2 and Anchor v1 versions of fundraiser, options, betting market, order book and token
+  swap accepted any Token Extensions token. With the transfer fee extension the token program
+  keeps part of every transfer, so a vault receives less than the amount the program records, and
+  the last users to withdraw cannot be paid in full. The instruction that registers a token
+  (`initialize_fundraiser`, `initialize_market`, `initialize_config`, `initialize_pool`) now fails
+  with `TransferFeeNotSupported` when the token has that extension.
+- Token Extensions tokens without the extension are still accepted. The Quasar versions take
+  Classic Token Program tokens only and are unchanged.
+
+## [2026-12-18] - Managed fund: a depositor's slippage stays with the depositor
+
+- `deposit` in the managed fund programs (Anchor v2, Anchor v1, Quasar) fixed the share count from
+  the USDC sent, before it ran the swaps. A swap may deliver up to `max_slippage_bps` less than the
+  oracle price says, so the depositor was minted shares for value the fund never received, and
+  every holder shared the loss. `deposit` now runs the swaps first and mints shares for the value
+  they added to the fund at the oracle price. `minimum_shares` is checked against that count.
+- The Kani crate models the new pricing and adds
+  `proof_deposit_slippage_is_not_shared_with_holders`.
+
+## [2026-12-18] - Token swap: only the upgrade authority creates the config
+
+- `initialize_config` in the token swap programs (Anchor v2, Anchor v1, Quasar) took any signer as
+  `payer` and recorded whatever `admin`, fee and admin share that caller passed. The config is
+  created once per program and every pool uses it, so the first wallet to call after a deploy could
+  name itself admin with a fee of up to 99.99% and an admin share of up to 99.99%, for good.
+  `payer` must now be the program's upgrade authority, read from the program's `ProgramData`
+  account. Any other caller gets `NotUpgradeAuthority`.
+- Breaking for clients: `initialize_config` takes a new `program_data` account.
+
+## [2026-12-18] - PDA mint authority: the READMEs say anyone can mint
+
+- The PDA mint authority READMEs said the program "controls issuance". The mint instruction has no
+  check on the caller, so any wallet can mint any amount. The overview README has a new section,
+  "Who can mint", which says so and lists the rules a real program would add. No program code
+  changed.
+
+## [2026-12-18] - Transfer cost hook: transfers no longer stop after 255
+
+- **A token using the transfer cost hook could be transferred 255 times, then never again.** The
+  hook's counter was one byte, and the hook fails when adding one would overflow it. The 256th
+  transfer of a token, and every transfer after it, failed. The count is now a `u64` in all three
+  versions. Each version has a test that runs the hook with the count at 255.
+
+## [2026-12-18] - Quasar counting hooks refuse calls outside a transfer
+
+- **Anyone could add to a hook's count without moving a token.** The Quasar versions of the
+  counter, transfer cost and account-data-as-seed transfer hooks ran for any caller. A wallet
+  could send the hook instruction directly and be counted as a transfer. The hooks now check that
+  the source token account is owned by the Token Extensions program, belongs to the mint and owner
+  passed in, and has its `transferring` flag set, as the Anchor versions already do. A direct call
+  fails with `TransferError::IsNotCurrentlyTransferring`. Each has a test that calls the hook
+  outside a transfer.
+
+## [2026-12-18] - CPI Guard: one recipient token account per token
+
+- **`cpi_transfer` worked for the first token only.** Both Anchor versions of the CPI Guard example
+  sent tokens to one token account for the whole program, at the seed `"pda"`. A token account
+  holds one token, so the first token transferred fixed the account to its mint and `cpi_transfer`
+  failed for every other token. The recipient token account is now at the seeds `"pda"` and the
+  mint address. Each Anchor version has a test that transfers two tokens. The Quasar version
+  takes the recipient token account from the caller and is unchanged.
+
+## [2026-12-18] - Transfer SOL: the account being debited must sign
+
+- **`transfer_sol_with_program` took SOL from any account the program owns, with no signature.**
+  The instruction moves lamports directly, which a program can do for any account it owns. It
+  checked the owner and nothing else, so anyone could name someone's program-owned account as the
+  payer and their own wallet as the recipient. The payer must now sign, in all three versions.
+  Each version has a test where another wallet tries to move the SOL.
+
+## [2026-12-18] - Allow block list (Quasar): `remove_wallet` only closes wallet entries
+
+- **`remove_wallet` closed any account the program owns.** The Quasar version's accounts carry no
+  type tag, and `remove_wallet` did not check which account it was given. The list authority could
+  pass the config or a mint's ExtraAccountMetaList and have it closed, with its SOL sent to the
+  authority. The handler now checks the account is owned by the program, is the size of a wallet
+  entry, and is at the address derived from the wallet it stores. The Anchor versions already
+  check the account type. Two new tests cover a refused account and a real wallet entry.
+
+## [2026-12-18] - Transfer hook counters: one counter per token
+
+- **Only the first token set up could ever use the counter and transfer cost hooks.** Both example
+  programs kept one counter for the whole program, at the seed `"counter"`, and created it while
+  setting up a token's hook accounts. Setting up a second token failed because the counter already
+  existed, so whoever set up a token first, on a shared deployment, shut every other token out. The
+  counter is now at the seeds `"counter"` and the mint address, in all three versions of both
+  programs, so each token has its own. Each version has a test that sets up two tokens.
+- The Quasar versions now write the counter's seeds into the ExtraAccountMetaList in the layout
+  the Token Extensions program reads. The old bytes did not decode to the counter's address.
+
+## [2026-12-18] - cNFT vault: only the upgrade authority creates the vault
+
+- **The first wallet to call `initialize_vault` became the vault's authority.** In all three
+  versions of the cNFT vault example, anyone could call `initialize_vault` before the deployer did.
+  The vault can only be created once and its authority can withdraw every cNFT the vault holds.
+  `initialize_vault` must now be signed by the program's upgrade authority. It takes the program's
+  `ProgramData` account and reads the authority from it. Each version has a test where another
+  wallet calls first and is refused.
+
+## [2026-12-18] - Allow block list: only the upgrade authority creates the config
+
+- **The first wallet to call `init_config` became the list authority.** In all three versions of
+  the allow block list example, anyone could call `init_config` before the deployer did and decide
+  which wallets are allowed or blocked for every token that uses the program. `init_config` must
+  now be signed by the program's upgrade authority. It takes the program's `ProgramData` account
+  and reads the authority from it. Each version has a test where another wallet calls first and is
+  refused; the Quasar version had no test that sent an instruction before this one. The example
+  app passes the new account.
+
+## [2026-12-18] - Lean proofs for the lending market
+
+- `finance/lending/anchor/lean-proofs/` is a Lean 4 model of the lending market's handlers, written from
+  the Anchor v2 program with its exact `u128` rounding (`mul_div_floor`, `mul_div_ceil`, the kinked
+  rate curve and `accrue_interest`), and theorems about it. Over any sequence of calls, across any
+  number of reserves, obligations and wallets, and whatever the price feeds and health checks say:
+  no liquidity token is created or destroyed, each reserve's share tokens add up to its
+  `share_mint_supply`, the vault holds at least `available_liquidity`, program fees never exceed
+  the pool, the accumulation factor never falls, and an obligation's collateral shares sit in its
+  collateral vault. Per handler, with the real price math: depositing then redeeming never returns
+  more than was deposited, a borrow or withdrawal leaves the obligation within its limit,
+  liquidation only succeeds on an unhealthy obligation and seizes at most the repayment plus the
+  bonus, and the borrow rate stays between the configured minimum and maximum. The project uses
+  core Lean only, and `#guard` checks replay the Anchor tests' numbers on the model.
+- The `lean.yml` workflow builds it alongside the other Lean projects and checks its axioms.
+
+## [2026-12-18] - Transfer switch: only the upgrade authority names the first admin
+
+- **The first wallet to call `configure_admin` became the admin.** In all three versions of the
+  transfer switch example, anyone could call `configure_admin` before the deployer did and take
+  control of every wallet's switch. The first call must now be signed by the program's upgrade
+  authority. `configure_admin` takes the program's `ProgramData` account and reads the authority
+  from it. Changing the admin later still needs the current admin's signature. Each version has a
+  test where another wallet calls first and is refused.
+
+## [2026-12-17] - PDA rent payer: only the vault's authority spends from the vault
+
+- **Any wallet could empty the rent vault.** In all three versions of the PDA rent payer example,
+  `create_new_account` let any signer have the shared vault pay the rent for a new account. The new
+  account is an ordinary System Program account that the caller's keypair controls, so the caller
+  could move the lamports out and repeat. `init_rent_vault` now records the calling wallet as the
+  vault's authority in a new `RentVaultConfig` account and can be called once, and
+  `create_new_account` requires that wallet's signature. Each version has a test that runs the
+  attack.
+
+## [2026-12-17] - Pyth example reads only fully verified price updates
+
+- **The programs read price updates that the guardian set had not vouched for.** Anyone can post a
+  price update to the Pyth Receiver with fewer guardian signatures than a quorum. The receiver
+  stores it with the verification level `Partial`. All three versions of the Pyth example read such
+  an update like any other. `read_price` now requires the level `Full`.
+- The Quasar version read the account at fixed byte offsets without checking it was a
+  `PriceUpdateV2`, and a `Partial` update has its fields one byte later, so it read the price and
+  publish time from the wrong bytes. It now checks the discriminator first.
+- Each version has a test with a partially verified update, and the Quasar version has one with a
+  Pyth Receiver account that is not a price update.
+
+## [2026-12-17] - Transfer switch checks the switch of the wallet that owns the tokens
+
+- **A wallet whose switch was off could still move its tokens through a delegate.** In all three
+  versions of the transfer switch example, the hook checked the switch of the transfer authority.
+  A wallet with its switch off could approve a delegate whose switch was on, and the delegate's
+  transfer passed. The extra account list now derives the switch from the `owner` field of the
+  source token account, the hook checks the switch belongs to that owner, and each version has a
+  test that runs the attack. Extra account lists created by an older build name the old switch and
+  need to be created again.
+- The Quasar version wrote its extra account list with the wrong seed encoding, so Token Extensions
+  could not resolve a wallet's switch from it. It now writes the account data seed in the
+  `spl-tlv-account-resolution` format.
+
+## [2026-12-17] - PDA mint authority: the token can be created at an address that already holds SOL
+
+- **Anyone could stop the token from ever being created by sending SOL to the mint address
+  first.** In the Anchor and Quasar PDA mint authority example, the mint is at a program derived
+  address that anyone can work out, and the program created it with the System Program's
+  `CreateAccount`, which refuses an address that already holds lamports. The Anchor program now
+  falls back to a top-up, `Allocate` and `Assign` when the address holds lamports, and the Quasar
+  program uses `init_account`, which does the same. Each has a test that funds the address first.
+  The Anchor v1 version uses Anchor's `init`, which already handles this.
+
+## [2026-12-17] - Metadata pointer game data accounts get their own address prefix
+
+- **A player could block NFT minting for everyone by starting a level named `nft_authority`.** In
+  the Anchor and Anchor v1 metadata pointer example, a level's `GameData` account was at the
+  program derived address with the level name as its only seed, and the caller picks the level
+  name. The level name `nft_authority` gave the address of the program's `nft_authority` account.
+  Before the first mint, `init_player` or `chop_tree` with that level name created a `GameData`
+  account there, and `mint_nft` and `chop_tree` then failed for every player. The `GameData` seeds
+  are now `["game_data", level_seed]`, and
+  `test_init_player_refuses_a_level_name_that_lands_on_the_nft_authority_account` runs the attack.
+  The example app derives the new address.
+
+## [2026-12-17] - Metadata pointer game writes only to the player's own NFT
+
+- **Any player could rewrite the `wood` field of any NFT the program had minted.** In the Anchor
+  and Anchor v1 metadata pointer example, `chop_tree` wrote the caller's wood count into whatever
+  mint the caller passed. The program's `nft_authority` account is the metadata update authority of
+  every NFT it mints, so it signed the write for an NFT held by someone else. `chop_tree` now takes
+  the player's token account and requires it to hold the NFT, and
+  `test_chop_tree_refuses_an_nft_the_player_does_not_hold` runs the attack. The example app passes
+  the new account.
+
+## [2026-12-17] - NFT operations: only a collection's creator verifies NFTs into it
+
+- **Anyone could verify their own NFT as a member of someone else's collection.** In all three
+  versions of the NFT operations example, `verify_collection` accepted any signer. The program's
+  shared `authority` account is the Metaplex update authority of every collection made through
+  it, so it signed the verification whoever asked. `create_collection` now records the creating
+  wallet in a `collection` account, `verify_collection` requires that wallet's signature, and each
+  version has a test that runs the attack.
 
 ## [2026-12-16] - Lean proofs move under the Anchor v2 programs they model
 

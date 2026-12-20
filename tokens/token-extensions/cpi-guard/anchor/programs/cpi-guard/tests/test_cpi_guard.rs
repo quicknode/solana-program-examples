@@ -13,6 +13,11 @@ use {
     },
 };
 
+/// The program's token account for one token: seeds "pda" and the mint address.
+fn recipient_token_account_address(mint: &Address, program_id: &Address) -> Address {
+    Address::find_program_address(&[b"pda", mint.as_ref()], program_id).0
+}
+
 fn setup() -> (LiteSVM, Address, Keypair) {
     let program_id = cpi_guard::id();
     let mut svm = anchor_v2_testing::svm();
@@ -166,7 +171,7 @@ fn test_cpi_guard_prevents_transfer_then_allows_after_disable() {
     svm.expire_blockhash();
 
     // Step 6: Try CPI transfer - should fail because CPI Guard is enabled
-    let (recipient_token_account, _bump) = Address::find_program_address(&[b"pda"], &program_id);
+    let recipient_token_account = recipient_token_account_address(&mint, &program_id);
 
     let transfer_ix = Instruction::new_with_bytes(
         program_id,
@@ -237,4 +242,76 @@ fn test_cpi_guard_prevents_transfer_then_allows_after_disable() {
         1,
         "Recipient should have 1 token",
     );
+}
+
+/// Two tokens go through `cpi_transfer`. With one recipient token account for
+/// the whole program, the first token to be transferred fixed that account to
+/// its mint, and `cpi_transfer` failed for every other token from then on.
+/// Each token now has its own recipient token account.
+#[test]
+fn test_cpi_transfer_works_for_a_second_token() {
+    let (mut svm, program_id, payer) = setup();
+
+    for _ in 0..2 {
+        let mint = create_token_extensions_mint(&mut svm, &payer, 2, None, &[], None).unwrap();
+        svm.expire_blockhash();
+
+        let token_keypair = Keypair::new();
+        let token_instructions = create_basic_token_account_instructions(
+            &payer.pubkey(),
+            &token_keypair.pubkey(),
+            &mint,
+            &payer.pubkey(),
+        );
+        send_transaction_from_instructions(
+            &mut svm,
+            token_instructions,
+            &[&payer, &token_keypair],
+            &payer.pubkey(),
+            None,
+        )
+        .unwrap();
+        svm.expire_blockhash();
+        mint_tokens_to_token_extensions_account(
+            &mut svm,
+            &mint,
+            &token_keypair.pubkey(),
+            1,
+            &payer,
+            None,
+        )
+        .unwrap();
+        svm.expire_blockhash();
+
+        let recipient_token_account = recipient_token_account_address(&mint, &program_id);
+        let transfer_instruction = Instruction::new_with_bytes(
+            program_id,
+            &cpi_guard::instruction::CpiTransfer {}.data(),
+            cpi_guard::accounts::CpiTransferAccountConstraints {
+                sender: payer.pubkey(),
+                sender_token_account: token_keypair.pubkey(),
+                recipient_token_account,
+                mint_account: mint,
+                token_program: TOKEN_EXTENSIONS_PROGRAM_ID,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send_transaction_from_instructions(
+            &mut svm,
+            vec![transfer_instruction],
+            &[&payer],
+            &payer.pubkey(),
+            None,
+        )
+        .expect("cpi_transfer works for each token");
+        svm.expire_blockhash();
+
+        assert_token_account_balance(
+            &svm,
+            &recipient_token_account,
+            1,
+            "The program's token account for this token should hold 1",
+        );
+    }
 }

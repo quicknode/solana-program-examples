@@ -1,0 +1,12 @@
+name = "Lending"
+version = "0.1.0"
+defaultTargets = ["Lending", "Tests"]
+
+# Core Lean only (no Mathlib), so a clean build pins nothing but the toolchain.
+[[lean_lib]]
+name = "Lending"
+
+# Replays the Rust tests' scenarios on the model; a failed `#guard` fails the build.
+[[lean_lib]]
+name = "Tests"
+globs = ["Tests.+"]

@@ -29,6 +29,8 @@ pub enum TransferError {
     IsNotCurrentlyTransferring,
     #[msg("The mint's transfer hook is not this program")]
     MintDoesNotUseThisHook,
+    #[msg("The transfer counter would overflow")]
+    CounterOverflow,
 }
 
 pub mod entrypoint;
@@ -153,9 +155,14 @@ pub fn handle_extra_account_metas() -> Result<Vec<ExtraAccountMeta>> {
         )
         .map_err(|_| ProgramError::InvalidArgument)?,
         ExtraAccountMeta::new_with_seeds(
-            &[Seed::Literal {
-                bytes: b"counter".to_vec(),
-            }],
+            &[
+                // Each token has its own counter: the seeds are "counter"
+                // and the address of the mint (account index 1).
+                Seed::Literal {
+                    bytes: b"counter".to_vec(),
+                },
+                Seed::AccountKey { index: 1 },
+            ],
             false, // is_signer
             true,  // is_writable
         )
@@ -171,7 +178,10 @@ pub fn handle_extra_account_metas_count() -> usize {
 #[account(borsh)]
 #[derive(InitSpace)]
 pub struct CounterAccount {
-    pub counter: u8,
+    /// How many times the token has been transferred. A `u64` cannot fill
+    /// up in practice. A one-byte count would reach 255, and the hook would
+    /// then fail on every transfer.
+    pub counter: u64,
     /// Canonical bump for this PDA.
     pub bump: u8,
 }

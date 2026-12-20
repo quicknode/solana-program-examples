@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-18
+
+- `initialize_pool` refuses a token with the Token Extensions transfer fee extension (new error `TransferFeeNotSupported`). The program accepted any Token Extensions token, and with a transfer fee a reserve receives less than the amount the program records, so its records would exceed what it holds. `initialize_pool` now fails when either token has the extension. Tested by `test_initialize_pool_refuses_a_token_with_a_transfer_fee`; a Token Extensions token without the extension is still accepted.
+- `initialize_config` requires `payer` to be the program's upgrade authority, read from the program's `ProgramData` account (new `program_data` account, new error `NotUpgradeAuthority`). Before, any wallet could call it first, name itself admin and set the fee and the admin share for every pool, and the config could never be replaced. `test_only_the_upgrade_authority_creates_the_config` has Mallory call first with a 99.99% fee: she is refused, then the upgrade authority creates the config.
+
 ## 2026-12-09
 
 - `initialize_pool` creates both reserves with `init_if_needed` instead of `init`. A reserve is `pool_config`'s associated token account, and `pool_config` comes only from the config and the two mints, so anyone could create a reserve for any pair first; `init` then stopped anyone from ever opening a pool for that pair, because the program never closes a reserve. Tokens already in a reserve count toward the pool's reserves and belong to its LP holders. `test_initialize_pool_when_reserves_already_exist` creates both reserves first, with a token in one, then opens the pool.

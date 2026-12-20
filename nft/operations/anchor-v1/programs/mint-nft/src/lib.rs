@@ -4,8 +4,10 @@ declare_id!("3EMcczaGi9ivdLxvvFwRbGYeEUEHpGwabXegARw4jLxa");
 
 pub mod error;
 pub mod instructions;
+pub mod state;
 
 pub use instructions::*;
+pub use state::*;
 
 #[program]
 pub mod mint_nft {
@@ -44,7 +46,8 @@ pub mod mint_nft {
         )
     }
 
-    /// Verify an NFT as a member of the collection.
+    /// Verify an NFT as a member of the collection. Only the wallet that
+    /// created the collection may call this.
     pub fn verify_collection(
         mut context: Context<VerifyCollectionMintAccountConstraints>,
     ) -> Result<()> {

@@ -8,7 +8,7 @@ See also: [Transfer Sol overview](../README.md) and the [repository catalog](../
 
 - System transfer CPI
 - Signer-funded lamports
-- Direct lamport moves (`transfer_sol_with_program`) require the payer to be owned by this program, enforced by an account constraint, with checked balance math
+- Direct lamport moves (`transfer_sol_with_program`) require the payer to be owned by this program, enforced by an account constraint, with checked balance math. The payer must also sign, so nobody else can move its SOL
 
 ## Setup
 

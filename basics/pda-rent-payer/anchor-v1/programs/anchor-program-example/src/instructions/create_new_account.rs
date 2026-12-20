@@ -1,8 +1,13 @@
+use crate::state::RentVaultConfig;
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{create_account, CreateAccount};
 
 #[derive(Accounts)]
 pub struct CreateNewAccountAccountConstraints<'info> {
+    /// The wallet that set up the vault. Without this signature anyone could
+    /// have the vault pay for an account they control, then move the lamports
+    /// out of it.
+    pub authority: Signer<'info>,
     #[account(mut)]
     new_account: Signer<'info>,
 
@@ -14,6 +19,12 @@ pub struct CreateNewAccountAccountConstraints<'info> {
         bump,
     )]
     rent_vault: SystemAccount<'info>,
+    #[account(
+        seeds = [b"rent_vault_config"],
+        bump = rent_vault_config.bump,
+        has_one = authority,
+    )]
+    pub rent_vault_config: Account<'info, RentVaultConfig>,
     system_program: Program<'info, System>,
 }
 

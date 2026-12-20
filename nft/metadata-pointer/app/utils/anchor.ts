@@ -25,7 +25,10 @@ export const program = new Program<ExtensionNft>(IDL, programId, {
   connection: CONNECTION,
 });
 
-export const [gameDataPDA] = PublicKey.findProgramAddressSync([Buffer.from(GAME_DATA_SEED, "utf8")], program.programId);
+export const [gameDataPDA] = PublicKey.findProgramAddressSync(
+  [Buffer.from("game_data", "utf8"), Buffer.from(GAME_DATA_SEED, "utf8")],
+  program.programId,
+);
 
 // Player Data Account Type from Idl
 export type PlayerData = IdlAccounts<ExtensionNft>["playerData"];

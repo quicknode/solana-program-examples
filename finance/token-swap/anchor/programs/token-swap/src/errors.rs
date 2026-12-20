@@ -98,4 +98,17 @@ pub enum AmmError {
     // is never created without one.
     #[msg("A pool cannot open empty: the first deposit sets its price")]
     EmptyInitialDeposit,
+
+    // Returned by `initialize_config` when `payer` is not the program's
+    // upgrade authority. The config can only be created once and names the
+    // admin and the fees for every pool, so only the wallet that already
+    // controls the program's code may create it.
+    #[msg("Only the program's upgrade authority can create the config")]
+    NotUpgradeAuthority,
+
+    // Returned by `initialize_pool` when either token has the Token
+    // Extensions transfer fee extension. The pool records the amounts sent,
+    // and a transfer fee would leave its reserves holding less than that.
+    #[msg("Tokens with a transfer fee are not supported")]
+    TransferFeeNotSupported,
 }

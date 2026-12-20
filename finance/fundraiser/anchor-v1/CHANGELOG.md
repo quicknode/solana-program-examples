@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18
+
+- `initialize_fundraiser` refuses a token with the Token Extensions transfer fee extension (new error `TransferFeeNotSupported`). The program accepted any Token Extensions token, and with a transfer fee the vault receives less than the amount the program records, so its records would exceed what it holds. `initialize_fundraiser` now fails when the token to raise has the extension. Tested by `test_initialize_fundraiser_refuses_a_token_with_a_transfer_fee`; a Token Extensions token without the extension is still accepted.
+
 ## 2026-12-10
 
 ### Fixed

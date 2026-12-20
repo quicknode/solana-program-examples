@@ -2687,6 +2687,166 @@ const EVICTION_BETTER_BID_PRICE: u64 = 10_000;
 const WORST_BID_ORDER_ID: u64 = 1;
 const ORDER_STATUS_CANCELLED: u8 = 3;
 
+/// The Token Extensions Program.
+fn token_extensions_program_id() -> Address {
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        .parse()
+        .unwrap()
+}
+
+/// Writes a token made with the Token Extensions Program into the test
+/// validator and returns its address. With `transfer_fee_basis_points` set,
+/// the token has the transfer fee extension charging that fee; with `None` it
+/// has no extensions.
+///
+/// The account is laid out as the token program stores it: the 82-byte base
+/// (mint authority, supply, decimals, initialized flag, no freeze authority),
+/// padding up to 165 bytes, one account-type byte (1 = mint), then the
+/// extension as a 2-byte type (1 = transfer fee config), a 2-byte length (108)
+/// and the config: two empty authorities, the withheld amount, and the older
+/// and newer fee, each an epoch, a maximum fee and the fee in basis points.
+fn add_token_extensions_mint(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    mint_authority: &Address,
+    decimals: u8,
+    transfer_fee_basis_points: Option<u16>,
+) -> Address {
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(mint_authority.as_ref());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(decimals);
+    data.push(1);
+    data.extend_from_slice(&[0u8; 36]);
+    if let Some(basis_points) = transfer_fee_basis_points {
+        data.resize(165, 0);
+        data.push(1);
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&108u16.to_le_bytes());
+        data.extend_from_slice(&[0u8; 72]);
+        for _ in 0..2 {
+            data.extend_from_slice(&0u64.to_le_bytes());
+            data.extend_from_slice(&u64::MAX.to_le_bytes());
+            data.extend_from_slice(&basis_points.to_le_bytes());
+        }
+    }
+    let mint = Keypair::new().pubkey();
+    write_token_extensions_account(svm, funded_account, mint, data);
+    mint
+}
+
+/// Stores `data` at `address` as an account the Token Extensions Program
+/// owns. `funded_account` is any existing wallet: its account is copied so
+/// the new one starts with enough SOL to be rent exempt.
+fn write_token_extensions_account(
+    svm: &mut LiteSVM,
+    funded_account: &Address,
+    address: Address,
+    data: Vec<u8>,
+) {
+    let mut account = svm
+        .get_account(funded_account)
+        .expect("funded account exists");
+    account.data = data;
+    account.owner = token_extensions_program_id();
+    account.executable = false;
+    svm.set_account(address, account).unwrap();
+}
+
+/// Tries to open a market for two Token Extensions tokens, the base token
+/// charging `transfer_fee_basis_points` on every transfer when that is set.
+/// Returns the scenario and the result of the transaction, which creates the
+/// order book account and then calls `initialize_market` with the Token
+/// Extensions Program as its token program.
+fn open_market_with_token_extensions_tokens(
+    transfer_fee_basis_points: Option<u16>,
+) -> (Scenario, Result<(), String>) {
+    let mut sc = full_setup();
+    let payer = sc.payer.pubkey();
+    let authority = sc.authority.pubkey();
+
+    sc.base_mint = add_token_extensions_mint(
+        &mut sc.svm,
+        &payer,
+        &authority,
+        BASE_DECIMALS,
+        transfer_fee_basis_points,
+    );
+    sc.quote_mint =
+        add_token_extensions_mint(&mut sc.svm, &payer, &authority, QUOTE_DECIMALS, None);
+    sc.market = market_pda(&sc.program_id, &sc.base_mint, &sc.quote_mint);
+    sc.base_vault = vault_pda(&sc.program_id, BASE_VAULT_SEED, &sc.market);
+    sc.quote_vault = vault_pda(&sc.program_id, QUOTE_VAULT_SEED, &sc.market);
+    sc.fee_vault = vault_pda(&sc.program_id, FEE_VAULT_SEED, &sc.market);
+
+    // Same instruction as every other test, with the Token Extensions Program
+    // in place of the Classic Token Program.
+    let create_order_book_instruction = build_create_order_book_account_ix(&sc, &authority);
+    let mut initialize_market_instruction = build_initialize_market_ix(
+        &sc,
+        FEE_BASIS_POINTS,
+        TICK_SIZE,
+        BASE_LOT_SIZE,
+        QUOTE_LOT_SIZE,
+        MIN_ORDER_SIZE,
+    );
+    for account in initialize_market_instruction.accounts.iter_mut() {
+        if account.pubkey == token_program_id() {
+            account.pubkey = token_extensions_program_id();
+        }
+    }
+    let result = send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![create_order_book_instruction, initialize_market_instruction],
+        &[&sc.authority, &sc.order_book],
+        &authority,
+        None,
+    )
+    .map(|_| ())
+    .map_err(|error| format!("{error:?}"));
+    (sc, result)
+}
+
+/// A token with the transfer fee extension keeps part of every transfer, so a
+/// vault would receive less than the market records. With a 1% fee on the
+/// base token, an ask that locks 1,000,000 minor units would put 990,000 in
+/// the base vault while the order rests for 1,000,000. Cancelling it would
+/// credit the seller 1,000,000, and `settle_funds` would then pay the missing
+/// 10,000 out of other sellers' tokens, or fail once the vault runs short.
+/// The market refuses the token when it is opened.
+#[test]
+fn test_initialize_market_refuses_a_token_with_a_transfer_fee() {
+    let (sc, result) = open_market_with_token_extensions_tokens(Some(100));
+    let error = result.expect_err("a market opened for a token with a transfer fee");
+    assert_fails_with(
+        &error,
+        order_book::errors::ErrorCode::TransferFeeNotSupported,
+    );
+    assert!(
+        sc.svm.get_account(&sc.market).is_none(),
+        "the market was created"
+    );
+    assert!(
+        sc.svm.get_account(&sc.base_vault).is_none(),
+        "the base vault was created"
+    );
+}
+
+/// A Token Extensions token without the transfer fee extension is accepted:
+/// the market and its three vaults are created.
+#[test]
+fn test_initialize_market_accepts_a_token_extensions_token_without_a_transfer_fee() {
+    let (sc, result) = open_market_with_token_extensions_tokens(None);
+    result.expect("a market opens for Token Extensions tokens with no transfer fee");
+    let market_account = sc.svm.get_account(&sc.market).expect("market exists");
+    assert_eq!(market_account.owner, sc.program_id);
+    for vault in [sc.base_vault, sc.quote_vault, sc.fee_vault] {
+        let vault_account = sc.svm.get_account(&vault).expect("vault exists");
+        assert_eq!(vault_account.owner, token_extensions_program_id());
+    }
+}
+
 /// The runtime reports a program error as `Custom(n)`, and `#[error_code]`
 /// numbers the variants from 6000, so this is the text a failed transaction
 /// carries for `code`.

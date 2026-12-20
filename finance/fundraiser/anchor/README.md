@@ -80,6 +80,8 @@ Each [instruction handler](https://solana.com/docs/terminology#instruction-handl
 
 All token accounts use `anchor_spl::token_interface` types (`InterfaceAccount<Mint>`, `InterfaceAccount<TokenAccount>`, `Interface<TokenInterface>`), and every token movement uses `transfer_checked`, which carries the mint and decimals through the [CPI](https://solana.com/docs/terminology#cross-program-invocation-cpi). The same code works against the Classic Token Program and the Token Extensions Program.
 
+Tokens with a transfer fee are refused. A token made with the Token Extensions Program can carry the transfer fee extension, and the token program then keeps part of every transfer, so the vault would receive less than the program records. `initialize_fundraiser` fails with `TransferFeeNotSupported` when the token to raise has that extension, whatever the fee is set to. Token Extensions tokens without it work the same as Classic Token Program tokens.
+
 ### Onchain math
 
 All balance and counter arithmetic uses `checked_*` operations and returns `FundraiserError::MathOverflow` on overflow.

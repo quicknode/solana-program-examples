@@ -15,7 +15,9 @@ pub enum TransferSolError {
 
 /// Accounts for transferring SOL by directly manipulating lamports.
 /// The `constraints(...)` check enforces that the payer is owned by this
-/// program, mirroring the Anchor twin's `owner = crate::ID` constraint.
+/// program, mirroring the Anchor twin's `owner = crate::ID` constraint. The
+/// payer must also sign: the program can take lamports from any account it
+/// owns, so without a signature anyone could move SOL out of all of them.
 #[derive(Accounts)]
 pub struct TransferSolWithProgramAccountConstraints {
     #[account(
@@ -23,7 +25,7 @@ pub struct TransferSolWithProgramAccountConstraints {
         constraints(payer.to_account_view().owner() == &crate::ID)
             @ TransferSolError::PayerNotOwnedByProgram
     )]
-    pub payer: UncheckedAccount,
+    pub payer: Signer,
 
     #[account(mut)]
     pub recipient: UncheckedAccount,

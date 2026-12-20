@@ -188,6 +188,14 @@ pub struct TransferHookAccountConstraints {
 pub fn handle_transfer_hook(
     accounts: &mut TransferHookAccountConstraints,
 ) -> Result<(), ProgramError> {
+    // Fail unless the Token Extensions program is running this hook for a
+    // transfer out of `source_token`.
+    check_is_transferring(
+        accounts.source_token.to_account_view(),
+        accounts.mint.to_account_view().address(),
+        accounts.owner.to_account_view().address(),
+    )?;
+
     // The counter is the `counter` account of the wallet sending the tokens.
     // The hook writes to it, so any other account of this program passed
     // here, such as a mint's ExtraAccountMetaList, would have its bytes
@@ -226,4 +234,76 @@ pub fn handle_transfer_hook(
 
     log("Transfer hook: per-owner counter incremented");
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Only the Token Extensions program, during a transfer, may run the hook
+// ---------------------------------------------------------------------------
+
+/// Errors with the same codes as the Anchor versions of this program.
+#[error_code]
+pub enum TransferError {
+    /// The source token account is not in the middle of a transfer.
+    IsNotCurrentlyTransferring = 6001,
+}
+
+/// The Token Extensions program, which owns every token account it runs this
+/// hook for.
+const TOKEN_EXTENSIONS_PROGRAM_ID: Address =
+    address!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+
+/// Layout of a Token Extensions token account: the mint's address, the
+/// owner's address, and the rest of the 165 base bytes; one byte saying the
+/// account is a token account; then the extensions, each a 2-byte type, a
+/// 2-byte length and its data.
+const TOKEN_ACCOUNT_MINT_END: usize = 32;
+const TOKEN_ACCOUNT_OWNER_END: usize = 64;
+const TOKEN_ACCOUNT_BASE_LENGTH: usize = 165;
+const ACCOUNT_TYPE_TOKEN_ACCOUNT: u8 = 2;
+const EXTENSION_HEADER_LENGTH: usize = 4;
+/// The extension every account of a token with a transfer hook carries. Its
+/// one byte is 1 only while the Token Extensions program is moving tokens out
+/// of or into the account.
+const TRANSFER_HOOK_ACCOUNT_EXTENSION: u16 = 15;
+
+/// Fail unless `source_token` is a token account of `mint`, owned by `owner`,
+/// that the Token Extensions program is transferring from right now.
+///
+/// Anyone can send this program a transfer hook instruction. Without this
+/// check a direct call would be counted as a transfer that never happened.
+fn check_is_transferring(
+    source_token: &AccountView,
+    mint: &Address,
+    owner: &Address,
+) -> Result<(), ProgramError> {
+    if !source_token.owned_by(&TOKEN_EXTENSIONS_PROGRAM_ID) {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let data = source_token.try_borrow()?;
+    if data.len() <= TOKEN_ACCOUNT_BASE_LENGTH
+        || data[TOKEN_ACCOUNT_BASE_LENGTH] != ACCOUNT_TYPE_TOKEN_ACCOUNT
+        || &data[..TOKEN_ACCOUNT_MINT_END] != mint.as_ref()
+        || &data[TOKEN_ACCOUNT_MINT_END..TOKEN_ACCOUNT_OWNER_END] != owner.as_ref()
+    {
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    let mut offset = TOKEN_ACCOUNT_BASE_LENGTH + 1;
+    while offset + EXTENSION_HEADER_LENGTH <= data.len() {
+        let extension_type = u16::from_le_bytes([data[offset], data[offset + 1]]);
+        let length = u16::from_le_bytes([data[offset + 2], data[offset + 3]]) as usize;
+        let start = offset + EXTENSION_HEADER_LENGTH;
+        if start + length > data.len() {
+            break;
+        }
+        if extension_type == TRANSFER_HOOK_ACCOUNT_EXTENSION {
+            if length >= 1 && data[start] == 1 {
+                return Ok(());
+            }
+            break;
+        }
+        offset = start + length;
+    }
+
+    Err(TransferError::IsNotCurrentlyTransferring.into())
 }

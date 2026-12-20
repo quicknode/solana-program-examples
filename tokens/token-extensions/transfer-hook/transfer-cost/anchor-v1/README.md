@@ -29,6 +29,17 @@ The second check matters because the flag does not say which hook is being calle
 another mint's hook program could call this one during its own transfer and charge a wallet that
 never sent this token.
 
+## One counter per token
+
+Each token that uses this hook has its own counter account, at the address derived from the seeds
+`"counter"` and the token's mint address. Setting up the hook accounts for a token creates that
+token's counter, and the hook adds to it on each transfer of that token. Any number of tokens can
+use one deployed copy of the program, and a transfer of one token does not change another token's
+count.
+
+The count is a `u64`, so it cannot fill up in practice. The hook fails if adding one would overflow
+the count, so a count that could fill up would stop every transfer of the token.
+
 ## Setup
 
 From this directory (`tokens/token-extensions/transfer-hook/transfer-cost/anchor/`):

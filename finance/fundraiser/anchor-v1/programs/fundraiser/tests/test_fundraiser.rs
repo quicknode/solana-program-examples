@@ -530,6 +530,165 @@ fn test_initialize_below_minimum_target_fails() {
     );
 }
 
+/// The Token Extensions Program.
+fn token_extensions_program_id() -> Pubkey {
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        .parse()
+        .unwrap()
+}
+
+/// Writes a token made with the Token Extensions Program into the test
+/// validator and returns its address. With `transfer_fee_basis_points` set,
+/// the token has the transfer fee extension charging that fee; with `None` it
+/// has no extensions.
+///
+/// The account is laid out as the token program stores it: the 82-byte base
+/// (mint authority, supply, decimals, initialized flag, no freeze authority),
+/// padding up to 165 bytes, one account-type byte (1 = mint), then the
+/// extension as a 2-byte type (1 = transfer fee config), a 2-byte length (108)
+/// and the config: two empty authorities, the withheld amount, and the older
+/// and newer fee, each an epoch, a maximum fee and the fee in basis points.
+fn add_token_extensions_mint(
+    svm: &mut LiteSVM,
+    funded_account: &Pubkey,
+    mint_authority: &Pubkey,
+    decimals: u8,
+    transfer_fee_basis_points: Option<u16>,
+) -> Pubkey {
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(mint_authority.as_ref());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(decimals);
+    data.push(1);
+    data.extend_from_slice(&[0u8; 36]);
+    if let Some(basis_points) = transfer_fee_basis_points {
+        data.resize(165, 0);
+        data.push(1);
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&108u16.to_le_bytes());
+        data.extend_from_slice(&[0u8; 72]);
+        for _ in 0..2 {
+            data.extend_from_slice(&0u64.to_le_bytes());
+            data.extend_from_slice(&u64::MAX.to_le_bytes());
+            data.extend_from_slice(&basis_points.to_le_bytes());
+        }
+    }
+    let mint = Keypair::new().pubkey();
+    write_token_extensions_account(svm, funded_account, mint, data);
+    mint
+}
+
+/// Stores `data` at `address` as an account the Token Extensions Program
+/// owns. `funded_account` is any existing wallet: its account is copied so
+/// the new one starts with enough SOL to be rent exempt.
+fn write_token_extensions_account(
+    svm: &mut LiteSVM,
+    funded_account: &Pubkey,
+    address: Pubkey,
+    data: Vec<u8>,
+) {
+    let mut account = svm
+        .get_account(funded_account)
+        .expect("funded account exists");
+    account.data = data;
+    account.owner = token_extensions_program_id();
+    account.executable = false;
+    svm.set_account(address, account).unwrap();
+}
+
+/// Tries to start a fundraiser that raises a Token Extensions token, which
+/// charges `transfer_fee_basis_points` on every transfer when that is set.
+/// The Token Extensions Program is passed as `token_program`, and the vault
+/// is the fundraiser's associated token account under that program.
+fn initialize_fundraiser_for_token_extensions_token(
+    transfer_fee_basis_points: Option<u16>,
+) -> (FundraiserSetup, Result<(), String>) {
+    let mut setup = full_setup();
+    let payer = setup.payer.pubkey();
+    setup.mint = add_token_extensions_mint(
+        &mut setup.svm,
+        &payer,
+        &payer,
+        MINT_DECIMALS,
+        transfer_fee_basis_points,
+    );
+    let (vault, _bump) = Pubkey::find_program_address(
+        &[
+            setup.fundraiser_pda.as_ref(),
+            token_extensions_program_id().as_ref(),
+            setup.mint.as_ref(),
+        ],
+        &ata_program_id(),
+    );
+    setup.vault = vault;
+
+    let initialize_instruction = Instruction::new_with_bytes(
+        setup.program_id,
+        &fundraiser::instruction::InitializeFundraiser {
+            amount: AMOUNT_TO_RAISE,
+            duration: DURATION_DAYS,
+        }
+        .data(),
+        fundraiser::accounts::InitializeFundraiserAccountConstraints {
+            maker: setup.maker.pubkey(),
+            mint_to_raise: setup.mint,
+            fundraiser: setup.fundraiser_pda,
+            vault: setup.vault,
+            system_program: system_program::id(),
+            token_program: token_extensions_program_id(),
+            associated_token_program: ata_program_id(),
+        }
+        .to_account_metas(None),
+    );
+    let result = send_transaction_from_instructions(
+        &mut setup.svm,
+        vec![initialize_instruction],
+        &[&setup.maker],
+        &setup.maker.pubkey(),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|error| format!("{error:?}"));
+    (setup, result)
+}
+
+/// A token with the transfer fee extension keeps part of every transfer, so
+/// the vault would receive less than the fundraiser records. With a 1% fee,
+/// two contributions of 10,000,000 minor units would put 19,800,000 in the
+/// vault while the fundraiser records 20,000,000. If the raise then fails,
+/// the first refund of 10,000,000 leaves 9,800,000 in the vault and the
+/// second contributor cannot be refunded. The fundraiser refuses the token
+/// when it is created.
+#[test]
+fn test_initialize_fundraiser_refuses_a_token_with_a_transfer_fee() {
+    let (setup, result) = initialize_fundraiser_for_token_extensions_token(Some(100));
+    assert_error(result, FundraiserError::TransferFeeNotSupported);
+    assert!(
+        setup.svm.get_account(&setup.fundraiser_pda).is_none(),
+        "the fundraiser was created"
+    );
+    assert!(
+        setup.svm.get_account(&setup.vault).is_none(),
+        "the vault was created"
+    );
+}
+
+/// A Token Extensions token without the transfer fee extension is accepted:
+/// the vault receives what contributors send.
+#[test]
+fn test_initialize_fundraiser_accepts_a_token_extensions_token_without_a_transfer_fee() {
+    let (setup, result) = initialize_fundraiser_for_token_extensions_token(None);
+    result.expect("a fundraiser starts for a Token Extensions token with no transfer fee");
+
+    let fundraiser_state = read_fundraiser_state(&setup.svm, &setup.fundraiser_pda);
+    assert_eq!(fundraiser_state.amount_to_raise, AMOUNT_TO_RAISE);
+    assert_eq!(
+        get_token_account_balance(&setup.svm, &setup.vault).unwrap(),
+        0
+    );
+}
+
 #[test]
 fn test_contribute_inside_window_succeeds() {
     let mut setup = full_setup();

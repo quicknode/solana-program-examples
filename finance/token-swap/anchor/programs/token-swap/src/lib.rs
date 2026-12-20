@@ -5,6 +5,7 @@ pub mod errors;
 pub mod instructions;
 mod liquidity;
 mod state;
+mod transfer_fee;
 
 // The `#[derive(Accounts)]` client modules are generated beside their structs,
 // and `#[program]` resolves them at `super::`, the crate root. Re-exporting

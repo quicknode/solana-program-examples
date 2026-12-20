@@ -100,11 +100,11 @@ An [in-kind distribution](https://www.investopedia.com/terms/i/in-kind.asp) retu
 
 ### Alice deposits, and her money is deployed at once
 
-`deposit(usdc_amount, minimum_shares)`, with each asset's `[asset_config, vault, mint, rate, price_feed]` passed as remaining accounts, plus the router accounts. The handler requires the fund to be fully allocated, values every asset's recorded holding for NAV (first deposit is 1:1), mints shares to Alice, then deploys her USDC across the basket at its target weights through the router, each leg under an oracle slippage floor. With the weights at 40/60, a 900 USDC deposit lands as 1.44 TSLAx and 3.0 NVDAx with no idle USDC.
+`deposit(usdc_amount, minimum_shares)`, with each asset's `[asset_config, vault, mint, rate, price_feed]` passed as remaining accounts, plus the router accounts. The handler requires the fund to be fully allocated, values every asset's recorded holding for NAV, deploys her USDC across the basket at its target weights through the router, each leg under an oracle slippage floor, then mints her shares. The first deposit is priced 1:1 on the USDC sent. A later deposit is priced on the value it added to the fund: the assets its swaps bought, valued at the oracle price, plus any USDC no swap spent. With the weights at 40/60, a 900 USDC deposit lands as 1.44 TSLAx and 3.0 NVDAx with no idle USDC.
 
 ### Bob deposits at the current share price
 
-Same as Alice's deposit. Because shares are priced at NAV, Bob pays the current per-share value and does not dilute Alice's gain; his USDC is deployed at the target weights too.
+Same as Alice's deposit. Because shares are priced at NAV, Bob pays the current per-share value and does not dilute Alice's gain; his USDC is deployed at the target weights too. If his swaps deliver less than the oracle price says (they may, by up to `max_slippage_bps`), he is minted shares for the value the fund received, so the loss is his and Alice's shares keep their value. His `minimum_shares` is checked against that final share count.
 
 ### Anyone rebalances
 
@@ -176,7 +176,7 @@ A manager creates a fund with `initialize_fund`, registers curator-approved asse
 
 ### How are share prices calculated?
 
-Shares are priced at the fund's net asset value: the total value of its recorded holdings at current prices divided by shares outstanding. A later depositor pays the current share price rather than diluting earlier ones. Tokens transferred straight into a vault are not part of the recorded holdings, so they cannot move the share price, and a deposit that would mint no shares is refused.
+Shares are priced at the fund's net asset value: the total value of its recorded holdings at current prices divided by shares outstanding. A later depositor pays the current share price rather than diluting earlier ones, and is minted shares for the value their deposit added to the fund after its swaps, not for the USDC they sent, so a depositor's slippage is not shared with the other holders. Tokens transferred straight into a vault are not part of the recorded holdings, so they cannot move the share price, and a deposit that would mint no shares is refused.
 
 ### How does the manager operate the fund?
 
