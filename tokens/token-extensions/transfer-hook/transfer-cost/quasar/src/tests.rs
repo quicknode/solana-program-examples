@@ -1,5 +1,10 @@
 use {
-    crate::cpi::{InitializeExtraAccountMetaListInstruction, TransferHookInstruction},
+    crate::{
+        cpi::{InitializeExtraAccountMetaListInstruction, TransferHookInstruction},
+        errors::TransferError,
+        state::{Counter, DelegatePda, ExtraAccountMetaListPda},
+    },
+    quasar_lang::prelude::QuasarError,
     quasar_test::prelude::*,
     spl_discriminator::{ArrayDiscriminator, SplDiscriminate},
     spl_tlv_account_resolution::{
@@ -14,232 +19,273 @@ const MINT: Pubkey = Pubkey::new_from_array([2; 32]);
 /// Bob sends the token and pays the fee. Alice receives the token.
 const BOB: Pubkey = Pubkey::new_from_array([3; 32]);
 const ALICE: Pubkey = Pubkey::new_from_array([4; 32]);
+const SECOND_MINT: Pubkey = Pubkey::new_from_array([5; 32]);
+const MALLORYS_HOOK_PROGRAM: Pubkey = Pubkey::new_from_array([6; 32]);
+/// A Classic Token Program mint that is not wrapped SOL.
+const OTHER_FEE_MINT: Pubkey = Pubkey::new_from_array([7; 32]);
 
 /// Wrapped SOL, the token the fee is charged in.
 const WSOL_MINT: Pubkey = Pubkey::from_str_const("So11111111111111111111111111111111111111112");
+const WSOL_DECIMALS: u8 = 9;
 
 const DECIMALS: u8 = 2;
 /// What Bob holds of the token before any transfer.
 const BOB_TOKENS: u64 = 1_000;
 /// What Bob holds of wrapped SOL, and how much of it he has approved the
-/// hook's delegate to spend, as every holder of the token must.
+/// delegate PDA to spend.
 const BOB_WSOL: u64 = 5_000_000;
-const BOB_FEE_ALLOWANCE: u64 = 1_000_000;
+const BOB_FEE_ALLOWANCE: u64 = 300;
 
-/// `TokenError::OwnerMismatch`: the Token Program refuses a transfer signed
-/// by an account that is neither the owner nor an approved delegate.
+/// The Classic Token Program's `TokenError::InsufficientFunds`, which it
+/// also returns when a delegate tries to move more than it was approved for.
+const TOKEN_INSUFFICIENT_FUNDS: ProgramError = ProgramError::Custom(1);
+/// The Classic Token Program's `TokenError::OwnerMismatch`: the signer of a
+/// transfer is neither the owner of the source nor its approved delegate.
 const TOKEN_OWNER_MISMATCH: ProgramError = ProgramError::Custom(4);
 
-fn program_id() -> Pubkey {
-    crate::ID
+/// Offsets of fields in the 165 base bytes of a token account, which both
+/// token programs share.
+const TOKEN_ACCOUNT_BASE_LENGTH: usize = 165;
+const OWNER_START: usize = 32;
+const AMOUNT_START: usize = 64;
+const DELEGATE_OPTION_START: usize = 72;
+const DELEGATE_START: usize = 76;
+const STATE_OFFSET: usize = 108;
+const DELEGATED_AMOUNT_START: usize = 121;
+const STATE_INITIALIZED: u8 = 1;
+/// The 4-byte tag of an optional field that is present.
+const OPTION_SOME: [u8; 4] = 1u32.to_le_bytes();
+
+/// Offsets of fields in the 82 bytes of a mint.
+const MINT_AUTHORITY_START: usize = 4;
+const SUPPLY_START: usize = 36;
+const DECIMALS_OFFSET: usize = 44;
+const IS_INITIALIZED_OFFSET: usize = 45;
+
+/// What follows the base bytes of a Token Extensions Program account: a byte
+/// that says whether it is a mint or a token account, then the extensions,
+/// each a 2-byte type, a 2-byte length and its data.
+const ACCOUNT_TYPE_MINT: u8 = 1;
+const ACCOUNT_TYPE_TOKEN_ACCOUNT: u8 = 2;
+/// `TransferHook`: type 14, 64 bytes of data.
+const TRANSFER_HOOK_EXTENSION_HEADER: [u8; 4] = [14, 0, 64, 0];
+/// `TransferHookAccount`: type 15, 1 byte of data.
+const TRANSFER_HOOK_ACCOUNT_EXTENSION_HEADER: [u8; 4] = [15, 0, 1, 0];
+
+/// Index of the counter in the hook call, after the 5 accounts every hook is
+/// passed and the 6 entries of the list that come before it.
+const COUNTER_ACCOUNT_INDEX: usize = 11;
+
+const LAMPORTS_FOR_RENT: u64 = 1_000_000_000;
+
+fn meta_list(test: &Test, mint: Pubkey) -> Pubkey {
+    test.derive_pda(ExtraAccountMetaListPda::seeds(&mint))
 }
 
-fn pda(seeds: &[&[u8]]) -> Pubkey {
-    Pubkey::find_program_address(seeds, &program_id()).0
+fn counter(test: &Test, mint: Pubkey) -> Pubkey {
+    test.derive_pda(Counter::seeds(&mint))
 }
 
-fn meta_list(mint: Pubkey) -> Pubkey {
-    pda(&[b"extra-account-metas", mint.as_ref()])
+fn delegate(test: &Test) -> Pubkey {
+    test.derive_pda(DelegatePda::seeds())
 }
 
-/// Each token has its own counter.
-fn counter(mint: Pubkey) -> Pubkey {
-    pda(&[b"counter", mint.as_ref()])
+/// A wallet's token account for `mint`. Any address will do for a Token
+/// Extensions Program token account, so derive one per wallet and mint.
+fn token_account(test: &Test, wallet: Pubkey, mint: Pubkey) -> Pubkey {
+    let seeds: &[&[u8]] = &[b"test-token-account", wallet.as_ref(), mint.as_ref()];
+    Pubkey::find_program_address(seeds, &test.program_id()).0
 }
 
-/// The account the hook signs as to collect the fee.
-fn delegate() -> Pubkey {
-    pda(&[b"delegate"])
+/// A wallet's token account for the fee token `fee_mint`: its associated
+/// token account, which is where the ExtraAccountMetaList points for wrapped
+/// SOL.
+fn fee_token_account(test: &Test, wallet: Pubkey, fee_mint: Pubkey) -> Pubkey {
+    test.derive_ata(wallet, fee_mint, TokenProgram::Legacy)
 }
 
-/// A wallet's wrapped SOL token account: its associated token account.
-fn wsol_token_account(wallet: Pubkey) -> Pubkey {
-    Pubkey::find_program_address(
-        &[
-            wallet.as_ref(),
-            SPL_TOKEN_PROGRAM_ID.as_ref(),
-            WSOL_MINT.as_ref(),
-        ],
-        &SPL_ASSOCIATED_TOKEN_PROGRAM_ID,
-    )
-    .0
-}
-
-/// A wallet's token account for `mint`. Any address will do, so derive one
-/// that differs per wallet and mint.
-fn token_account(wallet: Pubkey, mint: Pubkey) -> Pubkey {
-    pda(&[b"test-token-account", wallet.as_ref(), mint.as_ref()])
-}
-
-/// Install a Token Extensions mint whose transfer hook is `hook_program`.
+/// Install a Token Extensions Program mint whose transfer hook is
+/// `hook_program`. The Token Extensions Program creates such a mint; the
+/// program under test never does.
 fn add_mint(test: &mut Test, mint: Pubkey, hook_program: Pubkey) {
-    // The 82 bytes of a mint, padded to the 165 bytes of a token account.
-    let mut data = vec![0u8; 165];
-    data[0..4].copy_from_slice(&1u32.to_le_bytes()); // has a mint authority
-    data[4..36].copy_from_slice(PAYER.as_ref());
-    data[36..44].copy_from_slice(&(BOB_TOKENS).to_le_bytes()); // supply
-    data[44] = DECIMALS;
-    data[45] = 1; // initialized
-    data.push(1); // account type: mint
-                  // TransferHook extension: type 14, length 64, the address that may
-                  // change the hook (none), then the hook program.
-    data.extend_from_slice(&[14, 0, 64, 0]);
+    // A mint with extensions is padded to the base length of a token account.
+    let mut data = vec![0u8; TOKEN_ACCOUNT_BASE_LENGTH];
+    data[..MINT_AUTHORITY_START].copy_from_slice(&OPTION_SOME);
+    data[MINT_AUTHORITY_START..SUPPLY_START].copy_from_slice(PAYER.as_ref());
+    data[SUPPLY_START..DECIMALS_OFFSET].copy_from_slice(&BOB_TOKENS.to_le_bytes());
+    data[DECIMALS_OFFSET] = DECIMALS;
+    data[IS_INITIALIZED_OFFSET] = true as u8;
+    data.push(ACCOUNT_TYPE_MINT);
+    data.extend_from_slice(&TRANSFER_HOOK_EXTENSION_HEADER);
+    // No address may change the hook program.
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(hook_program.as_ref());
     test.set_account(Account::new(
         mint,
         SPL_TOKEN_2022_PROGRAM_ID,
-        1_000_000_000,
+        LAMPORTS_FOR_RENT,
         data,
     ));
 }
 
-/// Install `wallet`'s Token Extensions token account for `mint`.
-/// `transferring` is the flag the Token Extensions program sets on the
+/// Install `wallet`'s Token Extensions Program token account for `mint`.
+/// `is_transferring` is the flag the Token Extensions Program sets on the
 /// source and destination for the length of its call into the hook.
 fn add_token_account(
     test: &mut Test,
     wallet: Pubkey,
     mint: Pubkey,
     amount: u64,
-    transferring: bool,
+    is_transferring: bool,
 ) {
-    // 165 base bytes: mint, owner, amount, delegate, state, and the rest.
-    let mut data = vec![0u8; 165];
-    data[..32].copy_from_slice(mint.as_ref());
-    data[32..64].copy_from_slice(wallet.as_ref());
-    data[64..72].copy_from_slice(&amount.to_le_bytes());
-    data[108] = 1; // state: initialized
-    data.push(2); // account type: token account
-                  // TransferHookAccount extension: type 15, length 1, the flag.
-    data.extend_from_slice(&[15, 0, 1, 0, transferring as u8]);
+    let mut data = vec![0u8; TOKEN_ACCOUNT_BASE_LENGTH];
+    data[..OWNER_START].copy_from_slice(mint.as_ref());
+    data[OWNER_START..AMOUNT_START].copy_from_slice(wallet.as_ref());
+    data[AMOUNT_START..DELEGATE_OPTION_START].copy_from_slice(&amount.to_le_bytes());
+    data[STATE_OFFSET] = STATE_INITIALIZED;
+    data.push(ACCOUNT_TYPE_TOKEN_ACCOUNT);
+    data.extend_from_slice(&TRANSFER_HOOK_ACCOUNT_EXTENSION_HEADER);
+    data.push(is_transferring as u8);
     test.set_account(Account::new(
-        token_account(wallet, mint),
+        token_account(test, wallet, mint),
         SPL_TOKEN_2022_PROGRAM_ID,
-        1_000_000_000,
+        LAMPORTS_FOR_RENT,
         data,
     ));
 }
 
-/// Install `wallet`'s wrapped SOL token account, holding `amount`, with the
-/// hook's delegate approved to spend `allowance` of it.
-fn add_wsol_token_account(test: &mut Test, wallet: Pubkey, amount: u64, allowance: u64) {
-    let mut data = vec![0u8; 165];
-    data[..32].copy_from_slice(WSOL_MINT.as_ref());
-    data[32..64].copy_from_slice(wallet.as_ref());
-    data[64..72].copy_from_slice(&amount.to_le_bytes());
+/// Install `wallet`'s token account for the fee token, holding `amount`,
+/// with the delegate PDA approved to spend `allowance` of it.
+fn add_fee_token_account(
+    test: &mut Test,
+    wallet: Pubkey,
+    fee_mint: Pubkey,
+    amount: u64,
+    allowance: u64,
+) {
+    let mut data = vec![0u8; TOKEN_ACCOUNT_BASE_LENGTH];
+    data[..OWNER_START].copy_from_slice(fee_mint.as_ref());
+    data[OWNER_START..AMOUNT_START].copy_from_slice(wallet.as_ref());
+    data[AMOUNT_START..DELEGATE_OPTION_START].copy_from_slice(&amount.to_le_bytes());
     if allowance > 0 {
-        data[72..76].copy_from_slice(&1u32.to_le_bytes()); // has a delegate
-        data[76..108].copy_from_slice(delegate().as_ref());
-        data[121..129].copy_from_slice(&allowance.to_le_bytes());
+        data[DELEGATE_OPTION_START..DELEGATE_START].copy_from_slice(&OPTION_SOME);
+        data[DELEGATE_START..STATE_OFFSET].copy_from_slice(delegate(test).as_ref());
+        data[DELEGATED_AMOUNT_START..DELEGATED_AMOUNT_START + 8]
+            .copy_from_slice(&allowance.to_le_bytes());
     }
-    data[108] = 1; // state: initialized
+    data[STATE_OFFSET] = STATE_INITIALIZED;
     test.set_account(Account::new(
-        wsol_token_account(wallet),
+        fee_token_account(test, wallet, fee_mint),
         SPL_TOKEN_PROGRAM_ID,
-        1_000_000_000,
+        LAMPORTS_FOR_RENT,
         data,
     ));
 }
 
-fn initialize(mint: Pubkey) -> InitializeExtraAccountMetaListInstruction {
-    InitializeExtraAccountMetaListInstruction {
-        payer: PAYER,
-        extra_account_meta_list: meta_list(mint),
-        mint,
-        counter_account: counter(mint),
-    }
+/// Install the fee token `fee_mint`, Bob's account of it holding `BOB_WSOL`
+/// with the delegate PDA approved for `bob_allowance`, and the delegate's
+/// account of it, which collects the fees.
+fn add_fee_token(test: &mut Test, fee_mint: Pubkey, bob_allowance: u64) {
+    test.add(Mint::new(PAYER).at(fee_mint).decimals(WSOL_DECIMALS));
+    add_fee_token_account(test, BOB, fee_mint, BOB_WSOL, bob_allowance);
+    let delegate = delegate(test);
+    add_fee_token_account(test, delegate, fee_mint, 0, 0);
 }
 
 /// Everything a transfer of `mint` from Bob to Alice needs: the mint, with
-/// `hook_program` as its transfer hook; a token account each; the mint's
-/// ExtraAccountMetaList and counter; wrapped SOL, with Bob's account holding
-/// `BOB_WSOL` and the delegate approved for `bob_allowance`; and the
-/// delegate's wrapped SOL account, which collects the fees.
+/// `hook_program` as its transfer hook; a token account each; wrapped SOL
+/// accounts, with the delegate PDA approved for `bob_allowance` of Bob's;
+/// and the mint's ExtraAccountMetaList and counter, which the program's
+/// `initialize_extra_account_meta_list` creates.
 ///
-/// `transferring` puts both token accounts in the state they are in while
-/// the Token Extensions program is calling the hook.
+/// `is_transferring` puts both token accounts in the state they are in while
+/// the Token Extensions Program is calling the hook.
 fn setup(
     test: &mut Test,
     mint: Pubkey,
     hook_program: Pubkey,
     bob_allowance: u64,
-    transferring: bool,
+    is_transferring: bool,
 ) {
     test.add(Wallet::new().at(PAYER));
     test.add(Wallet::new().at(BOB));
     add_mint(test, mint, hook_program);
-    add_token_account(test, BOB, mint, BOB_TOKENS, transferring);
-    add_token_account(test, ALICE, mint, 0, transferring);
-    test.add(Mint::new(PAYER).at(WSOL_MINT).decimals(9));
-    add_wsol_token_account(test, BOB, BOB_WSOL, bob_allowance);
-    add_wsol_token_account(test, delegate(), 0, 0);
-    // Anyone can set up the hook accounts for a mint.
-    test.send(initialize(mint)).succeeds();
+    add_token_account(test, BOB, mint, BOB_TOKENS, is_transferring);
+    add_token_account(test, ALICE, mint, 0, is_transferring);
+    add_fee_token(test, WSOL_MINT, bob_allowance);
+    test.send(InitializeExtraAccountMetaListInstruction { payer: PAYER, mint })
+        .succeeds();
 }
 
-/// The call the Token Extensions program makes into the hook when Bob sends
-/// `amount` of `mint` to Alice.
-fn hook_call(mint: Pubkey, amount: u64) -> TransferHookInstruction {
+/// The call the Token Extensions Program makes into the hook when Bob sends
+/// `amount` of `mint` to Alice. The instruction derives the list, the
+/// delegate and the counter from their seeds.
+fn hook_call(test: &Test, mint: Pubkey, fee_mint: Pubkey, amount: u64) -> TransferHookInstruction {
     TransferHookInstruction {
-        source_token: token_account(BOB, mint),
+        source_token: token_account(test, BOB, mint),
         mint,
-        destination_token: token_account(ALICE, mint),
+        destination_token: token_account(test, ALICE, mint),
         owner: BOB,
-        extra_account_meta_list: meta_list(mint),
-        wsol_mint: WSOL_MINT,
-        // The instruction works out the delegate's address from its seeds.
-        delegate_wsol_token_account: wsol_token_account(delegate()),
-        sender_wsol_token_account: wsol_token_account(BOB),
-        counter_account: counter(mint),
+        wsol_mint: fee_mint,
+        delegate_wsol_token_account: fee_token_account(test, delegate(test), fee_mint),
+        sender_wsol_token_account: fee_token_account(test, BOB, fee_mint),
         amount,
     }
 }
 
-/// Bob's instruction to the Token Extensions program: send `amount` of
+/// Bob's instruction to the Token Extensions Program: send `amount` of
 /// `MINT` to Alice. After the four accounts of the transfer come the
 /// accounts the mint's ExtraAccountMetaList names, the hook program and the
-/// list itself. The Token Extensions program works out from the list which
-/// accounts the hook needs, and fails if any is missing.
-fn transfer(amount: u64) -> Instruction {
-    let mut data = vec![12]; // TransferChecked
+/// list. The Token Extensions Program works out from the list which accounts
+/// the hook needs, and fails if any is missing.
+fn transfer(test: &Test, amount: u64) -> Instruction {
+    const TRANSFER_CHECKED: u8 = 12;
+    let mut data = vec![TRANSFER_CHECKED];
     data.extend_from_slice(&amount.to_le_bytes());
     data.push(DECIMALS);
+    let delegate = delegate(test);
     Instruction {
         program_id: SPL_TOKEN_2022_PROGRAM_ID,
         accounts: vec![
-            AccountMeta::new(token_account(BOB, MINT), false),
+            AccountMeta::new(token_account(test, BOB, MINT), false),
             AccountMeta::new_readonly(MINT, false),
-            AccountMeta::new(token_account(ALICE, MINT), false),
+            AccountMeta::new(token_account(test, ALICE, MINT), false),
             AccountMeta::new_readonly(BOB, true),
             AccountMeta::new_readonly(WSOL_MINT, false),
             AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
             AccountMeta::new_readonly(SPL_ASSOCIATED_TOKEN_PROGRAM_ID, false),
-            AccountMeta::new(delegate(), false),
-            AccountMeta::new(wsol_token_account(delegate()), false),
-            AccountMeta::new(wsol_token_account(BOB), false),
-            AccountMeta::new(counter(MINT), false),
-            AccountMeta::new_readonly(program_id(), false),
-            AccountMeta::new_readonly(meta_list(MINT), false),
+            AccountMeta::new(delegate, false),
+            AccountMeta::new(fee_token_account(test, delegate, WSOL_MINT), false),
+            AccountMeta::new(fee_token_account(test, BOB, WSOL_MINT), false),
+            AccountMeta::new(counter(test, MINT), false),
+            AccountMeta::new_readonly(test.program_id(), false),
+            AccountMeta::new_readonly(meta_list(test, MINT), false),
         ],
         data,
     }
 }
 
-/// The amount a token account holds, which follows its mint and owner.
+/// The amount a token account of either token program holds.
 /// `Test::tokens` cannot read a token account that has extensions.
 fn tokens(test: &Test, address: Pubkey) -> u64 {
     let data = test.account(address).expect("token account missing").data;
-    u64::from_le_bytes(data[64..72].try_into().unwrap())
+    let amount = &data[AMOUNT_START..DELEGATE_OPTION_START];
+    u64::from_le_bytes(amount.try_into().unwrap())
 }
 
-/// The count follows the counter's 8-byte header, lowest byte first.
+fn bob_wsol(test: &Test) -> u64 {
+    tokens(test, fee_token_account(test, BOB, WSOL_MINT))
+}
+
+fn delegate_wsol(test: &Test) -> u64 {
+    tokens(test, fee_token_account(test, delegate(test), WSOL_MINT))
+}
+
 fn count(test: &Test, mint: Pubkey) -> u64 {
-    let data = test.account(counter(mint)).expect("counter missing").data;
-    u64::from_le_bytes(data[8..16].try_into().unwrap())
+    u64::from(test.read::<Counter>(counter(test, mint)).count)
 }
 
-/// The instruction the Token Extensions program sends a transfer hook. Its
+/// The instruction the Token Extensions Program sends a transfer hook. Its
 /// discriminator is the type of the list's entry in the account.
 struct Execute;
 
@@ -249,7 +295,7 @@ impl SplDiscriminate for Execute {
 }
 
 /// Read an ExtraAccountMetaList account with `spl-tlv-account-resolution`,
-/// the crate the Token Extensions program reads it with during a transfer.
+/// the crate the Token Extensions Program reads it with during a transfer.
 fn decode_extra_account_metas(data: &[u8]) -> Vec<ExtraAccountMeta> {
     assert_eq!(
         Execute::SPL_DISCRIMINATOR,
@@ -267,20 +313,17 @@ fn decode_extra_account_metas(data: &[u8]) -> Vec<ExtraAccountMeta> {
     metas
 }
 
-/// During a transfer the Token Extensions program reads the mint's
-/// ExtraAccountMetaList to work out which accounts to pass the hook. The
-/// list must decode to the seven accounts the Anchor version of this program
-/// stores, in the same order.
+/// The list must decode to the seven accounts the Anchor versions of this
+/// program store, in the same order.
 #[quasar_test]
 fn extra_account_meta_list_decodes_to_the_accounts_the_hook_needs(test: &mut Test) {
-    test.add(Wallet::new().at(PAYER));
-    test.send(initialize(MINT)).succeeds();
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
 
-    let metas = decode_extra_account_metas(&test.account(meta_list(MINT)).unwrap().data);
+    let metas = decode_extra_account_metas(&test.account(meta_list(test, MINT)).unwrap().data);
     assert_eq!(metas.len(), 7);
 
-    // Accounts 5 to 7 are fixed addresses (0): the wrapped SOL mint, the
-    // Token Program and the associated token program. None is written to.
+    // Accounts 5 to 7 are fixed addresses (kind 0), and the hook writes to
+    // none of them.
     let fixed_addresses = [
         WSOL_MINT,
         SPL_TOKEN_PROGRAM_ID,
@@ -299,169 +342,232 @@ fn extra_account_meta_list_decodes_to_the_accounts_the_hook_needs(test: &mut Tes
         bytes: bytes.to_vec(),
     };
     let account = |index| Seed::AccountKey { index };
-    let from_seeds = |seeds: &[Seed]| ExtraAccountMeta::new_with_seeds(seeds, false, true).unwrap();
-    // An account of the program at index 7, the associated token program.
+    let pda_of_hook_program =
+        |seeds: &[Seed]| ExtraAccountMeta::new_with_seeds(seeds, false, true).unwrap();
+    // The associated token program is account 7 of the hook call.
     let associated_token_account = |seeds: &[Seed]| {
         ExtraAccountMeta::new_external_pda_with_seeds(7, seeds, false, true).unwrap()
     };
     let expected = [
         // 8: the delegate
-        from_seeds(&[literal(b"delegate")]),
+        pda_of_hook_program(&[literal(b"delegate")]),
         // 9: the delegate's wrapped SOL token account. Its seeds are the
-        // delegate (8), the Token Program (6) and the wrapped SOL mint (5).
+        // delegate (8), the Classic Token Program (6) and the wrapped SOL
+        // mint (5).
         associated_token_account(&[account(8), account(6), account(5)]),
         // 10: the wrapped SOL token account of the owner (3), who pays
         associated_token_account(&[account(3), account(6), account(5)]),
         // 11: the counter of the mint (1)
-        from_seeds(&[literal(b"counter"), account(1)]),
+        pda_of_hook_program(&[literal(b"counter"), account(1)]),
     ];
     assert_eq!(&metas[3..], &expected);
 }
 
 /// Bob sends Alice 40 of the token with an ordinary instruction to the Token
-/// Extensions program. That program reads the mint's ExtraAccountMetaList,
-/// finds the hook's accounts from it and calls the hook, which takes the fee
-/// from Bob's wrapped SOL and counts the transfer.
+/// Extensions Program. That program reads the mint's ExtraAccountMetaList,
+/// finds the hook's accounts from it and calls `transfer_hook`, which takes
+/// the fee from Bob's wrapped SOL and counts the transfer.
 #[quasar_test]
 fn a_transfer_charges_the_sender_in_wrapped_sol(test: &mut Test) {
-    setup(test, MINT, program_id(), BOB_FEE_ALLOWANCE, false);
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
 
-    test.send(transfer(40)).succeeds();
+    test.send(transfer(test, 40)).succeeds();
 
-    assert_eq!(tokens(test, token_account(BOB, MINT)), BOB_TOKENS - 40);
-    assert_eq!(tokens(test, token_account(ALICE, MINT)), 40);
-    // The fee is the amount transferred, in lamports of wrapped SOL.
-    assert_eq!(tokens(test, wsol_token_account(BOB)), BOB_WSOL - 40);
-    assert_eq!(tokens(test, wsol_token_account(delegate())), 40);
+    assert_eq!(
+        tokens(test, token_account(test, BOB, MINT)),
+        BOB_TOKENS - 40
+    );
+    assert_eq!(tokens(test, token_account(test, ALICE, MINT)), 40);
+    // The fee is one lamport of wrapped SOL for each minor unit transferred.
+    assert_eq!(bob_wsol(test), BOB_WSOL - 40);
+    assert_eq!(delegate_wsol(test), 40);
     assert_eq!(count(test, MINT), 1);
 }
 
-/// Bob has not approved the delegate to spend his wrapped SOL, so the hook
-/// cannot collect the fee, and the transfer of the token fails with it.
+/// The fee of a transfer may use up everything Bob approved the delegate PDA
+/// to spend, and no more than that.
+#[quasar_test]
+fn a_transfer_fails_when_its_fee_is_more_than_the_sender_approved(test: &mut Test) {
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
+
+    test.send(transfer(test, BOB_FEE_ALLOWANCE + 1))
+        .fails(TOKEN_INSUFFICIENT_FUNDS);
+    assert_eq!(tokens(test, token_account(test, BOB, MINT)), BOB_TOKENS);
+    assert_eq!(bob_wsol(test), BOB_WSOL);
+    assert_eq!(count(test, MINT), 0);
+
+    test.send(transfer(test, BOB_FEE_ALLOWANCE)).succeeds();
+    assert_eq!(
+        tokens(test, token_account(test, ALICE, MINT)),
+        BOB_FEE_ALLOWANCE
+    );
+    assert_eq!(delegate_wsol(test), BOB_FEE_ALLOWANCE);
+}
+
+/// Bob has not approved the delegate PDA to spend his wrapped SOL, so the
+/// hook cannot collect the fee, and the transfer of the token fails with it.
 #[quasar_test]
 fn a_transfer_fails_when_the_sender_has_not_approved_the_delegate(test: &mut Test) {
-    setup(test, MINT, program_id(), 0, false);
+    setup(test, MINT, test.program_id(), 0, false);
 
-    test.send(transfer(40)).fails(TOKEN_OWNER_MISMATCH);
+    test.send(transfer(test, 40)).fails(TOKEN_OWNER_MISMATCH);
 
-    assert_eq!(tokens(test, token_account(BOB, MINT)), BOB_TOKENS);
-    assert_eq!(tokens(test, wsol_token_account(BOB)), BOB_WSOL);
+    assert_eq!(tokens(test, token_account(test, BOB, MINT)), BOB_TOKENS);
+    assert_eq!(bob_wsol(test), BOB_WSOL);
     assert_eq!(count(test, MINT), 0);
 }
 
+/// The count is a `u64`, so it passes 255, the most a one-byte count could
+/// hold, and the token can still be transferred.
+#[quasar_test]
+fn a_token_can_be_transferred_more_than_255_times(test: &mut Test) {
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
+
+    for _ in 0..256 {
+        test.send(transfer(test, 1)).succeeds();
+    }
+
+    assert_eq!(count(test, MINT), 256);
+    assert_eq!(delegate_wsol(test), 256);
+}
+
+/// Each mint has its own counter, so a transfer of one token does not change
+/// the count of another.
+#[quasar_test]
+fn each_token_has_its_own_counter(test: &mut Test) {
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
+    add_mint(test, SECOND_MINT, test.program_id());
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        mint: SECOND_MINT,
+    })
+    .succeeds();
+
+    test.send(transfer(test, 40)).succeeds();
+
+    assert_eq!(count(test, MINT), 1);
+    assert_eq!(count(test, SECOND_MINT), 0);
+}
+
 /// No transfer is happening. Mallory sends the hook instruction herself,
-/// naming Bob's accounts. The hook must refuse: only the Token Extensions
-/// program, in the middle of a transfer, may run it. Otherwise anyone could
+/// naming Bob's accounts. The hook refuses: only the Token Extensions
+/// Program, in the middle of a transfer, may run it. Otherwise anyone could
 /// make Bob pay the fee without a token moving.
 #[quasar_test]
 fn hook_refuses_a_call_outside_a_transfer(test: &mut Test) {
-    // The token accounts exist but are not being transferred from or to.
-    setup(test, MINT, program_id(), BOB_FEE_ALLOWANCE, false);
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, false);
 
-    test.send(hook_call(MINT, BOB_FEE_ALLOWANCE))
-        .fails_with(crate::TransferError::IsNotCurrentlyTransferring);
+    test.send(hook_call(test, MINT, WSOL_MINT, BOB_FEE_ALLOWANCE))
+        .fails_with(TransferError::IsNotCurrentlyTransferring);
 
-    assert_eq!(tokens(test, wsol_token_account(BOB)), BOB_WSOL);
+    assert_eq!(bob_wsol(test), BOB_WSOL);
     assert_eq!(count(test, MINT), 0);
 }
 
 /// Mallory creates her own token, with her own program as its transfer hook,
 /// and opens an account for it in Bob's name. When she sends that token to
-/// Bob's account, the Token Extensions program marks both accounts as
+/// Bob's account, the Token Extensions Program marks both accounts as
 /// transferring and calls her program, which calls this hook claiming Bob is
 /// paying to transfer `BOB_FEE_ALLOWANCE` tokens. Bob signed nothing. The
-/// hook must refuse, because the token being transferred does not use this
-/// hook.
+/// hook refuses, because the token being transferred does not use this hook.
 #[quasar_test]
 fn hook_refuses_a_mint_that_uses_another_hook_program(test: &mut Test) {
-    const MALLORYS_MINT: Pubkey = Pubkey::new_from_array([6; 32]);
-    const MALLORYS_HOOK_PROGRAM: Pubkey = Pubkey::new_from_array([7; 32]);
-    setup(
-        test,
-        MALLORYS_MINT,
-        MALLORYS_HOOK_PROGRAM,
-        BOB_FEE_ALLOWANCE,
-        true,
-    );
+    setup(test, MINT, MALLORYS_HOOK_PROGRAM, BOB_FEE_ALLOWANCE, true);
 
-    test.send(hook_call(MALLORYS_MINT, BOB_FEE_ALLOWANCE))
-        .fails_with(crate::TransferError::MintDoesNotUseThisHook);
+    test.send(hook_call(test, MINT, WSOL_MINT, BOB_FEE_ALLOWANCE))
+        .fails_with(TransferError::MintDoesNotUseThisHook);
 
-    assert_eq!(tokens(test, wsol_token_account(BOB)), BOB_WSOL);
+    assert_eq!(bob_wsol(test), BOB_WSOL);
 }
 
 /// The same call for a mint that does use this hook is the call the Token
-/// Extensions program makes during a real transfer, and it charges the fee.
+/// Extensions Program makes during a transfer, and it charges the fee.
 #[quasar_test]
 fn hook_charges_the_sender_of_a_mint_that_uses_this_hook(test: &mut Test) {
-    setup(test, MINT, program_id(), BOB_FEE_ALLOWANCE, true);
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, true);
 
-    test.send(hook_call(MINT, BOB_FEE_ALLOWANCE)).succeeds();
+    test.send(hook_call(test, MINT, WSOL_MINT, BOB_FEE_ALLOWANCE))
+        .succeeds();
 
-    assert_eq!(
-        tokens(test, wsol_token_account(BOB)),
-        BOB_WSOL - BOB_FEE_ALLOWANCE
-    );
-    assert_eq!(
-        tokens(test, wsol_token_account(delegate())),
-        BOB_FEE_ALLOWANCE
-    );
+    assert_eq!(bob_wsol(test), BOB_WSOL - BOB_FEE_ALLOWANCE);
+    assert_eq!(delegate_wsol(test), BOB_FEE_ALLOWANCE);
+    assert_eq!(count(test, MINT), 1);
 }
 
-/// The hook is called with the mint's ExtraAccountMetaList where the counter
-/// belongs. The hook adds one to the bytes it treats as the count, which in
-/// that account is the length of the list, and the Token Extensions program
-/// could then no longer read the list: every transfer of the mint would fail
-/// from then on. The hook must refuse any account but the counter.
+/// While Bob's transfer is running, the hook is called with Alice named as
+/// the owner who pays. Alice has approved the delegate PDA too, but the
+/// source token account is Bob's, so the hook refuses to charge her.
 #[quasar_test]
-fn hook_refuses_a_counter_account_that_is_not_the_counter(test: &mut Test) {
-    setup(test, MINT, program_id(), BOB_FEE_ALLOWANCE, true);
-    let meta_list_before = test.account(meta_list(MINT)).unwrap().data;
+fn hook_refuses_an_owner_who_does_not_own_the_source_token_account(test: &mut Test) {
+    const ALICE_WSOL: u64 = 2_000_000;
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, true);
+    test.add(Wallet::new().at(ALICE));
+    add_fee_token_account(test, ALICE, WSOL_MINT, ALICE_WSOL, BOB_FEE_ALLOWANCE);
 
     test.send(TransferHookInstruction {
-        counter_account: meta_list(MINT),
-        // The same account may not be passed twice as writable, so name
-        // another address as the list.
-        extra_account_meta_list: Pubkey::new_from_array([9; 32]),
-        ..hook_call(MINT, 1)
+        owner: ALICE,
+        sender_wsol_token_account: fee_token_account(test, ALICE, WSOL_MINT),
+        ..hook_call(test, MINT, WSOL_MINT, BOB_FEE_ALLOWANCE)
     })
-    .fails(ProgramError::InvalidSeeds);
+    .fails(ProgramError::InvalidAccountData);
 
     assert_eq!(
-        test.account(meta_list(MINT)).unwrap().data,
-        meta_list_before,
-        "the mint's ExtraAccountMetaList was overwritten"
+        tokens(test, fee_token_account(test, ALICE, WSOL_MINT)),
+        ALICE_WSOL
+    );
+    assert_eq!(count(test, MINT), 0);
+}
+
+/// The hook charges in wrapped SOL and refuses any other fee token, even
+/// one Bob has approved the delegate PDA to spend.
+#[quasar_test]
+fn hook_refuses_a_fee_token_that_is_not_wrapped_sol(test: &mut Test) {
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, true);
+    add_fee_token(test, OTHER_FEE_MINT, BOB_FEE_ALLOWANCE);
+
+    test.send(hook_call(test, MINT, OTHER_FEE_MINT, BOB_FEE_ALLOWANCE))
+        .fails_with(TransferError::FeeTokenIsNotWrappedSol);
+
+    assert_eq!(
+        tokens(test, fee_token_account(test, BOB, OTHER_FEE_MINT)),
+        BOB_WSOL
     );
 }
 
-/// Two tokens use this hook program. With one counter shared by the whole
-/// program, whoever set up their token first owned the only counter: setting
-/// up a second token failed because the counter already existed, so no other
-/// token could ever use the program. Each token now has its own counter.
+/// The hook adds to the counter it is passed, so it refuses any account in
+/// the counter's place that is not the counter of the mint being
+/// transferred. Here that account is the counter of another mint.
 #[quasar_test]
-fn a_second_token_sets_up_its_own_counter(test: &mut Test) {
-    const SECOND_MINT: Pubkey = Pubkey::new_from_array([6; 32]);
-    test.add(Wallet::new().at(PAYER));
-    assert_ne!(counter(MINT), counter(SECOND_MINT));
+fn hook_refuses_the_counter_of_another_mint(test: &mut Test) {
+    setup(test, MINT, test.program_id(), BOB_FEE_ALLOWANCE, true);
+    add_mint(test, SECOND_MINT, test.program_id());
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        mint: SECOND_MINT,
+    })
+    .succeeds();
 
-    test.send(initialize(MINT)).succeeds();
-    test.send(initialize(SECOND_MINT)).succeeds();
+    let mut instruction: Instruction = hook_call(test, MINT, WSOL_MINT, 1).into();
+    instruction.accounts[COUNTER_ACCOUNT_INDEX].pubkey = counter(test, SECOND_MINT);
+    test.send(instruction).fails_with(QuasarError::InvalidPda);
 
-    assert!(test.account(counter(SECOND_MINT)).is_some());
+    assert_eq!(count(test, SECOND_MINT), 0);
+    assert_eq!(bob_wsol(test), BOB_WSOL);
 }
 
-/// The counter used to be one byte. After 255 transfers of a token the next
-/// transfer made the count overflow, the hook failed, and the token could not
-/// be transferred again by anyone. Here the count already stands at 255 and
-/// the hook runs for one more transfer.
+/// `initialize_extra_account_meta_list` refuses an address that holds no
+/// mint, and creates neither account for it.
 #[quasar_test]
-fn hook_still_runs_after_255_transfers(test: &mut Test) {
-    setup(test, MINT, program_id(), BOB_FEE_ALLOWANCE, true);
-    let mut counter_account = test.account(counter(MINT)).unwrap();
-    counter_account.data[8..16].copy_from_slice(&255u64.to_le_bytes());
-    test.set_account(counter_account);
+fn initialize_refuses_an_account_that_is_not_a_mint(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    test.add(Wallet::new().at(BOB));
 
-    test.send(hook_call(MINT, 1)).succeeds();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        mint: BOB,
+    })
+    .fails(ProgramError::Runtime("IllegalOwner".to_string()));
 
-    assert_eq!(count(test, MINT), 256);
+    assert!(test.account(meta_list(test, BOB)).is_none());
+    assert!(test.account(counter(test, BOB)).is_none());
 }

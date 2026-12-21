@@ -6,20 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2026-12-21] - Transfer cost: the Quasar hook charges the fee
 
-- The Quasar version of the transfer cost hook only counted transfers. It now does what the Anchor
-  versions do: on each transfer it moves a fee in wrapped SOL, one lamport for each unit of the
-  token transferred, from the sender's wrapped SOL token account to the one owned by the hook's
-  `delegate` account. Every holder approves the delegate to spend their wrapped SOL, and a
-  transfer fails if the sender has not.
-- Its ExtraAccountMetaList now holds the same seven accounts as the Anchor versions, in the same
-  order: the wrapped SOL mint, the Token Program, the associated token program, the delegate, the
-  delegate's and the sender's wrapped SOL token accounts, and the token's counter.
-- The hook now refuses a mint whose transfer hook is another program, with
+- The Quasar version of the transfer cost hook only counted transfers. `transfer_hook()` now does
+  what the Anchor versions do: it moves a fee in wrapped SOL, one lamport for each minor unit of
+  the token transferred, from the sender's wrapped SOL token account to the delegate's, signing as
+  the delegate PDA (seeds `"delegate"`). Every holder approves the delegate PDA to spend their
+  wrapped SOL, and a transfer fails if the sender has not, or has approved less than the fee.
+- `initialize_extra_account_meta_list()` now writes the same seven accounts as the Anchor versions,
+  in the same order: the wrapped SOL mint, the Classic Token Program, the associated token
+  program, the delegate, the delegate's and the sender's wrapped SOL token accounts, and the
+  mint's counter. It also requires the mint to be a mint of either token program.
+- `transfer_hook()` refuses a mint whose transfer hook is another program, with
   `MintDoesNotUseThisHook`. Without this, another mint's hook program could call this one during
-  its own transfer and charge a wallet that never sent this token. A counter that would overflow
-  now fails with `CounterOverflow`, the code the Anchor versions use.
-- A new test sends an ordinary transfer to the Token Extensions program, which reads the list,
-  finds the seven accounts and calls the hook.
+  its own transfer and charge a wallet that never sent this token. It refuses a fee token other
+  than wrapped SOL with `FeeTokenIsNotWrappedSol`, and a count at its maximum fails with
+  `CounterOverflow`, the code the Anchor versions use.
+- The counter is a typed `Counter` account that stores its PDA bump: a 1-byte discriminator, the
+  `u64` count and the bump. It was 16 raw bytes. A counter created by the earlier program is not
+  readable by this one.
+- The program is split into `src/instructions/`, `src/state.rs`, `src/errors.rs`,
+  `src/extra_account_metas.rs` and `src/token_extensions.rs`.
+- The tests send `TransferChecked` instructions to the Token Extensions Program, which reads the
+  list, finds the seven accounts and calls `transfer_hook()`.
 
 ## [2026-12-18] - Quasar transfer hooks: the Token Extensions program can find the extra accounts
 
