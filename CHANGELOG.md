@@ -4,6 +4,23 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-21] - Transfer cost: the Quasar hook charges the fee
+
+- The Quasar version of the transfer cost hook only counted transfers. It now does what the Anchor
+  versions do: on each transfer it moves a fee in wrapped SOL, one lamport for each unit of the
+  token transferred, from the sender's wrapped SOL token account to the one owned by the hook's
+  `delegate` account. Every holder approves the delegate to spend their wrapped SOL, and a
+  transfer fails if the sender has not.
+- Its ExtraAccountMetaList now holds the same seven accounts as the Anchor versions, in the same
+  order: the wrapped SOL mint, the Token Program, the associated token program, the delegate, the
+  delegate's and the sender's wrapped SOL token accounts, and the token's counter.
+- The hook now refuses a mint whose transfer hook is another program, with
+  `MintDoesNotUseThisHook`. Without this, another mint's hook program could call this one during
+  its own transfer and charge a wallet that never sent this token. A counter that would overflow
+  now fails with `CounterOverflow`, the code the Anchor versions use.
+- A new test sends an ordinary transfer to the Token Extensions program, which reads the list,
+  finds the seven accounts and calls the hook.
+
 ## [2026-12-18] - Quasar transfer hooks: the Token Extensions program can find the extra accounts
 
 - The Quasar versions of the account data as seed and allow/block list transfer hooks wrote the
@@ -15,8 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `[1, length, bytes]` and account data as `[4, account index, data index, length]`.
 - `init_mint` and `attach_to_mint` in the allow/block list program now write the list with one
   shared function, `write_ab_wallet_extra_metas`.
-- The Quasar counter, transfer cost and allow list hooks already wrote the right bytes and are
-  unchanged. The transfer switch hook is fixed separately.
+- The Quasar counter and allow list hooks already wrote the right bytes and are unchanged. The
+  transfer switch hook is fixed separately.
 - Each Quasar transfer hook (hello world, counter, account data as seed, transfer cost, allow list,
   allow/block list) has a new test that reads the list with `spl-tlv-account-resolution`, the
   crate the Token Extensions program uses, and checks the seeds against the Anchor version's.
