@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-20] - Perpetual futures: funding counts in LP share prices and in the close haircut
+
+- Liquidity provider (LP) share prices now include accrued funding in all
+  three versions. The `Pool` layout adds `net_entry_funding`. Withdrawals
+  remain limited to available liquidity.
+- Voluntary closes combine price profit or loss with funding before the
+  haircut. The pool reduces only positive net claims and collects net
+  charges in full.
+
 ## [2026-12-18] - Betting market: claims are paid in the betting token only
 
 - `claim_refund` and `claim_winnings` in the Anchor v2 and Anchor v1 betting market programs did

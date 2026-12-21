@@ -293,9 +293,10 @@ pub fn traders_unrealized_pnl(
 }
 
 /// The haircut ratio `h` at `price`, scaled by `HAIRCUT_PRECISION`: the
-/// fraction of its profit a winning position is paid when it closes.
+/// fraction of its net claim a position is paid when it closes. The claim is
+/// what the pool owes the position on net: `max(0, pnl - funding)`.
 ///
-/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_profit))`
+/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_claim))`
 ///
 /// The liability is the traders' aggregate unrealized profit from the per-side
 /// accumulators, floored at zero, so the caller computes `h` before the closing
@@ -305,15 +306,16 @@ pub fn traders_unrealized_pnl(
 /// liability, floored, and rises again as losing positions settle into
 /// `liquidity`.
 ///
-/// Open losing positions offset winners in the aggregate, so one winner's
-/// `closing_profit` can be larger than the liability. Dividing by the larger of
-/// the two means a winner who closes while open losers still offset them is
+/// Open losing positions offset winners in the aggregate, and the liability
+/// counts profit only, so one position's `closing_claim` can be larger than the
+/// liability. Dividing by the larger of the two means a position that closes
+/// while open losers still offset it, or while the pool owes it funding, is
 /// paid at most the pool's backing, and is never refused; when the liability is
 /// the larger, every other winner's fraction is unchanged.
 pub fn haircut_ratio(
     pool: &Account<Pool>,
     price: u64,
-    closing_profit: i128,
+    closing_claim: i128,
 ) -> Result<u128, ProgramError> {
     let traders = traders_unrealized_pnl(
         pool.long_size.get(),
@@ -325,7 +327,7 @@ pub fn haircut_ratio(
         // only lower `h`.
         Rounding::Up,
     )?;
-    let liability = u128::try_from(traders.max(closing_profit).max(0)).map_err(|_| overflow())?;
+    let liability = u128::try_from(traders.max(closing_claim).max(0)).map_err(|_| overflow())?;
     if liability == 0 {
         return Ok(HAIRCUT_PRECISION);
     }
@@ -342,12 +344,12 @@ pub fn haircut_ratio(
         .ok_or_else(overflow)
 }
 
-/// `profit * haircut / HAIRCUT_PRECISION`, rounded down: the part of a
-/// winning position's profit the pool pays. `profit` is positive; a loss is
-/// never haircut.
-pub fn apply_haircut(profit: i128, haircut: u128) -> Result<i128, ProgramError> {
-    let profit = u128::try_from(profit).map_err(|_| overflow())?;
-    let paid = profit
+/// `claim * haircut / HAIRCUT_PRECISION`, rounded down: the part of a closing
+/// position's net claim (`max(0, pnl - funding)`) that the pool pays. `claim`
+/// is zero or positive; a net charge owed to the pool is never haircut.
+pub fn apply_haircut(claim: i128, haircut: u128) -> Result<i128, ProgramError> {
+    let claim = u128::try_from(claim).map_err(|_| overflow())?;
+    let paid = claim
         .checked_mul(haircut)
         .ok_or_else(overflow)?
         .checked_div(HAIRCUT_PRECISION)
@@ -419,6 +421,43 @@ pub fn position_funding(
     } else {
         floored.checked_add(1).ok_or_else(overflow)
     }
+}
+
+/// Net funding the open positions have accrued and not yet settled, in
+/// collateral minor units. Positive means traders owe the pool. A rising index charges longs and credits shorts.
+/// Subtract their signed entry weights to exclude funding before entry.
+/// Round once across the pool, without iterating over individual
+/// positions. `rounding` is the direction of the result.
+///
+/// Funding reaches `liquidity` only when a position settles, so the providers'
+/// assets-under-management adds this term; leaving it out would make the
+/// pool's value jump at every close and liquidation, and a provider who
+/// entered just before a settlement and left just after would take a share of
+/// funding accrued before they arrived. As with profit and loss, funding owed
+/// by a position whose equity is below zero cannot all be collected, so while
+/// such a position stays open the mark reads high by the uncollectable part.
+pub fn traders_accrued_funding(
+    pool: &Account<Pool>,
+    rounding: Rounding,
+) -> Result<i128, ProgramError> {
+    let index = pool.cumulative_funding.get();
+    let longs = i128::try_from(pool.long_size.get()).map_err(|_| overflow())?;
+    let shorts = i128::try_from(pool.short_size.get()).map_err(|_| overflow())?;
+    let numerator = longs
+        .checked_sub(shorts)
+        .and_then(|size| size.checked_mul(index))
+        .and_then(|weight| weight.checked_sub(pool.net_entry_funding.get()))
+        .ok_or_else(overflow)?;
+    let floored = numerator
+        .checked_div_euclid(FUNDING_PRECISION)
+        .ok_or_else(overflow)?;
+    let remainder = numerator
+        .checked_rem_euclid(FUNDING_PRECISION)
+        .ok_or_else(overflow)?;
+    if rounding == Rounding::Up && remainder != 0 {
+        return floored.checked_add(1).ok_or_else(overflow);
+    }
+    Ok(floored)
 }
 
 /// `basis_points` of `amount`, rounded up: the open, close and liquidation

@@ -115,7 +115,7 @@ pub fn handle_liquidate_position(
         .checked_sub(liquidator_payout)
         .ok_or(ProgramError::ArithmeticOverflow)?;
 
-    remove_open_interest(&mut accounts.pool, side, size, size_scaled)?;
+    remove_open_interest(&mut accounts.pool, side, size, size_scaled, entry_funding)?;
 
     let new_total_collateral = accounts
         .pool

@@ -130,6 +130,10 @@ pub fn handle_open_position(
 
     credit_fee(&mut accounts.pool, open_fee)?;
 
+    // A new position contributes zero accrued funding at the current index.
+    let entry_funding_weight = (size as i128)
+        .checked_mul(accounts.pool.cumulative_funding.get())
+        .ok_or(ProgramError::ArithmeticOverflow)?;
     if side == SIDE_LONG {
         let long_size = accounts
             .pool
@@ -145,6 +149,13 @@ pub fn handle_open_position(
             .checked_add(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         accounts.pool.long_size_scaled.set(long_scaled);
+        let net_entry_funding = accounts
+            .pool
+            .net_entry_funding
+            .get()
+            .checked_add(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        accounts.pool.net_entry_funding.set(net_entry_funding);
     } else {
         let short_size = accounts
             .pool
@@ -160,6 +171,13 @@ pub fn handle_open_position(
             .checked_add(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         accounts.pool.short_size_scaled.set(short_scaled);
+        let net_entry_funding = accounts
+            .pool
+            .net_entry_funding
+            .get()
+            .checked_sub(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        accounts.pool.net_entry_funding.set(net_entry_funding);
     }
 
     accounts

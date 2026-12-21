@@ -2,7 +2,8 @@ use {
     crate::{
         constants::MINIMUM_LIQUIDITY,
         instructions::shared::{
-            err, error, refresh_price_and_funding_within_band, traders_unrealized_pnl, Rounding,
+            err, error, refresh_price_and_funding_within_band, traders_accrued_funding,
+            traders_unrealized_pnl, Rounding,
         },
         state::Pool,
         LpMintPda,
@@ -82,8 +83,12 @@ pub fn handle_add_liquidity(
             // minor unit raises the price of a share rather than lowering it.
             Rounding::Down,
         )?;
+        // Funding the open positions have accrued, rounded up with the pool.
+        let funding = traders_accrued_funding(&accounts.pool, Rounding::Up)?;
         let aum = (accounts.pool.liquidity.get() as i128)
             .checked_sub(traders)
+            .ok_or(ProgramError::ArithmeticOverflow)?
+            .checked_add(funding)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         if aum <= 0 {
             return Err(err(error::POOL_INSOLVENT));
