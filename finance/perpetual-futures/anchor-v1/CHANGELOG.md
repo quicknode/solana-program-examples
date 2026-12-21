@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- `liquidate_position` charges the close fee, and takes it from the remaining
+  equity before the liquidator's fee and the trader's refund. A liquidation
+  used to charge no close fee, so a trader could avoid it by liquidating
+  their own position from a second wallet.
 - LP share prices now include net funding accrued on open positions. Settling
   a position no longer adds all of its funding to the pool’s valuation at
   once. Withdrawals remain capped at available liquidity.

@@ -82,7 +82,7 @@ Funding runs on the wall clock rather than the slot count, so what a position co
 
 ### Maintenance margin and liquidation
 
-A position's *equity* is its net collateral plus profit/loss minus funding. Once equity falls to or below the [maintenance margin](https://www.investopedia.com/terms/m/maintenancemargin.asp) (`maintenance_margin_bps` of notional, rounded up), the position can be [liquidated](https://www.investopedia.com/terms/l/liquidation.asp). Liquidation is permissionless: anyone can crank it and earn the liquidation fee, `liquidation_fee_bps` of the position's size, rounded up and paid out of its remaining equity. Whatever part of the fee the equity cannot cover is forgiven, as in Percolator: neither the insurance fund nor the liquidity providers pay it, so a liquidator of a position whose equity is already below zero receives nothing, and the position still closes. The insurance fund pays its deficit first (see [the insurance fund](#the-insurance-fund)); `test_liquidation_of_bankrupt_position_charges_insurance_before_liquidity` liquidates such a position and checks the exact split.
+A position's *equity* is its net collateral plus profit/loss minus funding. Once equity falls to or below the [maintenance margin](https://www.investopedia.com/terms/m/maintenancemargin.asp) (`maintenance_margin_bps` of notional, rounded up), the position can be [liquidated](https://www.investopedia.com/terms/l/liquidation.asp). Liquidation is permissionless: anyone can crank it and earn the liquidation fee, `liquidation_fee_bps` of the position's size, rounded up and paid out of its remaining equity. A liquidation also charges the close fee, and takes it from the remaining equity first: the split is close fee, then liquidation fee, then the refund to the trader. A trader therefore cannot avoid the close fee by liquidating their own position from a second wallet; `test_liquidation_charges_the_close_fee_first` checks the split. Whatever part of either fee the equity cannot cover is forgiven, as in Percolator: neither the insurance fund nor the liquidity providers pay it, so a liquidator of a position whose equity is already below zero receives nothing, and the position still closes. The insurance fund pays its deficit first (see [the insurance fund](#the-insurance-fund)); `test_liquidation_of_bankrupt_position_charges_insurance_before_liquidity` liquidates such a position and checks the exact split.
 
 **Pool upgrades.** New pools initialize `net_entry_funding` to zero. For an existing pool, update the account layout and reconstruct this signed total from all open positions at one snapshot before resuming operations. Resizing alone cannot reconstruct historical funding.
 
@@ -213,11 +213,12 @@ At $116 Bob's short has lost $800; his equity ($995 − $800 = $195) has fallen 
 - short open-interest accumulators: −= Bob's position
 - `Pool.total_collateral`: −$995
 - `Pool.liquidity`: +$800 (the loss accrues to providers)
+- `Pool.insurance_fund` and `Pool.program_fees`: +$2.50 each (the $5 close fee, 0.1% of Bob's $5,000 position)
 - `custody_vault` → `dave_usdc` (created): $50 liquidation fee
-- `custody_vault` → `bob_usdc`: $145 remaining equity refunded
+- `custody_vault` → `bob_usdc`: $140 remaining equity refunded
 - `Position` (Bob): closed; rent returned to Bob
 
-Bob's equity was still positive, so the $50 fee came out of it and the insurance fund was untouched. Had the price gone far enough to take his equity below zero, Dave would have received nothing, the position would still have closed, and the insurance fund would have paid Bob's loss beyond his collateral before the providers bore any of it.
+Bob's equity was still positive, so the $5 close fee and the $50 liquidation fee came out of it and the insurance fund paid nothing. Had the price gone far enough to take his equity below zero, Dave would have received nothing, the position would still have closed, and the insurance fund would have paid Bob's loss beyond his collateral before the providers bore any of it.
 
 ---
 
@@ -225,7 +226,7 @@ Bob's equity was still positive, so the $50 fee came out of it and the insurance
 
 **Instruction:** `collect_fees()`
 
-**Accounts modified:** `Pool.program_fees`: $7.50 → 0; `custody_vault` pays $7.50 to `admin_usdc`. The $7.50 in `Pool.insurance_fund` stays in the vault.
+**Accounts modified:** `Pool.program_fees`: $10 → 0; `custody_vault` pays $10 to `admin_usdc`. The $10 in `Pool.insurance_fund` stays in the vault.
 
 ---
 
@@ -303,7 +304,7 @@ A shared liquidity pool. Providers fund it with `add_liquidity` and earn the tra
 
 When a position's collateral can no longer cover its loss past the maintenance margin, anyone can call `liquidate_position` to close it. Prices come from the oracle feed on every check.
 
-Whatever equity is left after the liquidator's fee is refunded to the trader, into the token account the liquidator names as `trader_collateral`. The program requires that account to be a token account for the collateral token, owned by the position's owner (anything else fails with `InvalidAccountData`), and does not require it to be the owner's associated token account. An associated token account's address is fixed, and the trader controls the account at it: they can hand it to another wallet with the token program's `SetAuthority`, after which no account can satisfy an associated-token-account check, and a mint with a freeze authority can freeze it. If the refund had to go there, a trader could make their own position impossible to liquidate, keeping the upside of a recovery while the liquidity providers carried the loss. A liquidator who finds the usual account unusable creates a token account owned by the trader at a new address and names that instead. `test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account` does exactly this, and `test_liquidation_refund_must_go_to_the_position_owner` checks a liquidator cannot name an account of their own.
+Whatever equity is left after the close fee and the liquidator's fee is refunded to the trader, into the token account the liquidator names as `trader_collateral`. The program requires that account to be a token account for the collateral token, owned by the position's owner (anything else fails with `InvalidAccountData`), and does not require it to be the owner's associated token account. An associated token account's address is fixed, and the trader controls the account at it: they can hand it to another wallet with the token program's `SetAuthority`, after which no account can satisfy an associated-token-account check, and a mint with a freeze authority can freeze it. If the refund had to go there, a trader could make their own position impossible to liquidate, keeping the upside of a recovery while the liquidity providers carried the loss. A liquidator who finds the usual account unusable creates a token account owned by the trader at a new address and names that instead. `test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account` does exactly this, and `test_liquidation_refund_must_go_to_the_position_owner` checks a liquidator cannot name an account of their own.
 
 ### How do I run this example?
 

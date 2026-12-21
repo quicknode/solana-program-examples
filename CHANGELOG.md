@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-20] - Perpetual futures: liquidation charges the close fee first
+
+- `liquidate_position` charged no close fee in any of the three versions, while `close_position`
+  charges `close_fee_bps` of the position's size. A trader whose position could be liquidated
+  avoided the close fee by liquidating it from a second wallet of theirs, which also collected the
+  liquidator's fee. A liquidation now splits the remaining equity in this order: the close fee, the
+  liquidator's fee, then the trader's refund. No account or argument changes.
+- A liquidator of a position with little equity left is paid less than before, because the close
+  fee is taken first.
+
 ## [2026-12-20] - Perpetual futures: funding counts in LP share prices and in the close haircut
 
 - Liquidity provider (LP) share prices now include accrued funding in all

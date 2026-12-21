@@ -7,7 +7,9 @@ use anchor_spl::{
 
 use crate::constants::{POOL_SEED, POSITION_SEED, VAULT_SEED};
 use crate::errors::PerpError;
-use crate::instructions::shared::{basis_points_of, refresh_price_and_funding, settle_position};
+use crate::instructions::shared::{
+    basis_points_of, credit_fee, refresh_price_and_funding, settle_position,
+};
 use crate::state::{Pool, Position};
 
 pub fn handle_liquidate_position(
@@ -30,19 +32,27 @@ pub fn handle_liquidate_position(
         PerpError::PositionHealthy
     );
 
-    // The liquidator's reward comes out of whatever equity remains. Whatever
-    // part of the fee the equity cannot cover is forgiven: neither the
-    // insurance fund nor the liquidity providers pay it.
+    // What equity remains is split in this order: the close fee, the
+    // liquidator's reward, then the trader's refund. The close fee comes
+    // first so that a trader cannot avoid it by liquidating their own
+    // position from a second wallet and collecting both the reward and the
+    // refund. Whatever part of either fee the equity cannot cover is
+    // forgiven: neither the insurance fund nor the liquidity providers pay it.
     let remaining_equity: u64 = settlement
         .equity
         .max(0)
         .try_into()
         .map_err(|_| PerpError::MathOverflow)?;
     let liquidation_fee = basis_points_of(position_size, pool.liquidation_fee_bps)?;
-    let liquidator_payout = liquidation_fee.min(remaining_equity);
-    let trader_refund = remaining_equity
+    let close_fee = basis_points_of(position_size, pool.close_fee_bps)?.min(remaining_equity);
+    let equity_after_close_fee = remaining_equity
+        .checked_sub(close_fee)
+        .ok_or(PerpError::MathOverflow)?;
+    let liquidator_payout = liquidation_fee.min(equity_after_close_fee);
+    let trader_refund = equity_after_close_fee
         .checked_sub(liquidator_payout)
         .ok_or(PerpError::MathOverflow)?;
+    credit_fee(pool, close_fee)?;
 
     // A position whose equity is below zero lost more than its collateral. The
     // insurance fund pays that deficit as far as it can, and the liquidity
@@ -59,8 +69,10 @@ pub fn handle_liquidate_position(
         .checked_sub(insurance_payment)
         .ok_or(PerpError::MathOverflow)?;
 
-    // Everything the trader does not get back stays with the liquidity
-    // providers. Derived from vault conservation: the pool keeps the position's
+    // Everything the position does not pay out as equity stays with the
+    // liquidity providers. The close fee is part of that equity: it leaves
+    // `liquidity` for the insurance fund and program fees without leaving the
+    // vault. Derived from vault conservation: the pool keeps the position's
     // collateral minus whatever is paid out as equity, and the insurance
     // fund's payment toward the deficit moves, inside the vault, from
     // `insurance_fund` to `liquidity`.

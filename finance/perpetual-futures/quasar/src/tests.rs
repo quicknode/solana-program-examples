@@ -672,6 +672,52 @@ fn liquidate_underwater_long_pays_the_liquidator_and_closes(test: &mut Test) {
     );
 }
 
+/// A liquidation charges the close fee before it pays anyone.
+///
+/// Mallory (`TRADER`) opens a 10,000 USDC long with 1,100 USDC, of which 10 is the open
+/// fee. The price falls 9%, the position loses 900 USDC, and 190 USDC of
+/// equity is left: below the 500 USDC maintenance margin, so anyone can
+/// liquidate it. Closing it herself would cost Mallory the 10 USDC close
+/// fee. If a liquidation charged no close fee she would liquidate it from a
+/// second wallet of hers (`LIQUIDATOR`), collect the 100 USDC reward there and the other 90
+/// as her refund, and the pool would earn nothing from the position ending.
+///
+/// The 190 USDC is split close fee first: 10 to the pool's fees, 100 to the
+/// liquidator, 80 back to the trader. Her two wallets together receive 180.
+#[quasar_test]
+fn liquidation_charges_the_close_fee_first(test: &mut Test) {
+    let env = setup(test);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+
+    fund(test, TRADER, TRADER_COLLATERAL, 1_100 * ONE_USDC);
+    open_position(test, &env, 0, 1_100 * ONE_USDC, 10_000 * ONE_USDC).succeeds();
+    set_feed(test, dollars(91), 0);
+    test.add(Wallet::new().at(LIQUIDATOR));
+
+    let pool_before = test.read::<Pool>(env.pool);
+    let fees_before = u64::from(pool_before.insurance_fund) + u64::from(pool_before.program_fees);
+    liquidate(test, &env).succeeds();
+
+    let pool_after = test.read::<Pool>(env.pool);
+    let fees_after = u64::from(pool_after.insurance_fund) + u64::from(pool_after.program_fees);
+    assert_eq!(
+        fees_after - fees_before,
+        10 * ONE_USDC,
+        "the pool collects the close fee"
+    );
+    assert_eq!(
+        test.tokens(LIQUIDATOR_COLLATERAL),
+        100 * ONE_USDC,
+        "the liquidator's reward"
+    );
+    assert_eq!(
+        test.tokens(TRADER_COLLATERAL),
+        80 * ONE_USDC,
+        "the trader's refund"
+    );
+}
+
 /// What is left of a liquidated position after the liquidator's fee belongs to
 /// the trader. The liquidator names the account it is paid into, so the
 /// program has to check that account is the trader's: a liquidator who names
@@ -690,11 +736,11 @@ fn liquidation_refund_must_go_to_the_position_owner(test: &mut Test) {
 
     // Price falls 9%: the long loses $900 of its $1,090 net collateral, which
     // leaves $190 of equity, below the $455 maintenance requirement. The
-    // liquidator's fee is 1% of the $10,000 size, and the other $90 is the
-    // trader's.
+    // close fee takes $10 (0.1% of the $10,000 size), the liquidator's fee
+    // is 1% of the size, and the other $80 is the trader's.
     set_feed(test, dollars(91), 0);
     let fee = 100 * ONE_USDC;
-    let refund = 90 * ONE_USDC;
+    let refund = 80 * ONE_USDC;
     let position = test.derive_pda(Position::seeds(&env.pool, &TRADER));
 
     // The liquidator names a second token account of their own as the
@@ -1653,7 +1699,8 @@ fn liquidation_of_bankrupt_position_charges_insurance_before_liquidity(test: &mu
 /// position is liquidatable at an equity of 250,000,001 minor units, the
 /// maintenance requirement 250,000,000.05 rounded up, where a requirement
 /// rounded down would have left it one minor unit too healthy, and the
-/// liquidation fee is 50,000,001.
+/// liquidation fee is 50,000,001. The liquidation also charges the 5,000,001
+/// close fee.
 #[quasar_test]
 fn fees_and_maintenance_requirement_round_up(test: &mut Test) {
     let env = setup(test);
@@ -1689,10 +1736,11 @@ fn fees_and_maintenance_requirement_round_up(test: &mut Test) {
     liquidate(test, &env)
         .succeeds()
         .has_tokens(LIQUIDATOR_COLLATERAL, 50_000_001)
-        // The trader is refunded the equity less the liquidation fee.
+        // The trader is refunded the equity less the close fee and the
+        // liquidation fee.
         .has_tokens(
             TRADER_COLLATERAL,
-            collateral - fee - fee + (250_000_001 - 50_000_001),
+            collateral - fee - fee + (250_000_001 - fee - 50_000_001),
         );
     assert_vault_matches_ledger(test, &env);
 }
