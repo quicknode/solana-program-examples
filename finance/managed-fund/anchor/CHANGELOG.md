@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+### Removed
+
+- The `app/` frontend (Vite, `@solana/web3.js` v1, legacy transactions) and `PRODUCT.md`, which described it. The programs and their tests are unchanged.
+
 ### Fixed
 
 - **Anyone could become the mock router's authority.** `initialize_router` creates the router's one `router_config` account and records its caller as the authority, who sets the rate every swap trades at. It accepted any signer, so the first wallet to call after deployment held that role for good, and Mallory could call before Maria, the deployer, did. `initialize_router` now takes the router program's `ProgramData` account as `program_data`, placed after `router_config` in the account list, and fails with the new `RouterError::NotUpgradeAuthority` (6006) unless the signer is the program's upgrade authority. That wallet already controls the router's code, so this trusts nobody new. Clients must pass the extra account. The tests name their payer as the router's upgrade authority, and `test_only_the_upgrade_authority_can_create_the_router` checks that Mallory is refused and Maria succeeds; with the check removed it fails because Mallory's transaction succeeds. The `managed-fund` program is unchanged.

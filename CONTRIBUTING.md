@@ -48,7 +48,7 @@ For an existing test pattern to follow, see `basics/counter/anchor/programs/coun
 ### LiteSVM
 
 - Every example is tested with Rust + LiteSVM; the old `@solana/web3.js` v1 / `solana-bankrun` / ts-mocha TypeScript suites were removed (see [CHANGELOG.md](./CHANGELOG.md)).
-- The only remaining `@solana/web3.js` v1 usage is in a couple of wallet-adapter frontend demo apps under `tokens/token-extensions/`.
+- The repository has no `@solana/web3.js` v1 code: the frontend apps that used it were removed (see [CHANGELOG.md](./CHANGELOG.md)).
 
 ## Documentation
 
