@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - PDA rent payer: only the upgrade authority sets up the rent vault
+
+- `init_rent_vault` could be called by any wallet, in all three versions. It creates the one rent
+  vault config and records its caller as the only wallet that may spend from the vault, so the
+  first wallet to call it after deployment held that role for good.
+- The signer must be the program's upgrade authority, read from the program's `ProgramData`
+  account. Any other wallet is refused with `NotUpgradeAuthority`.
+- Breaking for clients: one new read-only account, `program_data`, after `rent_vault_config`.
+
 ## [2026-12-22] - Managed fund: only the upgrade authority sets up the mock swap router
 
 - `initialize_router` in the mock swap router that ships with managed fund could be called by any
