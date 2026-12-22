@@ -1,6 +1,6 @@
 use {
     quasar_lang::{Address, wrapper::ProgramId},
-    quasar_pda_mint_authority::{Amount, Decimals, ID},
+    quasar_pda_mint_authority::{Amount, Decimals, ID, TokenMinterError},
     quasar_spl::token::Token,
     quasar_test::Test,
     solana_program_option::COption,
@@ -25,16 +25,56 @@ fn mint_authority_pda() -> Address {
     Address::find_program_address(&[b"mint_authority"], &ID).0
 }
 
-/// The program and classic SPL Token, with `PAYER` funded.
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(t: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    t.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
+/// The program and classic SPL Token, with `PAYER` funded. `PAYER` deployed
+/// the program, so it is the upgrade authority and the only wallet that can
+/// create the token.
 fn setup() -> Test {
     let mut t = Test::new(ID, "quasar_pda_mint_authority");
     t.add_elf(Token::ID, Test::spl_token_elf());
     t.set(PAYER, SYSTEM, 10_000_000_000, vec![]);
+    add_program_data(&mut t, PAYER);
     t
 }
 
 fn create_mint(t: &mut Test, decimals: u8) -> quasar_test::Outcome {
-    let accounts = (PAYER, mint_pda(), mint_authority_pda(), Token::ID, SYSTEM);
+    create_mint_as(t, PAYER, decimals)
+}
+
+fn create_mint_as(t: &mut Test, payer: Address, decimals: u8) -> quasar_test::Outcome {
+    let accounts = (
+        payer,
+        program_data_address(),
+        mint_pda(),
+        mint_authority_pda(),
+        Token::ID,
+        SYSTEM,
+    );
     t.run(quasar_pda_mint_authority::create_mint::instruction(
         accounts,
         Decimals { decimals },
@@ -90,6 +130,31 @@ fn create_mint_succeeds_when_the_mint_address_already_holds_lamports() {
         COption::Some(mint_authority_pda())
     );
     assert_eq!(t.owner(&mint_pda), Token::ID);
+}
+
+/// Maria (`PAYER`) deployed the program, so she is its upgrade authority.
+/// Before she has created the token, Mallory calls `create_mint` with
+/// decimals of her own. The token can only be created once and its decimals
+/// cannot be changed, so if the first caller were accepted, Mallory would
+/// set them for good.
+#[test]
+fn only_the_upgrade_authority_can_create_the_token() {
+    let mut t = setup();
+    t.set(MALLORY, SYSTEM, 10_000_000_000, vec![]);
+    let mint_pda = mint_pda();
+    t.set(mint_pda, SYSTEM, 0, vec![]);
+    t.set(mint_authority_pda(), SYSTEM, 0, vec![]);
+
+    create_mint_as(&mut t, MALLORY, 0).fails(TokenMinterError::NotUpgradeAuthority);
+    assert!(
+        t.data(&mint_pda).is_empty() && t.lamports(&mint_pda) == 0,
+        "Mallory created the token"
+    );
+
+    // Maria creates the token with the decimals she chose.
+    create_mint(&mut t, 9).succeeds();
+    let mint_state = Mint::unpack(t.data(&mint_pda)).expect("valid mint");
+    assert_eq!(mint_state.decimals, 9);
 }
 
 /// A mint at the mint PDA whose mint authority is `authority`, and an empty

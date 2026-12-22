@@ -19,7 +19,13 @@ Quasar project:
   `RouterConfig` account (`["router_config"]`) is both its state and its
   signer: it owns the USDC treasury, is the mint authority of every asset it
   mints, and signs the router's token CPIs with its own seeds, as the Fund
-  PDA does for the vaults.
+  PDA does for the vaults. Only the router program's upgrade authority can
+  create it: `initialize_router` takes the router's `ProgramData` account
+  (`program_data`, after `router_config` in its account list), reads the
+  upgrade authority from it, and fails with `NotUpgradeAuthority` for any
+  other signer. That wallet already controls the router's code, so this
+  trusts nobody new; otherwise the first wallet to call would become the
+  authority and set the rate every swap trades at.
 
 Both share the same program IDs as the Anchor build. The mock router mints an
 asset against USDC at an admin-set fixed rate, standing in for a real AMM or
@@ -200,7 +206,9 @@ cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-
 ```
 
 The router suite (`mock-swap-router/tests/mock_swap_router.rs`) exercises initialize, set-rate,
-and a USDC-for-asset swap. The fund suite (`managed-fund/tests/managed_fund.rs`) drives
+and a USDC-for-asset swap, and `only_the_upgrade_authority_can_create_the_router`
+checks that Mallory, who is not the router's upgrade authority, cannot create
+its config (`NotUpgradeAuthority`) and that Maria, who is, can. The fund suite (`managed-fund/tests/managed_fund.rs`) drives
 the manager setup (registry, approve asset, fund, add asset) and a two-program
 deposit that deploys USDC into the basket through the router CPI, asserting share
 minting, vault balances, and treasury flow. A second deposit test shows a price

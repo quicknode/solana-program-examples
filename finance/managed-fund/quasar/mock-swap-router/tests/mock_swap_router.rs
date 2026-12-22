@@ -8,9 +8,11 @@ use {
         sysvar::{Rent, SysvarData},
         wrapper::ProgramId,
     },
-    quasar_mock_swap_router::{ID, SetRateArgs, SwapUsdcForAssetArgs},
+    quasar_mock_swap_router::{
+        ID, SetRateArgs, SwapUsdcForAssetArgs, errors::RouterError, state::RouterConfig,
+    },
     quasar_spl::token::Token,
-    quasar_test::Test,
+    quasar_test::{Outcome, Test},
     solana_program_option::COption,
     solana_program_pack::Pack,
     spl_token_interface::state::{Account as TokenAccount, AccountState, Mint},
@@ -65,6 +67,83 @@ fn tokens(test: &Test, key: Address) -> u64 {
         .amount
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
+/// `initialize_router` with every account in field order.
+fn initialize_router(test: &mut Test, authority: Address, router_config: Address) -> Outcome {
+    test.run(quasar_mock_swap_router::initialize_router::instruction(
+        (
+            authority,
+            USDC_MINT,
+            router_config,
+            program_data_address(),
+            Rent::ID,
+            Token::ID,
+            SYSTEM,
+        ),
+        (),
+    ))
+}
+
+/// Maria (`AUTHORITY`) deployed the router, so she is its upgrade authority.
+/// Before she has created the router config, Mallory calls
+/// `initialize_router`. The config can only be created once and its authority
+/// sets the rate every swap trades at, so if the first caller could create it
+/// Mallory would set the rates for good. Only the upgrade authority may
+/// create it.
+#[test]
+fn only_the_upgrade_authority_can_create_the_router() {
+    const MALLORY: Address = Address::new_from_array([99; 32]);
+    let mut test = Test::new(ID, "quasar_mock_swap_router");
+    test.add_elf(Token::ID, Test::spl_token_elf());
+    let router_config = pda(&[b"router_config"]);
+
+    test.set(AUTHORITY, SYSTEM, 10_000_000_000, vec![]);
+    test.set(MALLORY, SYSTEM, 10_000_000_000, vec![]);
+    add_mint(&mut test, USDC_MINT, AUTHORITY, DECIMALS);
+    add_program_data(&mut test, AUTHORITY);
+    // Every account an instruction names must exist, so the router config
+    // starts as an empty system account.
+    test.set(router_config, SYSTEM, 0, vec![]);
+
+    initialize_router(&mut test, MALLORY, router_config).fails(RouterError::NotUpgradeAuthority);
+    assert!(
+        test.data(&router_config).is_empty() && test.lamports(&router_config) == 0,
+        "Mallory created the router config"
+    );
+
+    // Maria creates the router config and is recorded as its authority.
+    initialize_router(&mut test, AUTHORITY, router_config).succeeds();
+    assert_eq!(
+        test.read::<RouterConfig>(&router_config).authority,
+        AUTHORITY
+    );
+}
+
 #[test]
 fn initialize_and_swap_usdc_for_asset() {
     let mut test = Test::new(ID, "quasar_mock_swap_router");
@@ -91,18 +170,11 @@ fn initialize_and_swap_usdc_for_asset() {
         test.set(key, SYSTEM, 0, vec![]);
     }
 
-    test.run(quasar_mock_swap_router::initialize_router::instruction(
-        (
-            AUTHORITY,
-            USDC_MINT,
-            router_config,
-            Rent::ID,
-            Token::ID,
-            SYSTEM,
-        ),
-        (),
-    ))
-    .succeeds();
+    // `AUTHORITY` deployed the router, so it is the upgrade authority and the
+    // only wallet that can create the router config.
+    add_program_data(&mut test, AUTHORITY);
+
+    initialize_router(&mut test, AUTHORITY, router_config).succeeds();
     test.run(quasar_mock_swap_router::set_rate::instruction(
         (
             AUTHORITY,

@@ -2,6 +2,7 @@
 
 use quasar_lang::{
     cpi::{Cpi, CpiAccount},
+    pda::Seeds,
     prelude::*,
     sysvar::RentSource,
     wrapper::ProgramId,
@@ -15,6 +16,30 @@ const MINT_SPACE: usize = 82;
 
 /// SPL Token instruction tag for `InitializeMint2`.
 const INITIALIZE_MINT_2: u8 = 20;
+
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
+// Quasar 0.2's #[error_code] numbers variants from 6000, the conventional
+// Anchor-compatible offset, so `NotUpgradeAuthority` is 6000.
+#[error_code]
+pub enum TokenMinterError {
+    /// `create_mint` was called by a wallet that is not the program's
+    /// upgrade authority. The token is created once and its decimals cannot
+    /// be changed, so only the wallet that already controls the program's
+    /// code may create it.
+    NotUpgradeAuthority,
+}
 
 /// The PDA at seeds = ["mint"]: the mint's address.
 #[derive(Seeds)]
@@ -76,8 +101,13 @@ mod quasar_pda_mint_authority {
 /// mint at a PDA.
 #[derive(Accounts)]
 pub struct CreateMintAccountConstraints {
+    /// Pays the rent and must be the program's upgrade authority.
     #[account(mut)]
     pub payer: Signer,
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    pub program_data: UncheckedAccount,
     /// The PDA that will become the mint.
     #[account(mut, seeds())]
     pub mint: Pda<UncheckedAccount, MintPda>,
@@ -91,6 +121,29 @@ pub struct CreateMintAccountConstraints {
 
 #[inline(always)]
 fn handle_create_mint(accounts: &mut CreateMintAccountConstraints, decimals: u8) -> Result<()> {
+    // The token is created once, with the decimals passed here, and they
+    // cannot be changed afterwards. Only the wallet that can upgrade the
+    // program may create it: that wallet already controls the program's
+    // code, so this trusts nobody new. Without this check the first wallet
+    // to call would choose the decimals.
+    let (program_data_pda, _) =
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    if accounts.program_data.address() != &program_data_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let program_data = accounts.program_data.data();
+    let payer_address = accounts.payer.address();
+    if program_data.len() < UPGRADE_AUTHORITY_END
+        || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
+        || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
+        || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END] != payer_address.as_ref()
+    {
+        return Err(TokenMinterError::NotUpgradeAuthority.into());
+    }
+
     let mint_authority = *accounts.mint_authority.address();
     let signer = MintPda::seeds().with_bump(accounts.mint.bump());
 

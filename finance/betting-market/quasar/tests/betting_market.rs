@@ -161,6 +161,7 @@ fn send(test: &mut Test, instruction: impl Into<Instruction>) -> Outcome {
 struct InitializeConfigInstruction {
     admin: Address,
     token_mint: Address,
+    program_data: Address,
     default_fee_bps: u16,
     fee_recipient: Address,
 }
@@ -172,6 +173,7 @@ impl From<InitializeConfigInstruction> for Instruction {
                 ix.admin,
                 ix.token_mint,
                 config_address(),
+                ix.program_data,
                 Rent::ID,
                 Token::ID,
                 SYSTEM,
@@ -452,24 +454,103 @@ impl From<CloseEventInstruction> for Instruction {
     }
 }
 
-/// Set the clock to `START_TIME`, register the admin, the stake mint, and the
-/// fee recipient's token account, then initialize the config.
-fn base_world(test: &mut Test) {
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
+/// Set the clock to `START_TIME` and register the admin, the stake mint, and
+/// the fee recipient's token account. `ADMIN` deployed the program, so it is
+/// the upgrade authority and the only wallet that can create the config.
+fn world_without_config(test: &mut Test) {
     test.add_elf(Token::ID, Test::spl_token_elf());
     warp_to_timestamp(test, START_TIME);
     add_wallet(test, ADMIN);
+    add_program_data(test, ADMIN);
     add_mint(test, TOKEN_MINT, ADMIN, 0, DECIMALS);
     add_token_account(test, FEE_RECIPIENT_TOKEN, TOKEN_MINT, FEE_RECIPIENT, 0);
+}
+
+/// Everything in `world_without_config`, then initialize the config.
+fn base_world(test: &mut Test) {
+    world_without_config(test);
     send(
         test,
         InitializeConfigInstruction {
             admin: ADMIN,
             token_mint: TOKEN_MINT,
+            program_data: program_data_address(),
             default_fee_bps: FEE_BPS,
             fee_recipient: FEE_RECIPIENT,
         },
     )
     .succeeds();
+}
+
+/// Maria (`ADMIN`) deployed the program, so she is its upgrade authority.
+/// Before she has created the config, Mallory (`ATTACKER`) calls
+/// `initialize_config` with herself as the signer and as the fee recipient.
+/// The config can only be created once and its admin alone settles every
+/// event, so if the first caller could create it Mallory would choose the
+/// winning outcome of every event for good. Only the upgrade authority may
+/// create it.
+#[test]
+fn only_the_upgrade_authority_can_create_the_config() {
+    let test = &mut Test::new(ID, "quasar_betting_market");
+    world_without_config(test);
+    add_wallet(test, ATTACKER);
+    let config = config_address();
+
+    send(
+        test,
+        InitializeConfigInstruction {
+            admin: ATTACKER,
+            token_mint: TOKEN_MINT,
+            program_data: program_data_address(),
+            default_fee_bps: FEE_BPS,
+            fee_recipient: ATTACKER,
+        },
+    )
+    .fails(BettingError::NotUpgradeAuthority);
+    assert!(
+        test.data(&config).is_empty() && test.lamports(&config) == 0,
+        "Mallory created the config"
+    );
+
+    // Maria creates the config and is recorded as the admin.
+    send(
+        test,
+        InitializeConfigInstruction {
+            admin: ADMIN,
+            token_mint: TOKEN_MINT,
+            program_data: program_data_address(),
+            default_fee_bps: FEE_BPS,
+            fee_recipient: FEE_RECIPIENT,
+        },
+    )
+    .succeeds();
+    assert_eq!(test.read::<Config>(&config).admin, ADMIN);
 }
 
 #[test]
