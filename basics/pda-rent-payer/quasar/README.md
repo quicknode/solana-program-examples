@@ -9,6 +9,10 @@ See also: [Pda Rent Payer overview](../README.md) and the [repository catalog](.
 - PDA signer
 - Rent payer pattern
 
+## Who can set up the vault
+
+Only the program's upgrade authority can call `init_rent_vault`, which records the caller as the one wallet that may spend from the vault. That wallet already controls the program's code, so this trusts nobody new. Otherwise the first wallet to call after deployment would own the vault for good. The instruction's accounts are `payer`, `rent_vault`, `rent_vault_config`, `program_data` (the program's `ProgramData` account, which stores the upgrade authority) and `system_program`. Any other caller is refused with `NotUpgradeAuthority`, which `only_the_upgrade_authority_can_set_up_the_rent_vault` checks.
+
 ## Setup
 
 From `basics/pda-rent-payer/quasar/`:

@@ -2,6 +2,7 @@
 
 use quasar_lang::prelude::*;
 
+pub mod error;
 pub mod instructions;
 pub mod state;
 use instructions::*;
