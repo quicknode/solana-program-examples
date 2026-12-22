@@ -22,8 +22,6 @@ The issuer can choose one of three list modes:
 
 These configurations are stored in the token mint's metadata.
 
-The repo includes a UI (based on the `legacy-next-tailwind-basic` template) to manage allow/block lists. It also lets you create transfer-hook-enabled mints and perform transfers, since most wallets don't currently fetch transfer-hook dependencies on devnet or locally.
-
 ## Who becomes the list authority
 
 `init_config` creates the program's config and records the caller as the list authority, the wallet that decides which wallets are allowed or blocked. The caller must be the program's upgrade authority, the wallet that can replace the program's code. The instruction takes the program's `ProgramData` account, which the loader keeps at the address derived from the program's address, and reads the upgrade authority from it.
@@ -32,19 +30,11 @@ If any wallet could call `init_config`, anyone watching for the deploy could cal
 
 ## Setup
 
-```bash
-pnpm install
-anchor build       # replace your program ID first
-pnpm run build     # build the UI
-pnpm run dev       # serve the UI
-```
-
-### Program tests
-
 From `anchor/`:
 
 ```bash
+anchor build       # replace your program ID first
 anchor test
 ```
 
-LiteSVM integration tests run via `cargo test` (see `Anchor.toml`). The UI is optional and targets devnet or your own cluster configuration.
+LiteSVM integration tests run via `cargo test` (see `Anchor.toml`).

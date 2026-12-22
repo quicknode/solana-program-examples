@@ -18,14 +18,6 @@ anchor build
 anchor test
 ```
 
-### JS client
-
-```bash
-cd app
-pnpm install
-pnpm dev
-```
-
 ## Minting flow
 
 Creating an NFT this way:
@@ -53,8 +45,6 @@ Each level has a `GameData` account at the program derived address with seeds `[
 const TIME_TO_REFILL_ENERGY: i64 = 60; // seconds per energy point
 const MAX_ENERGY: u64 = 100;
 ```
-
-The JS client subscribes to the player account via WebSocket and runs the same energy calculation locally to show a countdown timer.
 
 ## Project structure
 
@@ -90,8 +80,5 @@ If you want to start fresh:
 
 1. Install [Anchor](https://www.anchor-lang.com/docs/installation).
 2. `cd anchor`, then `anchor build` and `anchor program deploy`.
-3. Copy the printed program ID into `lib.rs`, `Anchor.toml`, and `app/utils/anchor.ts`.
+3. Copy the printed program ID into `lib.rs` and `Anchor.toml`.
 4. Rebuild and redeploy.
-5. `cd app && pnpm install && pnpm dev` to run the client.
-
-After changing the program, copy the regenerated IDL types from `target/idl/` into the client so they stay in sync.

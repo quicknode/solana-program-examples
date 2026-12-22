@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Frontend apps removed
+
+- Removed the three TypeScript frontend apps: `finance/managed-fund/anchor/app` and
+  `finance/managed-fund/anchor-v1/app` (Vite), the allow/block-list token's Next.js app in
+  `tokens/token-extensions/transfer-hook/allow-block-list-token` (with the `src/` IDL exports in
+  its `anchor/` and `anchor-v1/` folders), and `nft/metadata-pointer/app` (Next.js). They used
+  `@solana/web3.js` v1 and sent legacy transactions, and none of them tested the programs. Every
+  program and its Rust tests stay, and the tests send v1 transactions.
+- Removed managed-fund's `PRODUCT.md` files, which described the frontend.
+- Removed the "Managed fund app" job from the TypeScript workflow.
+- The READMEs no longer describe the apps.
+
 ## [2026-12-22] - Rust 1.100.1
 
 - `rust-toolchain.toml` moves from Rust 1.99.1 to 1.100.1, for every workflow. The repository
