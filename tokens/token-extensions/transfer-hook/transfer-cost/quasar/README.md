@@ -88,10 +88,13 @@ Prerequisites: the [Quasar](https://quasar-lang.com/docs) CLI and the [Agave](ht
 
 ## Testing
 
-The tests run in-process with `quasar-test`, against the program `quasar build` compiled:
+In-process tests via **Mollusk** (`framework = "mollusk"` in `Quasar.toml`). They run the
+program that `quasar build` writes to `target/deploy/`, with the Token Extensions Program, the
+Classic Token Program and the associated token program loaded beside it, so build first:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
 The tests send `TransferChecked` instructions to the Token Extensions Program, which reads the

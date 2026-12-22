@@ -1,23 +1,15 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
 use quasar_lang::{
-    cpi::{CpiCall, InstructionAccount},
+    cpi::{Cpi, CpiAccount},
+    pda::SignerSeeds,
     prelude::*,
+    sysvar::RentSource,
+    wrapper::ProgramId,
 };
-
-#[cfg(test)]
-mod tests;
+use quasar_spl::prelude::Token2022;
 
 declare_id!("6g5URpqqurW8RbKjuGeRCVZBKky3J4kYcLeotQ6vj6UT");
-
-pub struct Token2022Program;
-impl Id for Token2022Program {
-    const ID: Address = Address::new_from_array([
-        6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252,
-        77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252,
-    ]);
-}
 
 /// Creates a token account with the ImmutableOwner extension, which prevents
 /// the owner of the token account from being reassigned.
@@ -25,8 +17,8 @@ impl Id for Token2022Program {
 mod quasar_immutable_owner {
     use super::*;
 
-    #[instruction(discriminator = 0)]
-    pub fn initialize(ctx: Ctx<InitializeAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn initialize(mut ctx: Ctx<InitializeAccountConstraints>) -> Result<()> {
         handle_initialize(&mut ctx.accounts)
     }
 }
@@ -38,35 +30,30 @@ pub struct InitializeAccountConstraints {
     #[account(mut)]
     pub token_account: Signer,
     pub mint_account: UncheckedAccount,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<(), ProgramError> {
+fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<()> {
     // 165 (base) + 1 (account type) + 4 (TLV header, ImmutableOwner is zero-size) = 170 bytes
-    let account_size: u64 = 170;
-    let lamports = Rent::get()?.try_minimum_balance(account_size as usize)?;
+    let account_size = 170;
 
-    // 1. Create account
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.token_account,
-            lamports,
-            account_size,
-            accounts.token_program.to_account_view().address(),
-        )
-        .invoke()?;
+    // 1. Create the account, rent exempt and owned by Token-2022.
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.token_account,
+        account_size,
+        &Token2022::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
 
     // 2. Initialize ImmutableOwner extension: opcode 22 (no additional data)
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
-        [InstructionAccount::writable(
-            accounts.token_account.to_account_view().address(),
-        )],
-        [accounts.token_account.to_account_view()],
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.token_account)],
         [22u8],
     )
     .invoke()?;
@@ -74,17 +61,13 @@ fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<(), 
     // 3. InitializeAccount3: opcode 18, owner pubkey
     let mut data = [0u8; 33];
     data[0] = 18;
-    data[1..33].copy_from_slice(accounts.payer.to_account_view().address().as_ref());
+    data[1..33].copy_from_slice(accounts.payer.address().as_ref());
 
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
+    Cpi::new(
+        &accounts.token_program,
         [
-            InstructionAccount::writable(accounts.token_account.to_account_view().address()),
-            InstructionAccount::readonly(accounts.mint_account.to_account_view().address()),
-        ],
-        [
-            accounts.token_account.to_account_view(),
-            accounts.mint_account.to_account_view(),
+            CpiAccount::writable(&mut accounts.token_account),
+            CpiAccount::readonly(&accounts.mint_account),
         ],
         data,
     )

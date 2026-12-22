@@ -1,15 +1,34 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::{prelude::*, sysvars::Sysvar};
+use quasar_lang::{
+    cpi::{Cpi, CpiAccount},
+    pda::SignerSeeds,
+    prelude::*,
+    sysvar::RentSource,
+    wrapper::ProgramId,
+};
 use quasar_spl::prelude::*;
-
-#[cfg(test)]
-mod tests;
 
 declare_id!("GwvQ53QTu1xz3XXYfG5m5jEqwhMBvVBudPS8TUuFYnhT");
 
 /// SPL Mint account size in bytes.
 const MINT_SPACE: usize = 82;
+
+/// SPL Token `InitializeMint2` instruction tag.
+const INITIALIZE_MINT_2: u8 = 20;
+
+/// The number of decimals for the new mint.
+#[derive(InstructionData)]
+pub struct Decimals {
+    pub decimals: u8,
+}
+
+/// How many minor units (the raw integer the token program operates on) to
+/// mint. No scaling happens onchain.
+#[derive(InstructionData)]
+pub struct Amount {
+    pub amount: u64,
+}
 
 /// Creates a token mint and mints initial tokens to the creator's token account.
 ///
@@ -21,20 +40,16 @@ mod quasar_create_token {
     use super::*;
 
     /// Create a new token mint with the caller-supplied number of decimals.
-    #[instruction(discriminator = 0)]
-    pub fn create_token(
-        ctx: Ctx<CreateTokenAccountConstraints>,
-        decimals: u8,
-    ) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn create_token(mut ctx: Ctx<CreateTokenAccountConstraints, Decimals>) -> Result<()> {
+        let decimals = ctx.data.decimals;
         handle_create_token(&mut ctx.accounts, decimals)
     }
 
     /// Mint `amount` minor units to the creator's token account.
-    #[instruction(discriminator = 1)]
-    pub fn mint_tokens(
-        ctx: Ctx<MintTokensAccountConstraints>,
-        amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(1)]
+    pub fn mint_tokens(mut ctx: Ctx<MintTokensAccountConstraints, Amount>) -> Result<()> {
+        let amount = ctx.data.amount;
         handle_mint_tokens(&mut ctx.accounts, amount)
     }
 }
@@ -43,8 +58,8 @@ mod quasar_create_token {
 ///
 /// The mint is created and initialized in the handler (create_account +
 /// initialize_mint2 CPIs) rather than through Quasar's `mint(...)` init
-/// constraint, because constraint arguments must be account fields or
-/// literals and cannot reference the `decimals` instruction argument.
+/// constraint, so the mint keeps its `UncheckedAccount` type and the
+/// accounts the instruction takes stay the same.
 #[derive(Accounts)]
 pub struct CreateTokenAccountConstraints {
     #[account(mut)]
@@ -52,61 +67,62 @@ pub struct CreateTokenAccountConstraints {
     /// The new mint. Must sign (it is a fresh keypair account).
     #[account(mut)]
     pub mint: UncheckedAccount,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
 /// Accounts for minting tokens to an existing token account.
+// Token accounts and mints are `InterfaceAccount`s, not `Account`s: Quasar
+// 0.2.0's IDL build cannot describe the classic layout's `COption` fields,
+// so `Account<Mint>` fails `quasar build`. `Program<Token>` still limits
+// every call to classic SPL Token, which refuses Token-2022 accounts.
 #[derive(Accounts)]
 pub struct MintTokensAccountConstraints {
     #[account(mut)]
     pub authority: Signer,
     #[account(mut)]
-    pub mint: Account<Mint>,
+    pub mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub token_account: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub token_account: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 #[inline(always)]
-fn handle_create_token(
-    accounts: &mut CreateTokenAccountConstraints,
-    decimals: u8,
-) -> Result<(), ProgramError> {
-    let payer_address = *accounts.payer.address();
+fn handle_create_token(accounts: &mut CreateTokenAccountConstraints, decimals: u8) -> Result<()> {
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.mint,
+        MINT_SPACE,
+        &Token::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
 
-    let rent = Rent::get()?;
-    let lamports = rent.minimum_balance_unchecked(MINT_SPACE);
+    // Quasar 0.2.0's quasar-spl has no public `initialize_mint2` helper, so
+    // the call is built by hand: the tag, the decimals, the mint authority,
+    // then `COption::None` (one zero byte) for the freeze authority.
+    let mut data = [0u8; 35];
+    data[0] = INITIALIZE_MINT_2;
+    data[1] = decimals;
+    data[2..34].copy_from_slice(accounts.payer.address().as_ref());
 
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.mint,
-            lamports,
-            MINT_SPACE as u64,
-            accounts.token_program.address(),
-        )
-        .invoke()?;
-
-    accounts
-        .token_program
-        .initialize_mint2(&accounts.mint, decimals, &payer_address, None)
-        .invoke()
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.mint)],
+        data,
+    )
+    .invoke()
 }
 
 #[inline(always)]
-fn handle_mint_tokens(
-    accounts: &mut MintTokensAccountConstraints,
-    amount: u64,
-) -> Result<(), ProgramError> {
-    accounts
-        .token_program
-        .mint_to(
-            &accounts.mint,
-            &accounts.token_account,
-            &accounts.authority,
-            amount,
-        )
-        .invoke()
+fn handle_mint_tokens(accounts: &mut MintTokensAccountConstraints, amount: u64) -> Result<()> {
+    token::mint_to(
+        &accounts.token_program,
+        &mut accounts.mint,
+        &mut accounts.token_account,
+        &accounts.authority,
+        amount,
+    )
+    .invoke()
 }

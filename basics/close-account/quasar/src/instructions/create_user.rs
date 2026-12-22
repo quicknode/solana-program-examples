@@ -1,34 +1,24 @@
-use {
-    crate::state::{User, UserInner},
-    quasar_lang::{prelude::*, sysvars::Sysvar},
-};
+use {crate::state::User, quasar_lang::prelude::*};
 
-/// Accounts for creating a new user.
+/// Accounts for creating a new user. `init` creates the account at its
+/// capacity; after the handler its length follows the name, and the user
+/// gets back the rent the unused room held.
 #[derive(Accounts)]
 pub struct CreateUserAccountConstraints {
     #[account(mut)]
     pub user: Signer,
-    #[account(mut, init, payer = user, address = User::seeds(user.address()))]
-    pub user_account: Account<User>,
+    #[account(init(payer = user), seeds(user))]
+    pub user_account: Pda<Account<User>>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-pub fn handle_create_user(
-    accounts: &mut CreateUserAccountConstraints,
-    name: &str,
-    bump: u8,
-) -> Result<(), ProgramError> {
-    let user_address = *accounts.user.to_account_view().address();
-    let rent = Rent::get()?;
-    accounts.user_account.set_inner(
-        UserInner {
-            bump,
-            user: user_address,
-            name,
-        },
-        accounts.user.to_account_view(),
-        rent.lamports_per_byte(),
-        rent.exemption_threshold_raw(),
-    )
+pub fn handle_create_user(accounts: &mut CreateUserAccountConstraints, name: &str) -> Result<()> {
+    let user_address = *accounts.user.address();
+    let user_account = &mut accounts.user_account;
+    let bump = user_account.bump();
+    user_account.set_bump(bump)?;
+    user_account.set_user(user_address)?;
+    user_account.set_name(name)?;
+    Ok(())
 }

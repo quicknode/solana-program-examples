@@ -36,8 +36,9 @@ always refers to the amounts actually moved. Error codes live in
 `initialize_pool` requires `mint_a` to sort strictly below `mint_b`, failing
 with `InvalidMintOrder` otherwise, so each pair of mints has exactly one pool
 rather than an (X, Y) pool and a (Y, X) pool splitting its liquidity. Passing
-the same mint as both fails earlier, with Quasar's `AccountBorrowFailed`, since
-the runtime hands the program the second slot as a duplicate of the first.
+the same mint as both fails earlier, with Quasar's `DuplicateAccount` (3000),
+since the runtime hands the program the second slot as a duplicate of the
+first.
 
 `swap_tokens` refuses to trade while either LP-claimable reserve is zero,
 failing with `EmptyPoolReserve`. Against an empty input side the
@@ -59,13 +60,26 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+In-process tests in `tests/token_swap.rs`, run on Mollusk through `quasar-test`:
 
 ```bash
-cargo test
+quasar test
 ```
 
-Tests invoke instruction handlers and assert onchain state. No local validator.
+Tests build each instruction with its generated `instruction(..)` builder, run
+it against the compiled program and the SPL Token program, and assert onchain
+state. No local validator.
+
+## Hand-built token calls
+
+Quasar 0.2.0's `quasar_spl::token` provides `transfer`, `mint_to`, `burn` and
+`close_account` only, and its `init(..), mint(..)` and `init(..), token(..)`
+take no `seeds`. `src/token_calls.rs` builds `TransferChecked`,
+`InitializeAccount3` and `InitializeMint2` by hand, and `initialize_pool`
+creates the LP mint, both reserves and the creator's LP token account itself.
+Token accounts that `deposit_liquidity`, `withdraw_liquidity` and
+`swap_tokens` create when missing are loaded as signers, so a client signs
+for them with their keypairs.
 
 ## Usage
 

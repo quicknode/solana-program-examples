@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-18
+
+Ported to Quasar 0.2.0 (rev `1515a67`), built with Rust 1.99.1. The program,
+its instructions and discriminators, accounts and their order, account
+layouts, seeds and `declare_id` are unchanged, and it still takes Classic
+Token Program tokens only.
+
+- Instruction arguments are `#[derive(InstructionData)]` structs
+  (`InitializeMarketArgs`, `WriteOptionArgs`, `BuyOptionArgs`), PDAs are
+  `Pda<..>` with `seeds(..)` constraints that check the bumps the accounts
+  store, and state is read with getters and written with setters.
+- Mints and token accounts are `InterfaceAccount<Mint>` and
+  `InterfaceAccount<TokenAccount>`, because Quasar 0.2.0's IDL build cannot
+  describe the classic layout. `Program<Token>` keeps every call on the
+  Classic Token Program.
+- `quasar-spl` 0.2.0 has no `transfer_checked`, no way to create a token
+  account at a PDA with `init`, and no Associated Token Account support, so
+  `src/instructions/shared.rs` and `initialize_market.rs` build those calls
+  by hand: `TransferChecked`, `InitializeAccount3`, and the Associated Token
+  Account program's `CreateIdempotent`.
+- `initialize_market` creates both vaults with `system::create` signed by
+  their seeds, then initializes them. The 0.1.0 build declared them
+  `init(idempotent)`, but no account can exist at either address before the
+  call, since only this program can sign for them.
+- `write_option`, `cancel_option`, `reclaim_collateral` and
+  `collect_proceeds` call `CreateIdempotent` for the writer's underlying
+  account at the start of the handler, every time. That program creates the
+  account if needed and refuses an address that is not the writer's
+  associated token account, or an existing account with another mint or
+  owner. It costs a call even when the account exists.
+- Framework error codes changed with Quasar 0.2.0: a failed `has_one` is
+  `HasOne` (3004, was `HasOneMismatch`), one address in two account slots is
+  `DuplicateAccount` (3000, was `AccountBorrowFailed`), an uncreated option
+  account is `DataLength` (3002, was `IllegalOwner`), and a wrong PDA is
+  `ProgramError::InvalidSeeds`. The program's own errors keep their codes
+  from 6000.
+- The tests moved from `src/tests.rs` to `tests/options.rs` on the 0.2.0
+  `quasar-test` harness, which loads the Associated Token Account program
+  from `mollusk-svm-programs-token`. All 35 (the 34 of the 0.1.0 suite and
+  `only_the_upgrade_authority_can_create_a_market`) keep their scenarios and
+  assertions; the four that check framework errors assert the new codes.
+- `NotUpgradeAuthority` keeps code 6012, but Quasar 0.2.0's `#[error_code]`
+  numbers errors by position and refuses an explicit code such as the
+  0.1.0 build's `NotUpgradeAuthority = 6012`. `OptionsError` therefore gains
+  `TransferFeeNotSupported` at 6011, the Anchor versions' code for it, to
+  hold the place. This build never returns it: it takes Classic Token
+  Program tokens only, which cannot carry a transfer fee.
+
 ## 2026-12-22
 
 - Only the program's upgrade authority can create a market (new error `NotUpgradeAuthority`, code 6012, the same code as in the Anchor versions; the other codes are unchanged). `initialize_market` could be called by anyone, and there is one market per pair of tokens, so the first caller chose the admin and the fee for the pair for good. `initialize_market` now takes the program's `ProgramData` account, placed after `quote_vault` and before `token_program`, and fails unless `admin` is the upgrade authority stored there. Clients must pass the new account. Tested by `only_the_upgrade_authority_can_create_a_market`.

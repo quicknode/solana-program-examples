@@ -1,11 +1,11 @@
 use quasar_lang::prelude::*;
 
-/// Program errors. `#[error_code]` assigns the numeric codes (starting at 6000,
-/// matching Anchor's base) and generates the `From<BettingError> for
-/// ProgramError` conversion that `?` and `require!` use.
+/// Program errors. `#[error_code]` numbers the variants from 6000, matching
+/// Anchor's base, and generates the `From<BettingError> for ProgramError`
+/// conversion that `?` and `require!` use.
 #[error_code]
 pub enum BettingError {
-    FeeTooHigh = 6000,
+    FeeTooHigh,
     Unauthorized,
     EventNotOpen,
     EventNotSettled,

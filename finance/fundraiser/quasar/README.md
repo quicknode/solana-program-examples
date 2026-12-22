@@ -35,14 +35,14 @@ quasar build
 
 Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://docs.anza.xyz/) toolchain (see `Quasar.toml`).
 
-`quasar build` also regenerates the Rust client crate under `target/client/rust/`, which the tests use for typed instruction builders.
+`quasar build` builds the IDL, then the SBF program at `target/deploy/quasar_fundraiser.so`, which the tests load.
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+In-process tests with the Quasar 0.2.0 `quasar-test` harness, which runs the built program under Mollusk (`cargo test`, the command `Quasar.toml` names):
 
 ```bash
 quasar test
 ```
 
-The tests in `src/tests.rs` drive the real instruction handlers end to end (initialize_fundraiser, contribute, check_contributions, refund, close_contribution, close_fundraiser), assert vault and contributor token balances plus account state after every step, and use `QuasarSvm::warp_to_timestamp` to test both sides of the deadline. They also cover the rejection paths: contributing after the deadline, refunding early or after a successful raise, paying out below target, passing a vault not bound to the fundraiser, refunding against another contributor's record, closing a contribution account before the claim, and closing the fundraiser early, with contributions unrefunded, or with Contribution accounts open. `stale_contribution_cannot_refund_from_next_raise` (see `src/tests.rs`) runs two raises at the same address and checks that a first-raise contributor cannot take a refund from the second. No local validator is needed.
+The tests in `tests/fundraiser.rs` send every instruction to the built program end to end (initialize_fundraiser, contribute, check_contributions, refund, close_contribution, close_fundraiser), assert vault and contributor token balances plus account state after every step, and rewrite the Clock sysvar account to test both sides of the deadline. They also cover the rejection paths: contributing after the deadline, refunding early or after a successful raise, paying out below target, passing a vault not bound to the fundraiser, refunding against another contributor's record, closing a contribution account before the claim, and closing the fundraiser early, with contributions unrefunded, or with Contribution accounts open. `stale_contribution_cannot_refund_from_next_raise` (see `tests/fundraiser.rs`) runs two raises at the same address and checks that a first-raise contributor cannot take a refund from the second. No local validator is needed.

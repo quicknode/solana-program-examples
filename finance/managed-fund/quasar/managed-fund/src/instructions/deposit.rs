@@ -1,24 +1,24 @@
-use quasar_lang::cpi::Seed;
-use quasar_lang::prelude::*;
-use quasar_lang::remaining::RemainingAccounts;
-use quasar_lang::sysvars::Sysvar as _;
+use quasar_lang::{
+    cpi::{Cpi, CpiAccount},
+    prelude::*,
+};
 use quasar_spl::prelude::*;
 
+use crate::basket::{BasketAccounts, present};
 use crate::errors::FundError;
 use crate::oracle::{
     asset_value_in_usdc, asset_value_in_usdc_rounded_up, load_price, read_token_amount,
     usdc_to_asset_amount,
 };
+use crate::router::{RouterProgram, swap_data};
 use crate::state::{
-    load_asset_config, read_asset_holdings, snapshot_fund, write_asset_holdings, Fund,
-    ShareMintPda, UsdcVaultPda, FUND_SEED, MINIMUM_SHARES,
+    Fund, MINIMUM_SHARES, ShareMintPda, UsdcVaultPda, load_asset_config, read_asset_holdings,
+    write_asset_holdings,
 };
+use crate::token_calls::transfer_checked;
 
 /// Discriminator of the router's `swap_usdc_for_asset` instruction.
 const ROUTER_SWAP_USDC_FOR_ASSET: u8 = 2;
-/// One `swap_usdc_for_asset` CPI: 9 accounts, 17 data bytes (disc + 2 u64).
-const SWAP_ACCOUNTS: usize = 9;
-const SWAP_DATA_LEN: usize = 17;
 /// remaining_accounts arrive as, per asset index 0..asset_count:
 ///   [asset_config, vault, asset_mint, asset_rate, price_feed]
 const ACCOUNTS_PER_ASSET: usize = 5;
@@ -30,26 +30,29 @@ pub struct DepositAccountConstraints {
 
     #[account(
         mut,
-        address = Fund::seeds(fund.index.into()),
-        has_one(usdc_mint) @ FundError::InvalidUsdcMint,
+        seeds(fund.index(), bump = fund.bump()),
+        has_one(usdc_mint @ FundError::InvalidUsdcMint),
     )]
-    pub fund: Account<Fund>,
+    pub fund: Pda<Account<Fund>>,
 
-    #[account(mut, address = ShareMintPda::seeds(fund.address()))]
-    pub share_mint: InterfaceAccount<Mint>,
+    #[account(mut, seeds(fund))]
+    pub share_mint: Pda<InterfaceAccount<Mint>, ShareMintPda>,
 
-    pub usdc_mint: Account<Mint>,
+    // Mints and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL
+    // build cannot describe the classic layout's `COption` fields.
+    // `Program<Token>` still limits every call to classic SPL Token.
+    pub usdc_mint: InterfaceAccount<Mint>,
 
     #[account(mut)]
-    pub depositor_usdc_account: Account<Token>,
+    pub depositor_usdc_account: InterfaceAccount<TokenAccount>,
 
     // The depositor's share account. Must already exist and be owned by the
     // depositor (verified before shares are minted).
     #[account(mut)]
-    pub depositor_share_account: Account<Token>,
+    pub depositor_share_account: InterfaceAccount<TokenAccount>,
 
-    #[account(mut, address = UsdcVaultPda::seeds(fund.address()))]
-    pub vault_usdc: InterfaceAccount<Token>,
+    #[account(mut, seeds(fund))]
+    pub vault_usdc: Pda<InterfaceAccount<TokenAccount>, UsdcVaultPda>,
 
     /// Router config PDA (mock-swap-router); it owns the treasury and signs the
     /// router's token CPIs.
@@ -59,89 +62,76 @@ pub struct DepositAccountConstraints {
     #[account(mut)]
     pub router_usdc_treasury: UncheckedAccount,
     /// The swap router program, verified against the fund's stored router.
-    pub swap_router_program: UncheckedAccount,
+    pub swap_router_program: RouterProgram,
 
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
-}
 
-pub(crate) fn get_view<'a>(
-    remaining: &RemainingAccounts<'a>,
-    index: usize,
-) -> Result<AccountView, ProgramError> {
-    let account = remaining
-        .get(index)?
-        .ok_or(FundError::IncompleteAssetAccounts)?;
-    // SAFETY: forwarded/read-only; no mutable alias is taken across these views.
-    Ok(unsafe { account.as_account_view_unchecked() }.clone())
+    /// For each asset index 0..asset_count, in order: asset_config, vault,
+    /// asset_mint, asset_rate, price_feed. The client marks each vault and
+    /// asset mint writable, since the router's swap changes both; the
+    /// generated client passes remaining accounts read-only.
+    pub basket: Remaining<UncheckedAccount>,
 }
 
 #[inline(always)]
 pub fn handle_deposit(
     accounts: &mut DepositAccountConstraints,
-    remaining: RemainingAccounts<'_>,
     usdc_amount: u64,
     minimum_shares: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(usdc_amount > 0, FundError::ZeroDeposit);
     require!(
-        u16::from(accounts.fund.total_weight_bps) == 10_000,
+        accounts.fund.total_weight_bps() == 10_000,
         FundError::FundNotFullyAllocated
     );
 
-    let asset_count = accounts.fund.asset_count as usize;
+    let asset_count = accounts.fund.asset_count() as usize;
     // Exactly five accounts per asset - no more, no less - so no asset can be
     // omitted from the NAV computation.
-    require!(
-        remaining.get(asset_count * ACCOUNTS_PER_ASSET)?.is_none(),
-        FundError::IncompleteAssetAccounts
-    );
+    let mut basket =
+        BasketAccounts::<ACCOUNTS_PER_ASSET>::collect(&mut accounts.basket, asset_count)?;
 
-    let total_shares = u64::from(accounts.fund.total_shares);
-    let usdc_decimals = accounts.usdc_mint.decimals;
-    let fund_index = u64::from(accounts.fund.index);
-    let fund_bump = accounts.fund.bump;
+    let total_shares = accounts.fund.total_shares();
+    let usdc_decimals = accounts.usdc_mint.decimals();
+    let fund_index = accounts.fund.index();
+    let fund_bump = accounts.fund.bump();
     let fund_key = *accounts.fund.address();
-    let max_slippage_bps = u16::from(accounts.fund.max_slippage_bps);
-    let router_program_addr = *accounts.swap_router_program.to_account_view().address();
+    let max_slippage_bps = accounts.fund.max_slippage_bps();
 
-    require_keys_eq!(
-        router_program_addr,
-        accounts.fund.swap_router,
+    require!(
+        accounts.swap_router_program.address() == accounts.fund.swap_router(),
         FundError::InvalidSwapRouter
     );
 
-    let now = i64::from(Clock::get()?.unix_timestamp);
+    let now = Clock::get()?.unix_timestamp;
 
     // The holdings the program has accounted for, not the vaults' token
     // balances: a donation straight into a vault changes a balance and none of
     // these, so it cannot move the share price.
-    let snapshot = snapshot_fund(&accounts.fund);
-    let mut usdc_holdings = snapshot.usdc_holdings;
-    let mut asset_holdings = read_asset_holdings(&snapshot.asset_holdings);
+    let mut usdc_holdings = accounts.fund.usdc_holdings();
+    let mut asset_holdings = read_asset_holdings(accounts.fund.asset_holdings());
 
     // Net asset value over the complete asset set.
     // Each asset is valued rounding up, so NAV is never understated and the
     // floored share count rounds against the depositor, not the holders.
     let mut nav: u128 = usdc_holdings as u128;
     for (index, &amount) in asset_holdings.iter().enumerate().take(asset_count) {
-        let config_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET)?;
-        let vault_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 1)?;
-        let feed_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 4)?;
-
-        let config = load_asset_config(&config_view)?;
-        require_keys_eq!(config.fund, fund_key, FundError::InvalidAssetAccount);
+        let [config, vault, _, _, feed] = basket.asset(index)?;
+        let config = load_asset_config(present(config)?)?;
+        let vault = present(vault)?;
+        let feed = present(feed)?;
+        require!(config.fund == fund_key, FundError::InvalidAssetAccount);
         require!(
             config.index as usize == index,
             FundError::InvalidAssetAccount
         );
-        require_keys_eq!(
-            *vault_view.address(),
-            config.vault,
+        require!(
+            *vault.address() == config.vault,
             FundError::InvalidAssetAccount
         );
 
-        let price = load_price(&feed_view, &config.price_feed, now)?;
+        let price = load_price(feed, &config.price_feed, now)?;
         nav = nav
             .checked_add(asset_value_in_usdc_rounded_up(
                 amount as u128,
@@ -162,40 +152,32 @@ pub fn handle_deposit(
         .ok_or(FundError::MathOverflow)?;
 
     // Pull the depositor's USDC into the fund's USDC vault.
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.depositor_usdc_account,
-            &accounts.usdc_mint,
-            &accounts.vault_usdc,
-            &accounts.depositor,
-            usdc_amount,
-            usdc_decimals,
-        )
-        .invoke()?;
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.depositor_usdc_account,
+        &accounts.usdc_mint,
+        &mut accounts.vault_usdc,
+        &accounts.depositor,
+        usdc_amount,
+        usdc_decimals,
+    )
+    .invoke()?;
+    accounts.vault_usdc.reload()?;
 
-    let index_bytes = fund_index.to_le_bytes();
-    let bump = [fund_bump];
-    let seeds = [
-        Seed::from(FUND_SEED),
-        Seed::from(index_bytes.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
+    let seeds = Fund::seeds(&fund_index).with_bump(fund_bump);
 
     // Deploy the deposit across the basket at its target weights, each leg
     // swapped through the router under an oracle-anchored slippage floor. The
     // fund PDA signs, since the USDC leaves a vault only it controls.
     for (index, holding) in asset_holdings.iter_mut().enumerate().take(asset_count) {
-        let config_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET)?;
-        let vault_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 1)?;
-        let mint_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 2)?;
-        let rate_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 3)?;
-        let feed_view = get_view(&remaining, index * ACCOUNTS_PER_ASSET + 4)?;
-
-        let config = load_asset_config(&config_view)?;
-        require_keys_eq!(
-            *mint_view.address(),
-            config.mint,
+        let [config, vault, mint, rate, feed] = basket.asset(index)?;
+        let config = load_asset_config(present(config)?)?;
+        let vault = present(vault)?;
+        let mint = present(mint)?;
+        let rate = present(rate)?;
+        let feed = present(feed)?;
+        require!(
+            *mint.address() == config.mint,
             FundError::InvalidAssetAccount
         );
 
@@ -215,7 +197,7 @@ pub fn handle_deposit(
 
         // Oracle-anchored floor: expected_out is what deploy_usdc buys at the
         // Pyth price, allowed to fall short by at most max_slippage_bps.
-        let price = load_price(&feed_view, &config.price_feed, now)?;
+        let price = load_price(feed, &config.price_feed, now)?;
         let expected_out =
             usdc_to_asset_amount(deploy_usdc as u128, price, config.decimals, usdc_decimals)?;
         let minimum_asset_out: u64 = expected_out
@@ -228,32 +210,32 @@ pub fn handle_deposit(
 
         // Record what the swap actually moves, measured on the vaults, rather
         // than what was asked for.
-        let asset_before = read_token_amount(&vault_view)?;
+        let asset_before = read_token_amount(vault)?;
         let usdc_before = accounts.vault_usdc.amount();
-
-        let mut data = [0u8; SWAP_DATA_LEN];
-        data[0] = ROUTER_SWAP_USDC_FOR_ASSET;
-        data[1..9].copy_from_slice(&deploy_usdc.to_le_bytes());
-        data[9..17].copy_from_slice(&minimum_asset_out.to_le_bytes());
 
         // Router `swap_usdc_for_asset` account order:
         //   caller, router_config, asset_rate, usdc_mint, asset_mint,
         //   caller_usdc_account, caller_asset_account, router_usdc_treasury,
         //   token_program.
-        let mut cpi = CpiDynamic::<SWAP_ACCOUNTS, SWAP_DATA_LEN>::new(&router_program_addr);
-        cpi.push_account(accounts.fund.to_account_view(), true, false)?;
-        cpi.push_account(accounts.router_config.to_account_view(), false, false)?;
-        cpi.push_account(&rate_view, false, false)?;
-        cpi.push_account(accounts.usdc_mint.to_account_view(), false, false)?;
-        cpi.push_account(&mint_view, false, true)?;
-        cpi.push_account(accounts.vault_usdc.to_account_view(), false, true)?;
-        cpi.push_account(&vault_view, false, true)?;
-        cpi.push_account(accounts.router_usdc_treasury.to_account_view(), false, true)?;
-        cpi.push_account(accounts.token_program.to_account_view(), false, false)?;
-        cpi.set_data(&data)?;
-        cpi.invoke_signed(&seeds)?;
+        Cpi::new(
+            &accounts.swap_router_program,
+            [
+                CpiAccount::readonly(&accounts.fund).signer(),
+                CpiAccount::readonly(&accounts.router_config),
+                CpiAccount::readonly(rate),
+                CpiAccount::readonly(&accounts.usdc_mint),
+                CpiAccount::writable(mint),
+                CpiAccount::writable(&mut accounts.vault_usdc),
+                CpiAccount::writable(vault),
+                CpiAccount::writable(&mut accounts.router_usdc_treasury),
+                CpiAccount::readonly(&accounts.token_program),
+            ],
+            swap_data(ROUTER_SWAP_USDC_FOR_ASSET, deploy_usdc, minimum_asset_out),
+        )
+        .invoke_signed(&seeds)?;
+        accounts.vault_usdc.reload()?;
 
-        let asset_received = read_token_amount(&vault_view)?
+        let asset_received = read_token_amount(vault)?
             .checked_sub(asset_before)
             .ok_or(FundError::MathOverflow)?;
         let usdc_spent = usdc_before
@@ -324,28 +306,28 @@ pub fn handle_deposit(
         .checked_add(shares_issued)
         .ok_or(FundError::MathOverflow)?;
 
-    let mut fund = snapshot_fund(&accounts.fund);
-    fund.total_shares = total_shares_after;
-    fund.usdc_holdings = usdc_holdings;
-    fund.asset_holdings = write_asset_holdings(&asset_holdings);
-    accounts.fund.set_inner(fund);
+    accounts.fund.set_total_shares(total_shares_after)?;
+    accounts.fund.set_usdc_holdings(usdc_holdings)?;
+    accounts
+        .fund
+        .set_asset_holdings(&write_asset_holdings(&asset_holdings))?;
 
     // Mint the shares last, with the fund PDA signing as the share-mint
     // authority; the depositor's share account must belong to the depositor.
-    require_keys_eq!(
-        accounts.depositor_share_account.owner,
-        *accounts.depositor.address(),
+    // `(*account).owner()` is the token account's owner field;
+    // `account.owner()` would be the Token program that owns the account.
+    require!(
+        (*accounts.depositor_share_account).owner() == accounts.depositor.address(),
         FundError::InvalidRecipient
     );
-    accounts
-        .token_program
-        .mint_to(
-            &accounts.share_mint,
-            &accounts.depositor_share_account,
-            &accounts.fund,
-            shares_to_mint,
-        )
-        .invoke_signed(&seeds)?;
+    token::mint_to(
+        &accounts.token_program,
+        &mut accounts.share_mint,
+        &mut accounts.depositor_share_account,
+        &accounts.fund,
+        shares_to_mint,
+    )
+    .invoke_signed(&seeds)?;
 
     Ok(())
 }

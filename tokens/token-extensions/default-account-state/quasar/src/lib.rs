@@ -1,23 +1,21 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
 use quasar_lang::{
-    cpi::{CpiCall, InstructionAccount},
+    cpi::{Cpi, CpiAccount},
+    pda::SignerSeeds,
     prelude::*,
+    sysvar::RentSource,
+    wrapper::ProgramId,
 };
-
-#[cfg(test)]
-mod tests;
+use quasar_spl::prelude::Token2022;
 
 declare_id!("5LdYbHiUsFxVG8bfqoeBkhBYMRmWZb3BoLuABgYW7coB");
 
-/// Correct Token Extensions program ID (quasar-spl 0.0.0 has wrong bytes).
-pub struct Token2022Program;
-impl Id for Token2022Program {
-    const ID: Address = Address::new_from_array([
-        6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252,
-        77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252,
-    ]);
+/// The new default state for token accounts of the mint.
+/// 0 = Uninitialized, 1 = Initialized, 2 = Frozen
+#[derive(InstructionData)]
+pub struct UpdateDefaultStateArgs {
+    pub account_state: u8,
 }
 
 /// Creates a mint with the DefaultAccountState extension (frozen by default),
@@ -28,18 +26,18 @@ mod quasar_default_account_state {
 
     /// Create a new mint with DefaultAccountState extension set to frozen.
     /// The mint account must be a signer (keypair created client-side).
-    #[instruction(discriminator = 0)]
-    pub fn initialize(ctx: Ctx<InitializeAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction(0)]
+    pub fn initialize(mut ctx: Ctx<InitializeAccountConstraints>) -> Result<()> {
         handle_initialize(&mut ctx.accounts)
     }
 
     /// Update the default account state on an existing mint.
     /// 0 = Uninitialized, 1 = Initialized, 2 = Frozen
-    #[instruction(discriminator = 1)]
+    #[instruction(1)]
     pub fn update_default_state(
-        ctx: Ctx<UpdateDefaultStateAccountConstraints>,
-        account_state: u8,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<UpdateDefaultStateAccountConstraints, UpdateDefaultStateArgs>,
+    ) -> Result<()> {
+        let account_state = ctx.data.account_state;
         handle_update_default_state(&mut ctx.accounts, account_state)
     }
 }
@@ -50,37 +48,32 @@ pub struct InitializeAccountConstraints {
     pub payer: Signer,
     #[account(mut)]
     pub mint_account: Signer,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
     pub system_program: Program<SystemProgram>,
 }
 
 #[inline(always)]
-fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<(), ProgramError> {
+fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<()> {
     // 165 (base account) + 1 (account type) + 4 (TLV header) + 1 (DefaultAccountState data) = 171 bytes
-    let mint_size: u64 = 171;
-    let lamports = Rent::get()?.try_minimum_balance(mint_size as usize)?;
+    let mint_size = 171;
 
     // 1. Create account owned by Token Extensions
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.mint_account,
-            lamports,
-            mint_size,
-            accounts.token_program.to_account_view().address(),
-        )
-        .invoke()?;
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.mint_account,
+        mint_size,
+        &Token2022::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
 
     // 2. Initialize DefaultAccountState extension (frozen = 2)
     // Instruction: ExtensionInstruction(DefaultAccountStateInitialize) = [28, 0, 2]
     let ext_data: [u8; 3] = [28, 0, 2]; // opcode 28, sub-opcode 0, state = Frozen
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
-        [InstructionAccount::writable(
-            accounts.mint_account.to_account_view().address(),
-        )],
-        [accounts.mint_account.to_account_view()],
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.mint_account)],
         ext_data,
     )
     .invoke()?;
@@ -91,16 +84,13 @@ fn handle_initialize(accounts: &mut InitializeAccountConstraints) -> Result<(), 
     let mut mint_data = [0u8; 67];
     mint_data[0] = 20; // InitializeMint2
     mint_data[1] = 2; // decimals
-    mint_data[2..34].copy_from_slice(accounts.payer.to_account_view().address().as_ref());
-    mint_data[34] = 1; // COption::Some flag (1-byte format used by quasar-svm token-2022)
-    mint_data[35..67].copy_from_slice(accounts.payer.to_account_view().address().as_ref());
+    mint_data[2..34].copy_from_slice(accounts.payer.address().as_ref());
+    mint_data[34] = 1; // COption::Some flag
+    mint_data[35..67].copy_from_slice(accounts.payer.address().as_ref());
 
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
-        [InstructionAccount::writable(
-            accounts.mint_account.to_account_view().address(),
-        )],
-        [accounts.mint_account.to_account_view()],
+    Cpi::new(
+        &accounts.token_program,
+        [CpiAccount::writable(&mut accounts.mint_account)],
         mint_data,
     )
     .invoke()
@@ -112,27 +102,21 @@ pub struct UpdateDefaultStateAccountConstraints {
     pub freeze_authority: Signer,
     #[account(mut)]
     pub mint_account: UncheckedAccount,
-    pub token_program: Program<Token2022Program>,
+    pub token_program: Program<Token2022>,
 }
 
 #[inline(always)]
 fn handle_update_default_state(
     accounts: &mut UpdateDefaultStateAccountConstraints,
     account_state: u8,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // DefaultAccountState Update: opcode 28, sub-opcode 1, new state
     let data: [u8; 3] = [28, 1, account_state];
-    CpiCall::new(
-        accounts.token_program.to_account_view().address(),
+    Cpi::new(
+        &accounts.token_program,
         [
-            InstructionAccount::writable(accounts.mint_account.to_account_view().address()),
-            InstructionAccount::readonly_signer(
-                accounts.freeze_authority.to_account_view().address(),
-            ),
-        ],
-        [
-            accounts.mint_account.to_account_view(),
-            accounts.freeze_authority.to_account_view(),
+            CpiAccount::writable(&mut accounts.mint_account),
+            CpiAccount::readonly(&accounts.freeze_authority).signer(),
         ],
         data,
     )

@@ -6,8 +6,7 @@
 //! arithmetic lives here too so there is one copy of it.
 
 use {
-    crate::{error::AmmError, state::PoolConfig, MINIMUM_LIQUIDITY},
-    quasar_lang::cpi::Seed,
+    crate::{MINIMUM_LIQUIDITY, PoolPda, error::AmmError, state::PoolConfig, token_calls},
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
@@ -47,7 +46,7 @@ pub fn integer_sqrt(n: u128) -> u128 {
 ///
 /// `u128` with checked arithmetic: `amount_a * amount_b` can fill the full
 /// `u128`.
-pub fn initial_lp_amount(amount_a: u64, amount_b: u64) -> Result<u64, ProgramError> {
+pub fn initial_lp_amount(amount_a: u64, amount_b: u64) -> Result<u64> {
     let product = (amount_a as u128)
         .checked_mul(amount_b as u128)
         .ok_or(AmmError::MathOverflow)?;
@@ -62,25 +61,25 @@ pub fn initial_lp_amount(amount_a: u64, amount_b: u64) -> Result<u64, ProgramErr
 
 /// The accounts a deposit moves tokens between. `pool_config` owns both
 /// reserves and is the LP mint's authority, so it signs the mint with its own
-/// seeds `[config, mint_a, mint_b, bump]`; the bump comes from the handler's
-/// `Bumps`, since `PoolConfig` does not store it.
+/// seeds `[config, mint_a, mint_b, bump]`; the bump is the one its `Pda`
+/// found, since `PoolConfig` does not store it.
 ///
-/// Generic over the LP mint's wrapper because `initialize_pool` creates it
-/// (`Account<Mint>`) and `deposit_liquidity` reads an existing one
-/// (`InterfaceAccount<Mint>`); the CPI only needs the account view.
-pub struct LiquidityDepositAccounts<'a, LpMint: AsAccountView> {
-    pub token_program: &'a Program<TokenProgram>,
-    pub pool_config: &'a Account<PoolConfig>,
-    pub pool_config_bump: u8,
-    pub mint_a: &'a Account<Mint>,
-    pub mint_b: &'a Account<Mint>,
-    pub pool_a: &'a Account<Token>,
-    pub pool_b: &'a Account<Token>,
+/// Generic over the reserves', LP mint's and LP token account's wrappers
+/// because `initialize_pool` creates them in its handler (`Pda<UncheckedAccount,
+/// ..>` and `Signer`) and `deposit_liquidity` reads existing ones
+/// (`InterfaceAccount<..>`); the CPIs only need the accounts.
+pub struct LiquidityDepositAccounts<'a, ReserveA, ReserveB, LpMint, LpToken> {
+    pub token_program: &'a Program<Token>,
+    pub pool_config: &'a Pda<Account<PoolConfig>, PoolPda>,
+    pub mint_a: &'a InterfaceAccount<Mint>,
+    pub mint_b: &'a InterfaceAccount<Mint>,
+    pub pool_a: &'a mut ReserveA,
+    pub pool_b: &'a mut ReserveB,
     pub depositor: &'a Signer,
-    pub depositor_token_a: &'a Account<Token>,
-    pub depositor_token_b: &'a Account<Token>,
-    pub liquidity_provider_mint: &'a LpMint,
-    pub liquidity_provider_token: &'a Account<Token>,
+    pub depositor_token_a: &'a mut InterfaceAccount<TokenAccount>,
+    pub depositor_token_b: &'a mut InterfaceAccount<TokenAccount>,
+    pub liquidity_provider_mint: &'a mut LpMint,
+    pub liquidity_provider_token: &'a mut LpToken,
 }
 
 /// Moves `amount_a` and `amount_b` from the depositor's token accounts into
@@ -91,52 +90,53 @@ pub struct LiquidityDepositAccounts<'a, LpMint: AsAccountView> {
 /// wrong-mint or wrong-decimals account fails at the token program instead of
 /// moving the wrong quantity.
 #[inline(always)]
-pub fn deposit_and_mint_lp_tokens<LpMint: AsAccountView>(
-    accounts: LiquidityDepositAccounts<'_, LpMint>,
+pub fn deposit_and_mint_lp_tokens<
+    ReserveA: Wrapper,
+    ReserveB: Wrapper,
+    LpMint: Wrapper,
+    LpToken: Wrapper,
+>(
+    accounts: LiquidityDepositAccounts<'_, ReserveA, ReserveB, LpMint, LpToken>,
     amount_a: u64,
     amount_b: u64,
     lp_amount: u64,
-) -> Result<(), ProgramError> {
-    accounts
-        .token_program
-        .transfer_checked(
-            accounts.depositor_token_a,
-            accounts.mint_a,
-            accounts.pool_a,
-            accounts.depositor,
-            amount_a,
-            accounts.mint_a.decimals(),
-        )
-        .invoke()?;
-    accounts
-        .token_program
-        .transfer_checked(
-            accounts.depositor_token_b,
-            accounts.mint_b,
-            accounts.pool_b,
-            accounts.depositor,
-            amount_b,
-            accounts.mint_b.decimals(),
-        )
-        .invoke()?;
+) -> Result<()> {
+    token_calls::transfer_checked(
+        accounts.token_program,
+        accounts.depositor_token_a,
+        accounts.mint_a,
+        accounts.pool_a,
+        accounts.depositor,
+        amount_a,
+        accounts.mint_a.decimals(),
+    )
+    .invoke()?;
+    token_calls::transfer_checked(
+        accounts.token_program,
+        accounts.depositor_token_b,
+        accounts.mint_b,
+        accounts.pool_b,
+        accounts.depositor,
+        amount_b,
+        accounts.mint_b.decimals(),
+    )
+    .invoke()?;
 
     // Seed order matches PoolPda: [config, mint_a, mint_b, bump], read from
     // the pool's own record rather than from the mint accounts handed in.
     let pool_config = accounts.pool_config;
-    let bump = [accounts.pool_config_bump];
-    let seeds: &[Seed] = &[
-        Seed::from(pool_config.config().as_ref()),
-        Seed::from(pool_config.mint_a().as_ref()),
-        Seed::from(pool_config.mint_b().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-    accounts
-        .token_program
-        .mint_to(
-            accounts.liquidity_provider_mint,
-            accounts.liquidity_provider_token,
-            pool_config,
-            lp_amount,
-        )
-        .invoke_signed(seeds)
+    let signer = PoolPda::seeds(
+        pool_config.config(),
+        pool_config.mint_a(),
+        pool_config.mint_b(),
+    )
+    .with_bump(pool_config.bump());
+    token::mint_to(
+        accounts.token_program,
+        accounts.liquidity_provider_mint,
+        accounts.liquidity_provider_token,
+        pool_config,
+        lp_amount,
+    )
+    .invoke_signed(&signer)
 }

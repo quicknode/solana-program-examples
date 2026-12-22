@@ -1,16 +1,19 @@
 use quasar_lang::prelude::*;
 
 /// The codes match the Anchor versions of this program, so a client reads the
-/// same number from either. 6000 is their `AmountTooBig`, which neither
-/// version returns.
+/// same number from either. Quasar numbers the variants from 6000, so the
+/// first is the Anchor versions' `AmountTooBig`, which neither version
+/// returns.
 #[error_code]
 pub enum TransferError {
-    /// The source token account is not in the middle of a transfer.
-    IsNotCurrentlyTransferring = 6001,
-    /// The mint's transfer hook is not this program.
-    MintDoesNotUseThisHook = 6002,
-    /// The transfer counter would overflow.
-    CounterOverflow = 6003,
-    /// The mint passed as the fee token is not wrapped SOL.
-    FeeTokenIsNotWrappedSol = 6004,
+    /// Unused: it keeps the codes below the same as the Anchor versions'.
+    AmountTooBig,
+    /// The source token account is not in the middle of a transfer (6001).
+    IsNotCurrentlyTransferring,
+    /// The mint's transfer hook is not this program (6002).
+    MintDoesNotUseThisHook,
+    /// The transfer counter would overflow (6003).
+    CounterOverflow,
+    /// The mint passed as the fee token is not wrapped SOL (6004).
+    FeeTokenIsNotWrappedSol,
 }

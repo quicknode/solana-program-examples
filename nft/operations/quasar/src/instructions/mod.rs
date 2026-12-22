@@ -6,7 +6,89 @@ pub use create_collection::*;
 pub use mint_nft::*;
 pub use verify_collection::*;
 
-use quasar_lang::{cpi::CpiDynamic, prelude::*};
+use {
+    quasar_lang::{
+        cpi::{Cpi, CpiAccount, CpiWithDataLen},
+        pda::SignerSeeds,
+        prelude::*,
+        sysvar::RentSource,
+        wrapper::ProgramId,
+    },
+    quasar_metadata::MetadataProgram,
+    quasar_spl::prelude::*,
+};
+
+/// Sizes of a classic SPL Token mint and token account.
+const MINT_LEN: usize = 82;
+const TOKEN_ACCOUNT_LEN: usize = 165;
+
+/// SPL Token `InitializeAccount3` and `InitializeMint2`.
+const INITIALIZE_ACCOUNT_3: u8 = 18;
+const INITIALIZE_MINT_2: u8 = 20;
+
+/// Creates `mint` as a classic SPL Token mint with no decimals, whose mint
+/// authority and freeze authority are both `authority`.
+///
+/// The mint is created here rather than with a `mint(..)` constraint because
+/// Quasar 0.2.0's constraint always leaves the freeze authority unset.
+fn create_nft_mint(
+    system_program: &Program<SystemProgram>,
+    payer: &Signer,
+    token_program: &Program<Token>,
+    mint: &mut Signer,
+    authority: &Address,
+) -> Result<()> {
+    quasar_lang::system::create(
+        system_program,
+        payer,
+        mint,
+        MINT_LEN,
+        &Token::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
+    let mut data = [0u8; 67];
+    data[0] = INITIALIZE_MINT_2;
+    data[1] = 0; // decimals
+    data[2..34].copy_from_slice(authority.as_ref());
+    data[34] = 1; // The freeze authority is set.
+    data[35..67].copy_from_slice(authority.as_ref());
+    Cpi::new(token_program, [CpiAccount::writable(mint)], data).invoke()
+}
+
+/// Creates `account` as a classic SPL Token account of `mint`, owned by
+/// `owner`.
+///
+/// The account is created here rather than with a `token(..)` constraint
+/// because a constraint creates it before the handler runs, and the handler
+/// creates the mint.
+fn create_token_account(
+    system_program: &Program<SystemProgram>,
+    payer: &Signer,
+    token_program: &Program<Token>,
+    account: &mut Signer,
+    mint: &Signer,
+    owner: &Address,
+) -> Result<()> {
+    quasar_lang::system::create(
+        system_program,
+        payer,
+        account,
+        TOKEN_ACCOUNT_LEN,
+        &Token::ID,
+        None::<&SignerSeeds<'_, 0>>,
+        &RentSource::new(None),
+    )?;
+    let mut data = [0u8; 33];
+    data[0] = INITIALIZE_ACCOUNT_3;
+    data[1..33].copy_from_slice(owner.as_ref());
+    Cpi::new(
+        token_program,
+        [CpiAccount::writable(account), CpiAccount::readonly(mint)],
+        data,
+    )
+    .invoke()
+}
 
 // Byte sizes of the Borsh encoding used by the Metaplex
 // CreateMetadataAccountV3 instruction, used to size the CPI data buffer.
@@ -23,8 +105,8 @@ const COLLECTION_SIZE: usize = BORSH_BOOL + core::mem::size_of::<Address>();
 const COLLECTION_DETAILS_SIZE: usize = BORSH_ENUM_TAG + core::mem::size_of::<u64>();
 
 /// Metaplex Token Metadata field limits, in bytes. These match the
-/// `String<N>` capacities on the instruction arguments, so oversized
-/// values are rejected at instruction decoding.
+/// `ArrayString<N>` capacities of `MetadataArgs`, so oversized values are
+/// rejected at instruction decoding.
 pub const MAX_NAME_LENGTH: usize = 32;
 pub const MAX_SYMBOL_LENGTH: usize = 10;
 pub const MAX_URI_LENGTH: usize = 200;
@@ -67,7 +149,7 @@ const FULL_CREATOR_SHARE_PERCENT: u8 = 100;
 
 /// Sequential writer over the fixed CPI data buffer. All writes are bounded
 /// by `CREATE_METADATA_MAX_DATA` because the string arguments are capped by
-/// their `String<N>` capacities and every other field is fixed size.
+/// their `ArrayString<N>` capacities and every other field is fixed size.
 struct BorshWriter {
     buffer: [u8; CREATE_METADATA_MAX_DATA],
     offset: usize,
@@ -96,10 +178,6 @@ impl BorshWriter {
         self.write_slice(&(value.len() as u32).to_le_bytes());
         self.write_slice(value.as_bytes());
     }
-
-    fn data(&self) -> &[u8] {
-        &self.buffer[..self.offset]
-    }
 }
 
 /// Builds a Metaplex CreateMetadataAccountV3 CPI.
@@ -111,34 +189,23 @@ impl BorshWriter {
 /// NFT), so the instruction data is built here instead.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub fn create_metadata_account_v3<'a>(
-    token_metadata_program: &'a impl AsAccountView,
-    metadata: &'a impl AsAccountView,
-    mint: &'a impl AsAccountView,
-    mint_authority: &'a impl AsAccountView,
-    payer: &'a impl AsAccountView,
-    update_authority: &'a impl AsAccountView,
-    system_program: &'a impl AsAccountView,
-    rent: &'a impl AsAccountView,
+fn create_metadata_account_v3<'a>(
+    token_metadata_program: &'a Program<MetadataProgram>,
+    metadata: &'a mut UncheckedAccount,
+    mint: &'a Signer,
+    authority: &'a impl Wrapper,
+    payer: &'a mut Signer,
+    system_program: &'a Program<SystemProgram>,
+    rent: &'a Sysvar<Rent>,
     name: &str,
     symbol: &str,
     uri: &str,
-    creator: &Address,
     collection_mint: Option<&Address>,
     is_sized_collection: bool,
-) -> Result<CpiDynamic<'a, CREATE_METADATA_ACCOUNT_COUNT, CREATE_METADATA_MAX_DATA>, ProgramError> {
-    let mut cpi = CpiDynamic::<CREATE_METADATA_ACCOUNT_COUNT, CREATE_METADATA_MAX_DATA>::new(
-        token_metadata_program.to_account_view().address(),
-    );
-
-    cpi.push_account(metadata.to_account_view(), false, true)?;
-    cpi.push_account(mint.to_account_view(), false, false)?;
-    cpi.push_account(mint_authority.to_account_view(), true, false)?;
-    cpi.push_account(payer.to_account_view(), true, true)?;
-    cpi.push_account(update_authority.to_account_view(), true, false)?;
-    cpi.push_account(system_program.to_account_view(), false, false)?;
-    cpi.push_account(rent.to_account_view(), false, false)?;
-
+) -> Result<
+    CpiWithDataLen<'a, MetadataProgram, CREATE_METADATA_ACCOUNT_COUNT, CREATE_METADATA_MAX_DATA>,
+> {
+    let creator = *authority.address();
     let mut writer = BorshWriter::new();
     writer.write_byte(CREATE_METADATA_ACCOUNTS_V3_DISCRIMINATOR);
 
@@ -184,6 +251,19 @@ pub fn create_metadata_account_v3<'a>(
         writer.write_byte(BORSH_OPTION_NONE);
     }
 
-    cpi.set_data(writer.data())?;
-    Ok(cpi)
+    let BorshWriter { buffer, offset } = writer;
+    Cpi::new(
+        token_metadata_program,
+        [
+            CpiAccount::writable(metadata),
+            CpiAccount::readonly(mint),
+            CpiAccount::readonly(authority).signer(), // mint authority
+            CpiAccount::writable(payer).signer(),
+            CpiAccount::readonly(authority).signer(), // update authority
+            CpiAccount::readonly(system_program),
+            CpiAccount::readonly(rent),
+        ],
+        buffer,
+    )
+    .with_data_len(offset)
 }

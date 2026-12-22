@@ -2,6 +2,7 @@ use {
     crate::{
         instructions::shared::{err, error},
         state::Market,
+        token_calls::transfer_checked,
     },
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
@@ -15,23 +16,23 @@ pub struct DepositInventory {
     #[account(mut)]
     pub operator: Signer,
     #[account(
-        address = Market::seeds(base_mint.address(), quote_mint.address()),
+        seeds(base_mint, quote_mint, bump = market.bump()),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub market: Pda<Account<Market>>,
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub base_vault: Account<Token>,
+    pub base_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub operator_base: Account<Token>,
+    pub operator_base: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub operator_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub operator_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 #[inline(always)]
@@ -39,37 +40,37 @@ pub fn handle_deposit_inventory(
     accounts: &mut DepositInventory,
     base_amount: u64,
     quote_amount: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     if base_amount == 0 && quote_amount == 0 {
         return Err(err(error::ZERO_AMOUNT));
     }
 
     if base_amount > 0 {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.operator_base,
-                &accounts.base_mint,
-                &accounts.base_vault,
-                &accounts.operator,
-                base_amount,
-                accounts.base_mint.decimals(),
-            )
-            .invoke()?;
+        let decimals = accounts.base_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.operator_base,
+            &accounts.base_mint,
+            &mut accounts.base_vault,
+            &accounts.operator,
+            base_amount,
+            decimals,
+        )
+        .invoke()?;
     }
 
     if quote_amount > 0 {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.operator_quote,
-                &accounts.quote_mint,
-                &accounts.quote_vault,
-                &accounts.operator,
-                quote_amount,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke()?;
+        let decimals = accounts.quote_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.operator_quote,
+            &accounts.quote_mint,
+            &mut accounts.quote_vault,
+            &accounts.operator,
+            quote_amount,
+            decimals,
+        )
+        .invoke()?;
     }
 
     Ok(())

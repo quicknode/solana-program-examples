@@ -1,11 +1,11 @@
 use quasar_lang::prelude::ProgramError;
 
 use crate::errors::OrderBookError;
-use crate::state::slab::{
-    new_node_key, AnyNode, LeafNode, OrderTreeIter, OrderTreeNodes, OrderTreeRoot, OrderTreeType,
-    MAX_TREE_NODES, NODE_SIZE,
-};
 use crate::state::OrderSide;
+use crate::state::slab::{
+    AnyNode, LeafNode, MAX_TREE_NODES, NODE_SIZE, OrderTreeIter, OrderTreeNodes, OrderTreeRoot,
+    OrderTreeType, new_node_key,
+};
 
 pub const ORDER_BOOK_SEED: &[u8] = b"order_book";
 

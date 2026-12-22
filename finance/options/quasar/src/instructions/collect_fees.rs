@@ -14,36 +14,34 @@ pub struct CollectFeesAccountConstraints {
     pub admin: Signer,
     #[account(
         mut,
-        address = Market::seeds(underlying_mint.address(), quote_mint.address()),
+        seeds(underlying_mint, quote_mint, bump = market.bump()),
         has_one(admin),
         has_one(underlying_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
+    pub market: Pda<Account<Market>>,
     /// CHECK: seed input for the market PDA.
     pub underlying_mint: UncheckedAccount,
-    pub quote_mint: Account<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     /// Read only, for the custody check: the invariant covers both vaults.
-    pub underlying_vault: Account<Token>,
+    pub underlying_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     /// Unlike the Anchor sibling, it must already exist.
     #[account(mut)]
-    pub admin_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub admin_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 /// The admin sweeps the fees the venue has earned on premiums. `fees_owed`
 /// is the only part of the quote vault the admin can reach.
 #[inline(always)]
-pub fn handle_collect_fees(
-    accounts: &mut CollectFeesAccountConstraints,
-) -> Result<(), ProgramError> {
-    let amount = accounts.market.fees_owed.get();
+pub fn handle_collect_fees(accounts: &mut CollectFeesAccountConstraints) -> Result<()> {
+    let amount = accounts.market.fees_owed();
     require!(amount > 0, OptionsError::NothingToCollect);
 
     // Effects before the transfer: zero the balance, then pay it out.
-    accounts.market.fees_owed.set(0);
+    accounts.market.set_fees_owed(0)?;
     let quote_after = accounts
         .quote_vault
         .amount()
@@ -57,9 +55,9 @@ pub fn handle_collect_fees(
 
     transfer_from_vault(
         &accounts.token_program,
-        &accounts.quote_vault,
+        &mut accounts.quote_vault,
         &accounts.quote_mint,
-        &accounts.admin_quote,
+        &mut accounts.admin_quote,
         &accounts.market,
         amount,
     )

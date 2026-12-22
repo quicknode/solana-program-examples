@@ -2,7 +2,10 @@ use {
     crate::{
         constants::STATUS_LISTED,
         errors::OptionsError,
-        instructions::shared::{check_custody, sub_owed, transfer_from_vault, Terms},
+        instructions::shared::{
+            AssociatedTokenProgram, Terms, check_custody,
+            create_associated_token_account_idempotent, sub_owed, transfer_from_vault,
+        },
         state::{Market, OptionContract},
     },
     quasar_lang::prelude::*,
@@ -15,38 +18,33 @@ pub struct CancelOptionAccountConstraints {
     pub writer: Signer,
     #[account(
         mut,
-        address = Market::seeds(underlying_mint.address(), quote_mint.address()),
+        seeds(underlying_mint, quote_mint, bump = market.bump()),
         has_one(underlying_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
+    pub market: Pda<Account<Market>>,
     #[account(
         mut,
         has_one(market),
         has_one(writer),
-        close(dest = writer),
-        address = OptionContract::seeds(market.address(), writer.address(), option.id.into()),
+        close(to = writer),
+        seeds(market, writer, option.id(), bump = option.bump()),
     )]
-    pub option: Account<OptionContract>,
-    pub underlying_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub option: Pda<Account<OptionContract>>,
+    pub underlying_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub underlying_vault: Account<Token>,
+    pub underlying_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     /// A call writer's collateral comes back here. A put writer may never
     /// have held the underlying (or may have closed the account since
-    /// writing), so it is created if needed, at the writer's expense.
-    #[account(
-        mut,
-        init(idempotent),
-        payer = writer,
-        associated_token(mint = underlying_mint, authority = writer, token_program = token_program),
-    )]
-    pub writer_underlying: Account<Token>,
+    /// writing), so the handler creates it if needed, at the writer's expense.
     #[account(mut)]
-    pub writer_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub writer_underlying: UncheckedAccount,
+    #[account(mut)]
+    pub writer_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
     pub associated_token_program: Program<AssociatedTokenProgram>,
     pub system_program: Program<SystemProgram>,
 }
@@ -54,55 +52,62 @@ pub struct CancelOptionAccountConstraints {
 /// Withdraw an unsold option. Any time is fine, including after expiry: an
 /// unsold option has no holder whose rights could be cut short.
 #[inline(always)]
-pub fn handle_cancel_option(
-    accounts: &mut CancelOptionAccountConstraints,
-) -> Result<(), ProgramError> {
+pub fn handle_cancel_option(accounts: &mut CancelOptionAccountConstraints) -> Result<()> {
+    // The 0.1.0 build created the account while parsing the accounts, before
+    // any check below; the call comes first here for the same order.
+    create_associated_token_account_idempotent(
+        &accounts.associated_token_program,
+        &accounts.writer,
+        &mut accounts.writer_underlying,
+        &accounts.underlying_mint,
+        &accounts.system_program,
+        &accounts.token_program,
+    )?;
+
     require!(
-        accounts.option.status == STATUS_LISTED,
+        accounts.option.status() == STATUS_LISTED,
         OptionsError::OptionNotListed
     );
     let terms = Terms {
-        kind: accounts.option.kind,
-        underlying_amount: accounts.option.underlying_amount.get(),
-        strike_amount: accounts.option.strike_amount.get(),
+        kind: accounts.option.kind(),
+        underlying_amount: accounts.option.underlying_amount(),
+        strike_amount: accounts.option.strike_amount(),
     };
     let collateral = terms.collateral_amount();
 
     let mut underlying_after = accounts.underlying_vault.amount();
     let mut quote_after = accounts.quote_vault.amount();
     if terms.is_call() {
-        sub_owed(
-            &mut accounts.market.underlying_owed,
+        let owed = sub_owed(
+            accounts.market.underlying_owed(),
             &mut underlying_after,
             collateral,
         )?;
+        accounts.market.set_underlying_owed(owed)?;
     } else {
-        sub_owed(
-            &mut accounts.market.quote_owed,
-            &mut quote_after,
-            collateral,
-        )?;
+        let owed = sub_owed(accounts.market.quote_owed(), &mut quote_after, collateral)?;
+        accounts.market.set_quote_owed(owed)?;
     }
     check_custody(&accounts.market, underlying_after, quote_after)?;
 
     if terms.is_call() {
         transfer_from_vault(
             &accounts.token_program,
-            &accounts.underlying_vault,
+            &mut accounts.underlying_vault,
             &accounts.underlying_mint,
-            &accounts.writer_underlying,
+            &mut accounts.writer_underlying,
             &accounts.market,
             collateral,
         )
     } else {
         transfer_from_vault(
             &accounts.token_program,
-            &accounts.quote_vault,
+            &mut accounts.quote_vault,
             &accounts.quote_mint,
-            &accounts.writer_quote,
+            &mut accounts.writer_quote,
             &accounts.market,
             collateral,
         )
     }
-    // The option closes to the writer through `close(dest = writer)`.
+    // The option closes to the writer through `close(to = writer)`.
 }

@@ -28,7 +28,7 @@ pub struct FeeVaultPda;
 /// can only move out via program-signed CPIs (place/cancel/settle).
 ///
 /// PDA: `["market", base_mint, quote_mint]`.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"market", base_mint: Address, quote_mint: Address)]
 pub struct Market {
     pub authority: Address,
@@ -71,6 +71,6 @@ pub struct Market {
     /// flag is false with `MarketPaused`. Cancels, settlements and fee
     /// withdrawals never read it, so a pause stops new orders and nothing
     /// else.
-    pub is_active: PodBool,
+    pub is_active: bool,
     pub bump: u8,
 }

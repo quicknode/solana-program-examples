@@ -1,7 +1,7 @@
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, zeropod::Layout};
 
 use crate::errors::OrderBookError;
-use crate::state::{remaining_quantity, OrderInner, OrderSide};
+use crate::state::{Order, OrderSide, remaining_quantity};
 
 pub const MARKET_USER_SEED: &[u8] = b"market_user";
 
@@ -12,6 +12,10 @@ pub const MAX_OPEN_ORDERS: usize = 20;
 
 /// Byte length of the packed open-order-id list: `MAX_OPEN_ORDERS` u64s.
 pub const OPEN_ORDERS_BYTES: usize = MAX_OPEN_ORDERS * 8;
+
+// `MarketUser::open_orders` spells this length as a literal: the IDL build
+// rejects a named constant in an account field's array length.
+const _: () = assert!(OPEN_ORDERS_BYTES == 160);
 
 /// Per-user, per-market account. Tracks open order ids and amounts owed back to
 /// the user (`unsettled_*`). Settlement moves those amounts from the vaults to
@@ -26,7 +30,7 @@ pub const OPEN_ORDERS_BYTES: usize = MAX_OPEN_ORDERS * 8;
 /// (20 little-endian u64s) with an explicit `open_orders_len`, keeping the
 /// account fixed-size so both taker and maker mutations are plain in-place
 /// writes.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"market_user", market: Address, owner: Address)]
 pub struct MarketUser {
     pub market: Address,
@@ -35,7 +39,7 @@ pub struct MarketUser {
     pub unsettled_quote: u64,
     pub open_orders_len: u8,
     pub bump: u8,
-    pub open_orders: [u8; OPEN_ORDERS_BYTES],
+    pub open_orders: [u8; 160],
 }
 
 fn read_id(open_orders: &[u8; OPEN_ORDERS_BYTES], index: usize) -> u64 {
@@ -94,20 +98,6 @@ pub fn remove_open_order(
     *open_orders_len = last as u8;
 }
 
-/// Copy the account's current state into an owned `MarketUserInner` so a
-/// handler can mutate it and write it back with `set_inner`.
-pub fn snapshot_market_user(market_user: &Account<MarketUser>) -> MarketUserInner {
-    MarketUserInner {
-        market: market_user.market,
-        owner: market_user.owner,
-        unsettled_base: u64::from(market_user.unsettled_base),
-        unsettled_quote: u64::from(market_user.unsettled_quote),
-        open_orders_len: market_user.open_orders_len,
-        bump: market_user.bump,
-        open_orders: market_user.open_orders,
-    }
-}
-
 /// Credit the owner of a resting `order` with the funds its unfilled
 /// remainder still has locked in the vault: quote for a bid, base for an ask.
 /// `settle_funds` later moves the credit to their token account. Used by
@@ -115,11 +105,11 @@ pub fn snapshot_market_user(market_user: &Account<MarketUser>) -> MarketUserInne
 /// side. The arithmetic mirrors the lock in `place_order`, in u128 so
 /// high-decimal mints cannot overflow the intermediate product.
 pub fn credit_unfilled_lock(
-    order: &OrderInner,
+    order: &Order,
     base_lot_size: u64,
     quote_lot_size: u64,
-    market_user: &mut MarketUserInner,
-) -> Result<(), ProgramError> {
+    market_user: &mut MarketUser,
+) -> Result<()> {
     let remaining = remaining_quantity(order.original_quantity, order.filled_quantity);
     if remaining == 0 {
         return Ok(());
@@ -152,4 +142,14 @@ pub fn credit_unfilled_lock(
         }
     }
     Ok(())
+}
+
+impl MarketUser {
+    /// The `owner` field of a stored MarketUser. On a wrapper such as
+    /// `Account<MarketUser>`, `.owner()` is the account's owning program (the
+    /// `Wrapper` method), not this field, so code that means the field
+    /// calls this instead.
+    pub fn owner_of(view: &<MarketUser as Layout>::View) -> &Address {
+        view.owner()
+    }
 }

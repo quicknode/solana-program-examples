@@ -3,11 +3,12 @@ use {
         constants::{STATUS_EXERCISED, STATUS_HELD},
         errors::OptionsError,
         instructions::shared::{
-            add_owed, check_custody, may_exercise, sub_owed, transfer_from_vault, Terms,
+            Terms, add_owed, check_custody, may_exercise, sub_owed, transfer_checked,
+            transfer_from_vault,
         },
         state::{Market, OptionContract},
     },
-    quasar_lang::{prelude::*, sysvars::Sysvar as _},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
@@ -20,31 +21,31 @@ pub struct ExerciseOptionAccountConstraints {
     pub writer: UncheckedAccount,
     #[account(
         mut,
-        address = Market::seeds(underlying_mint.address(), quote_mint.address()),
+        seeds(underlying_mint, quote_mint, bump = market.bump()),
         has_one(underlying_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
+    pub market: Pda<Account<Market>>,
     #[account(
         mut,
         has_one(market),
         has_one(writer),
         has_one(holder),
-        address = OptionContract::seeds(market.address(), writer.address(), option.id.into()),
+        seeds(market, writer, option.id(), bump = option.bump()),
     )]
-    pub option: Account<OptionContract>,
-    pub underlying_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub option: Pda<Account<OptionContract>>,
+    pub underlying_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub underlying_vault: Account<Token>,
+    pub underlying_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     /// Unlike the Anchor sibling, both holder accounts must already exist.
     #[account(mut)]
-    pub holder_underlying: Account<Token>,
+    pub holder_underlying: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub holder_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub holder_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 /// Exercise a held option before expiry. A call holder pays the strike and takes
@@ -53,94 +54,94 @@ pub struct ExerciseOptionAccountConstraints {
 /// `collect_proceeds`. No price is read: whether exercising is worth it is
 /// the holder's decision.
 #[inline(always)]
-pub fn handle_exercise_option(
-    accounts: &mut ExerciseOptionAccountConstraints,
-) -> Result<(), ProgramError> {
+pub fn handle_exercise_option(accounts: &mut ExerciseOptionAccountConstraints) -> Result<()> {
     require!(
-        accounts.option.status == STATUS_HELD,
+        accounts.option.status() == STATUS_HELD,
         OptionsError::OptionNotHeld
     );
     // The holder may exercise while now < expiry.
-    let now: i64 = Clock::get()?.unix_timestamp.into();
+    let now = Clock::get()?.unix_timestamp;
     require!(
-        may_exercise(now, accounts.option.expiry.get()),
+        may_exercise(now, accounts.option.expiry()),
         OptionsError::OptionExpired
     );
 
     let terms = Terms {
-        kind: accounts.option.kind,
-        underlying_amount: accounts.option.underlying_amount.get(),
-        strike_amount: accounts.option.strike_amount.get(),
+        kind: accounts.option.kind(),
+        underlying_amount: accounts.option.underlying_amount(),
+        strike_amount: accounts.option.strike_amount(),
     };
 
     // Effects: the option is exercised, and the vault now owes the writer the
     // payment instead of owing the holder the collateral.
-    accounts.option.status = STATUS_EXERCISED;
+    accounts.option.set_status(STATUS_EXERCISED)?;
     let mut underlying_after = accounts.underlying_vault.amount();
     let mut quote_after = accounts.quote_vault.amount();
     if terms.is_call() {
-        sub_owed(
-            &mut accounts.market.underlying_owed,
+        let underlying_owed = sub_owed(
+            accounts.market.underlying_owed(),
             &mut underlying_after,
             terms.underlying_amount,
         )?;
-        add_owed(
-            &mut accounts.market.quote_owed,
+        accounts.market.set_underlying_owed(underlying_owed)?;
+        let quote_owed = add_owed(
+            accounts.market.quote_owed(),
             &mut quote_after,
             terms.strike_amount,
         )?;
+        accounts.market.set_quote_owed(quote_owed)?;
     } else {
-        sub_owed(
-            &mut accounts.market.quote_owed,
+        let quote_owed = sub_owed(
+            accounts.market.quote_owed(),
             &mut quote_after,
             terms.strike_amount,
         )?;
-        add_owed(
-            &mut accounts.market.underlying_owed,
+        accounts.market.set_quote_owed(quote_owed)?;
+        let underlying_owed = add_owed(
+            accounts.market.underlying_owed(),
             &mut underlying_after,
             terms.underlying_amount,
         )?;
+        accounts.market.set_underlying_owed(underlying_owed)?;
     }
     check_custody(&accounts.market, underlying_after, quote_after)?;
 
     // The holder pays in, then the vault pays out, atomically or not at all.
+    // Neither transfer touches an account the other one moves tokens through,
+    // so no account needs `reload()` between them.
     if terms.is_call() {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.holder_quote,
-                &accounts.quote_mint,
-                &accounts.quote_vault,
-                &accounts.holder,
-                terms.strike_amount,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke()?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.holder_quote,
+            &accounts.quote_mint,
+            &mut accounts.quote_vault,
+            &accounts.holder,
+            terms.strike_amount,
+        )
+        .invoke()?;
         transfer_from_vault(
             &accounts.token_program,
-            &accounts.underlying_vault,
+            &mut accounts.underlying_vault,
             &accounts.underlying_mint,
-            &accounts.holder_underlying,
+            &mut accounts.holder_underlying,
             &accounts.market,
             terms.underlying_amount,
         )
     } else {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.holder_underlying,
-                &accounts.underlying_mint,
-                &accounts.underlying_vault,
-                &accounts.holder,
-                terms.underlying_amount,
-                accounts.underlying_mint.decimals(),
-            )
-            .invoke()?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.holder_underlying,
+            &accounts.underlying_mint,
+            &mut accounts.underlying_vault,
+            &accounts.holder,
+            terms.underlying_amount,
+        )
+        .invoke()?;
         transfer_from_vault(
             &accounts.token_program,
-            &accounts.quote_vault,
+            &mut accounts.quote_vault,
             &accounts.quote_mint,
-            &accounts.holder_quote,
+            &mut accounts.holder_quote,
             &accounts.market,
             terms.strike_amount,
         )

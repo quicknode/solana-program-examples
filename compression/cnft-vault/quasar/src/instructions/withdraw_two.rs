@@ -1,17 +1,9 @@
-use super::withdraw::{TransferArgs, TRANSFER_ARGS_LEN};
-use crate::error::VaultError;
-use crate::state::Vault;
-use crate::*;
-use quasar_lang::{
-    cpi::{InstructionAccount, InstructionView, Seed, Signer as CpiSigner},
-    remaining::RemainingAccounts,
+use {
+    super::withdraw::transfer_data,
+    crate::{Bubblegum, WithdrawTwoArgs, error::VaultError, proof, state::Vault, *},
+    quasar_lang::cpi::CpiAccount,
+    solana_msg::sol_log,
 };
-
-/// Maximum proof nodes per tree.
-const MAX_PROOF_NODES: usize = 24;
-
-/// 8 fixed accounts + proof nodes per CPI call.
-const MAX_CPI_ACCOUNTS: usize = 8 + MAX_PROOF_NODES;
 
 /// Accounts for withdrawing two compressed NFTs from the vault in one transaction.
 /// Each cNFT can be from a different merkle tree.
@@ -23,10 +15,10 @@ pub struct WithdrawTwoCnftsAccountConstraints {
     /// Vault PDA that owns the cNFTs (as Bubblegum leaf owner) and signs
     /// both transfers via invoke_signed.
     #[account(
-        address = Vault::seeds(),
-        has_one(authority) @ VaultError::InvalidWithdrawAuthority,
+        has_one(authority @ VaultError::InvalidWithdrawAuthority),
+        seeds(bump = vault.bump()),
     )]
-    pub vault: Account<Vault>,
+    pub vault: Pda<Account<Vault>>,
 
     /// Tree authority PDA for tree 1.
     #[account(mut)]
@@ -36,18 +28,20 @@ pub struct WithdrawTwoCnftsAccountConstraints {
     /// Merkle tree for cNFT 1.
     #[account(mut)]
     pub merkle_tree1: UncheckedAccount,
-    // The second tree's accounts and recipient are marked `dup` because they
-    // may legitimately repeat first-position accounts: both cNFTs can live in
-    // the same tree and both can go to the same recipient.
-    /// Tree authority PDA for tree 2.
-    #[account(mut, dup)]
-    pub tree_authority2: UncheckedAccount,
-    /// Recipient for cNFT 2.
-    #[account(dup)]
-    pub new_leaf_owner2: UncheckedAccount,
-    /// Merkle tree for cNFT 2.
-    #[account(mut, dup)]
-    pub merkle_tree2: UncheckedAccount,
+    // Both cNFTs can live in the same tree and go to the same recipient, but
+    // Quasar 0.2.0 rejects an account that appears twice in an instruction.
+    // So each of the second tree's accounts and its recipient is optional:
+    // the client passes this program's address in its place to mean "the
+    // same as for cNFT 1".
+    /// Tree authority PDA for tree 2, or this program's address for
+    /// `tree_authority1`.
+    #[account(mut)]
+    pub tree_authority2: Option<UncheckedAccount>,
+    /// Recipient for cNFT 2, or this program's address for `new_leaf_owner1`.
+    pub new_leaf_owner2: Option<UncheckedAccount>,
+    /// Merkle tree for cNFT 2, or this program's address for `merkle_tree1`.
+    #[account(mut)]
+    pub merkle_tree2: Option<UncheckedAccount>,
     /// SPL Noop log wrapper.
     pub log_wrapper: UncheckedAccount,
     /// SPL Account Compression program.
@@ -55,51 +49,40 @@ pub struct WithdrawTwoCnftsAccountConstraints {
     pub compression_program: UncheckedAccount,
     /// mpl-bubblegum program.
     #[account(address = MPL_BUBBLEGUM_ID)]
-    pub bubblegum_program: UncheckedAccount,
+    pub bubblegum_program: Program<Bubblegum>,
     pub system_program: Program<SystemProgram>,
+    /// Both proofs, cNFT 1's then cNFT 2's.
+    pub proof: Remaining<UncheckedAccount>,
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn handle_withdraw_two_cnfts(
-    accounts: &mut WithdrawTwoCnftsAccountConstraints,
-    args1: TransferArgs,
-    proof_1_length: u8,
-    args2: TransferArgs,
-    proof_2_length: u8,
-    remaining: RemainingAccounts<'_>,
-    vault_bump: u8,
-) -> Result<(), ProgramError> {
-    let args1 = args1.to_bytes();
-    let proof_1_length = proof_1_length as usize;
-    let args2 = args2.to_bytes();
-    let proof_2_length = proof_2_length as usize;
-    let (args1, args2) = (&args1[..], &args2[..]);
+    accounts: WithdrawTwoCnftsAccountConstraints,
+    args: &WithdrawTwoArgs,
+) -> Result<()> {
+    let WithdrawTwoCnftsAccountConstraints {
+        vault,
+        mut tree_authority1,
+        new_leaf_owner1,
+        mut merkle_tree1,
+        mut tree_authority2,
+        new_leaf_owner2,
+        mut merkle_tree2,
+        log_wrapper,
+        compression_program,
+        bubblegum_program,
+        system_program,
+        proof,
+        ..
+    } = accounts;
+    let proof_1_length = args.proof_1_length as usize;
+    let proof_2_length = args.proof_2_length as usize;
 
-    // PDA signer seeds
-    let bump_bytes = [vault_bump];
-    let seeds: [Seed; 2] = [
-        Seed::from(b"cNFT-vault" as &[u8]),
-        Seed::from(&bump_bytes as &[u8]),
-    ];
-    let signer = CpiSigner::from(&seeds as &[Seed]);
-
-    // Collect all remaining accounts (proof1 ++ proof2).
-    //
-    // `remaining.iter()` yields `Result<RemainingAccount, _>` in newer
-    // quasar-lang. Reach the inner `AccountView` via the unchecked accessor
-    // - we only read addresses/views to forward to the bubblegum CPIs as
-    // proof nodes; no aliased data access.
-    let placeholder = accounts.system_program.to_account_view().clone();
-    let mut all_proofs: [AccountView; MAX_PROOF_NODES * 2] =
-        core::array::from_fn(|_| placeholder.clone());
+    // Collect all the proof nodes (proof1 ++ proof2).
+    let mut nodes: [Option<UncheckedAccount>; proof::MAX_PROOF_NODES * 2] =
+        [const { None }; proof::MAX_PROOF_NODES * 2];
     let mut total_proofs = 0usize;
-    for result in remaining.iter() {
-        if total_proofs >= MAX_PROOF_NODES * 2 {
-            break;
-        }
-        let account = result?;
-        // SAFETY: Only reads address and forwards an immutable view to CPI.
-        all_proofs[total_proofs] = unsafe { account.as_account_view_unchecked() }.clone();
+    for (slot, node) in nodes.iter_mut().zip(proof) {
+        *slot = Some(node?);
         total_proofs += 1;
     }
 
@@ -112,117 +95,64 @@ pub fn handle_withdraw_two_cnfts(
             .is_some_and(|total| total == total_proofs),
         VaultError::ProofLengthMismatch
     );
+    let (proof1, rest) = nodes.split_at(proof_1_length);
+    let proof2 = &rest[..proof_2_length];
 
-    let proof1_count = proof_1_length;
-    let proof2_count = proof_2_length;
+    let signer = vault.signer();
 
     // --- Withdraw cNFT #1 ---
-    log("withdrawing cNFT#1");
-    {
-        let mut ix_data = [0u8; 8 + TRANSFER_ARGS_LEN];
-        ix_data[0..8].copy_from_slice(&TRANSFER_DISCRIMINATOR);
-        ix_data[8..].copy_from_slice(args1);
-
-        let total_accounts = 8 + proof1_count;
-        let sys_addr = accounts.system_program.address();
-        let mut ix_accounts: [InstructionAccount; MAX_CPI_ACCOUNTS] =
-            core::array::from_fn(|_| InstructionAccount::readonly(sys_addr));
-
-        ix_accounts[0] = InstructionAccount::readonly(accounts.tree_authority1.address());
-        ix_accounts[1] = InstructionAccount::readonly_signer(accounts.vault.address());
-        ix_accounts[2] = InstructionAccount::readonly(accounts.vault.address());
-        ix_accounts[3] = InstructionAccount::readonly(accounts.new_leaf_owner1.address());
-        ix_accounts[4] = InstructionAccount::writable(accounts.merkle_tree1.address());
-        ix_accounts[5] = InstructionAccount::readonly(accounts.log_wrapper.address());
-        ix_accounts[6] = InstructionAccount::readonly(accounts.compression_program.address());
-        ix_accounts[7] = InstructionAccount::readonly(accounts.system_program.address());
-
-        for i in 0..proof1_count {
-            ix_accounts[8 + i] = InstructionAccount::readonly(all_proofs[i].address());
-        }
-
-        let sys_view = accounts.system_program.to_account_view().clone();
-        let mut views: [AccountView; MAX_CPI_ACCOUNTS] = core::array::from_fn(|_| sys_view.clone());
-
-        views[0] = accounts.tree_authority1.to_account_view().clone();
-        views[1] = accounts.vault.to_account_view().clone();
-        views[2] = accounts.vault.to_account_view().clone();
-        views[3] = accounts.new_leaf_owner1.to_account_view().clone();
-        views[4] = accounts.merkle_tree1.to_account_view().clone();
-        views[5] = accounts.log_wrapper.to_account_view().clone();
-        views[6] = accounts.compression_program.to_account_view().clone();
-        views[7] = accounts.system_program.to_account_view().clone();
-
-        views[8..8 + proof1_count].clone_from_slice(&all_proofs[..proof1_count]);
-
-        let instruction = InstructionView {
-            program_id: &MPL_BUBBLEGUM_ID,
-            data: &ix_data,
-            accounts: &ix_accounts[..total_accounts],
-        };
-
-        solana_instruction_view::cpi::invoke_signed_with_bounds::<MAX_CPI_ACCOUNTS, AccountView>(
-            &instruction,
-            &views[..total_accounts],
-            core::slice::from_ref(&signer),
-        )?;
-    }
+    sol_log("withdrawing cNFT#1");
+    proof::invoke_signed_with_proof(
+        &bubblegum_program,
+        [
+            CpiAccount::readonly(&tree_authority1),
+            CpiAccount::readonly(&vault).signer(),
+            CpiAccount::readonly(&vault),
+            CpiAccount::readonly(&new_leaf_owner1),
+            CpiAccount::writable(&mut merkle_tree1),
+            CpiAccount::readonly(&log_wrapper),
+            CpiAccount::readonly(&compression_program),
+            CpiAccount::readonly(&system_program),
+        ],
+        proof1,
+        transfer_data(
+            &args.root1,
+            &args.data_hash1,
+            &args.creator_hash1,
+            args.nonce1,
+            args.index1,
+        ),
+        &signer,
+    )?;
 
     // --- Withdraw cNFT #2 ---
-    log("withdrawing cNFT#2");
-    {
-        let mut ix_data = [0u8; 8 + TRANSFER_ARGS_LEN];
-        ix_data[0..8].copy_from_slice(&TRANSFER_DISCRIMINATOR);
-        ix_data[8..].copy_from_slice(args2);
+    sol_log("withdrawing cNFT#2");
+    let tree_authority2 = tree_authority2.as_mut().unwrap_or(&mut tree_authority1);
+    let new_leaf_owner2 = new_leaf_owner2.as_ref().unwrap_or(&new_leaf_owner1);
+    let merkle_tree2 = merkle_tree2.as_mut().unwrap_or(&mut merkle_tree1);
+    proof::invoke_signed_with_proof(
+        &bubblegum_program,
+        [
+            CpiAccount::readonly(tree_authority2),
+            CpiAccount::readonly(&vault).signer(),
+            CpiAccount::readonly(&vault),
+            CpiAccount::readonly(new_leaf_owner2),
+            CpiAccount::writable(merkle_tree2),
+            CpiAccount::readonly(&log_wrapper),
+            CpiAccount::readonly(&compression_program),
+            CpiAccount::readonly(&system_program),
+        ],
+        proof2,
+        transfer_data(
+            &args.root2,
+            &args.data_hash2,
+            &args.creator_hash2,
+            args.nonce2,
+            args.index2,
+        ),
+        &signer,
+    )?;
 
-        let total_accounts = 8 + proof2_count;
-        let sys_addr = accounts.system_program.address();
-        let mut ix_accounts: [InstructionAccount; MAX_CPI_ACCOUNTS] =
-            core::array::from_fn(|_| InstructionAccount::readonly(sys_addr));
-
-        ix_accounts[0] = InstructionAccount::readonly(accounts.tree_authority2.address());
-        ix_accounts[1] = InstructionAccount::readonly_signer(accounts.vault.address());
-        ix_accounts[2] = InstructionAccount::readonly(accounts.vault.address());
-        ix_accounts[3] = InstructionAccount::readonly(accounts.new_leaf_owner2.address());
-        ix_accounts[4] = InstructionAccount::writable(accounts.merkle_tree2.address());
-        ix_accounts[5] = InstructionAccount::readonly(accounts.log_wrapper.address());
-        ix_accounts[6] = InstructionAccount::readonly(accounts.compression_program.address());
-        ix_accounts[7] = InstructionAccount::readonly(accounts.system_program.address());
-
-        let proof2_start = proof1_count;
-        for i in 0..proof2_count {
-            ix_accounts[8 + i] =
-                InstructionAccount::readonly(all_proofs[proof2_start + i].address());
-        }
-
-        let sys_view = accounts.system_program.to_account_view().clone();
-        let mut views: [AccountView; MAX_CPI_ACCOUNTS] = core::array::from_fn(|_| sys_view.clone());
-
-        views[0] = accounts.tree_authority2.to_account_view().clone();
-        views[1] = accounts.vault.to_account_view().clone();
-        views[2] = accounts.vault.to_account_view().clone();
-        views[3] = accounts.new_leaf_owner2.to_account_view().clone();
-        views[4] = accounts.merkle_tree2.to_account_view().clone();
-        views[5] = accounts.log_wrapper.to_account_view().clone();
-        views[6] = accounts.compression_program.to_account_view().clone();
-        views[7] = accounts.system_program.to_account_view().clone();
-
-        views[8..8 + proof2_count]
-            .clone_from_slice(&all_proofs[proof2_start..proof2_start + proof2_count]);
-
-        let instruction = InstructionView {
-            program_id: &MPL_BUBBLEGUM_ID,
-            data: &ix_data,
-            accounts: &ix_accounts[..total_accounts],
-        };
-
-        solana_instruction_view::cpi::invoke_signed_with_bounds::<MAX_CPI_ACCOUNTS, AccountView>(
-            &instruction,
-            &views[..total_accounts],
-            &[signer],
-        )?;
-    }
-
-    log("successfully sent cNFTs");
+    sol_log("successfully sent cNFTs");
     Ok(())
 }

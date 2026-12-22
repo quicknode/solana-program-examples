@@ -1,6 +1,5 @@
 use {
-    crate::{error::EscrowError, state::Offer},
-    quasar_lang::cpi::Seed,
+    crate::{error::EscrowError, state::Offer, transfer_checked::transfer_checked},
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
@@ -15,35 +14,33 @@ pub struct TakeOfferAccountConstraints {
     // make_offer.
     #[account(
         mut,
+        seeds(maker, offer.id(), bump = offer.bump()),
         has_one(maker),
         has_one(token_mint_a),
         has_one(token_mint_b),
         has_one(maker_token_account_b),
         has_one(vault),
-        constraints(offer.receive > 0),
-        close(dest = maker),
-        address = Offer::seeds(maker.address(), offer.id.into())
+        check(offer.receive() > 0),
+        close(to = maker)
     )]
-    pub offer: Account<Offer>,
+    pub offer: Pda<Account<Offer>>,
     #[account(mut)]
     pub maker: UncheckedAccount,
-    pub token_mint_a: Account<Mint>,
-    pub token_mint_b: Account<Mint>,
+    pub token_mint_a: InterfaceAccount<Mint>,
+    pub token_mint_b: InterfaceAccount<Mint>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = taker,
-        token(mint = token_mint_a, authority = taker, token_program = token_program),
+        init(payer = taker, idempotent),
+        token(mint = token_mint_a, authority = taker)
     )]
-    pub taker_token_account_a: Account<Token>,
+    pub taker_token_account_a: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub taker_token_account_b: Account<Token>,
+    pub taker_token_account_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub maker_token_account_b: Account<Token>,
+    pub maker_token_account_b: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub vault: Account<Token>,
+    pub vault: InterfaceAccount<TokenAccount>,
     pub rent: Sysvar<Rent>,
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
 }
 
@@ -55,63 +52,63 @@ pub fn handle_check_offer_terms(
     accounts: &TakeOfferAccountConstraints,
     minimum_token_a_out: u64,
     maximum_token_b_in: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(
         accounts.vault.amount() >= minimum_token_a_out
-            && u64::from(accounts.offer.receive) <= maximum_token_b_in,
+            && accounts.offer.receive() <= maximum_token_b_in,
         EscrowError::OfferTermsChanged
     );
     Ok(())
 }
 
 #[inline(always)]
-pub fn handle_transfer_tokens(
-    accounts: &mut TakeOfferAccountConstraints,
-) -> Result<(), ProgramError> {
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.taker_token_account_b,
-            &accounts.token_mint_b,
-            &accounts.maker_token_account_b,
-            &accounts.taker,
-            accounts.offer.receive,
-            accounts.token_mint_b.decimals(),
-        )
-        .invoke()
+pub fn handle_transfer_tokens(accounts: &mut TakeOfferAccountConstraints) -> Result<()> {
+    let receive = accounts.offer.receive();
+    let decimals = accounts.token_mint_b.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.taker_token_account_b,
+        &accounts.token_mint_b,
+        &mut accounts.maker_token_account_b,
+        &accounts.taker,
+        receive,
+        decimals,
+    )
+    .invoke()
 }
 
+/// Pay the vault's token A to the taker, then close the vault. Takes the
+/// accounts by value: closing the vault consumes its wrapper.
 #[inline(always)]
 pub fn handle_withdraw_tokens_and_close_take(
-    accounts: &mut TakeOfferAccountConstraints,
-    bumps: &TakeOfferAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
-    let id_bytes = u64::from(accounts.offer.id).to_le_bytes();
-    let bump = [bumps.offer];
-    let seeds = [
-        Seed::from(b"offer" as &[u8]),
-        Seed::from(accounts.maker.address().as_ref()),
-        Seed::from(id_bytes.as_ref()),
-        Seed::from(bump.as_ref()),
-    ];
-
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.vault,
-            &accounts.token_mint_a,
-            &accounts.taker_token_account_a,
-            &accounts.offer,
-            accounts.vault.amount(),
-            accounts.token_mint_a.decimals(),
-        )
-        .invoke_signed(&seeds)?;
+    mut accounts: TakeOfferAccountConstraints,
+) -> Result<()> {
+    let maker = *accounts.maker.address();
+    let id = accounts.offer.id();
+    let signer = Offer::seeds(&maker, &id).with_bump(accounts.offer.bump());
+    let amount = accounts.vault.amount();
+    let decimals = accounts.token_mint_a.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.vault,
+        &accounts.token_mint_a,
+        &mut accounts.taker_token_account_a,
+        &accounts.offer,
+        amount,
+        decimals,
+    )
+    .invoke_signed(&signer)?;
+    // The transfer was built by hand, so the vault is checked again before
+    // it is passed to the next call.
+    accounts.vault.reload()?;
 
     // The maker paid the vault's rent in make_offer, so the vault closes
     // back to the maker.
-    accounts
-        .token_program
-        .close_account(&accounts.vault, &accounts.maker, &accounts.offer)
-        .invoke_signed(&seeds)?;
-    Ok(())
+    token::close_account(
+        &accounts.token_program,
+        accounts.vault,
+        &mut accounts.maker,
+        &accounts.offer,
+    )
+    .invoke_signed(&signer)
 }

@@ -121,7 +121,11 @@ assets of any precision.
 
 `deposit` and `withdraw` reference every asset at once, so the client passes the
 per-asset accounts as remaining accounts (five per asset for deposit, four for
-withdraw), in index order.
+withdraw), in index order. The client marks each vault and asset mint writable
+(and, in a withdrawal, each recipient token account), and the rest read-only:
+the client Quasar generates passes remaining accounts all read-only, so the
+tests set those flags themselves. Quasar refuses an account passed twice in one
+instruction, so every remaining account must be distinct.
 
 ## Safety and custody
 
@@ -164,19 +168,28 @@ differences follow from Quasar's model:
 
 - **The cross-program swap is built by hand.** Anchor generates a typed CPI
   client (`mock_swap_router::cpi::*`); Quasar has no such generation, so each
-  swap is a `CpiDynamic` call whose account list and instruction data the program
-  constructs directly. The router's instruction wire format (a one-byte
-  discriminator plus two little-endian u64s) is encoded inline.
+  swap is a `Cpi` call whose account list and instruction data the program
+  constructs directly. The router's address is stored on the fund rather than
+  fixed when compiling, so `src/router.rs` wraps the passed router account as
+  the callee after the handler checks its key against `Fund::swap_router`. The
+  router's instruction wire format (a one-byte discriminator plus two
+  little-endian u64s) is encoded inline.
 - **The oracle and foreign token accounts are read by raw byte offset** through
-  `UncheckedAccount` views, the same field layout the Anchor build parses.
+  `UncheckedAccount`s, the same field layout the Anchor build parses. The
+  remaining accounts are read once into an array (`src/basket.rs`), because
+  `deposit` and `rebalance` read each asset's accounts in two passes.
+- **The share mint and the vaults are created by hand.** Quasar's `init` with
+  `mint(..)` or `token(..)` cannot create an account at a PDA, so
+  `initialize_fund` and `add_asset` create each one with the System Program and
+  initialize it with a hand-built `InitializeMint2` or `InitializeAccount3`
+  call (`src/token_calls.rs`), which also holds a hand-built `TransferChecked`.
 - **Pool vaults are program-derived token accounts** rather than associated
   token accounts, matching the other Quasar finance examples.
 - **The share mint carries no freeze authority** (it is never used); the Anchor
   build sets it to the fund PDA.
-- **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
-  Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself and reads it with the same `sol_get_sysvar` syscall. `load_price` uses
-  it to reject prices posted before a cluster restart.
+- **The `LastRestartSlot` sysvar, read through quasar-lang.** `load_price`
+  reads quasar-lang's built-in `LastRestartSlot` with `FixedSysvar::get`, which
+  copies it with the `sol_get_sysvar` syscall, and uses it to reject prices posted before a cluster restart.
 
 ## Building and testing
 
@@ -185,17 +198,17 @@ Requires the [Solana toolchain](https://docs.anza.xyz/cli/install) and the
 testing, because the deposit test loads the router's compiled `.so`:
 
 ```sh
-cargo install --git https://github.com/blueshift-gg/quasar quasar-cli --locked
+cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-cli --locked
 (cd mock-swap-router && quasar build)
 (cd managed-fund && quasar build)
 (cd mock-swap-router && cargo test)
 (cd managed-fund && cargo test)
 ```
 
-The router suite (`mock-swap-router/src/tests.rs`) exercises initialize, set-rate,
+The router suite (`mock-swap-router/tests/mock_swap_router.rs`) exercises initialize, set-rate,
 and a USDC-for-asset swap, and `only_the_upgrade_authority_can_create_the_router`
 checks that Mallory, who is not the router's upgrade authority, cannot create
-its config (`NotUpgradeAuthority`) and that Maria, who is, can. The fund suite (`managed-fund/src/tests.rs`) drives
+its config (`NotUpgradeAuthority`) and that Maria, who is, can. The fund suite (`managed-fund/tests/managed_fund.rs`) drives
 the manager setup (registry, approve asset, fund, add asset) and a two-program
 deposit that deploys USDC into the basket through the router CPI, asserting share
 minting, vault balances, and treasury flow. A second deposit test shows a price
@@ -214,7 +227,7 @@ and rebalance are refused while withdraw still pays out, and that a band of
 exactly 1% is accepted. `test_collect_fees` checks a year's 1% fee on
 1,000,000,000 shares is 10,000,000 shares, exactly, and
 `test_collect_fees_rounds_up` that a day's fee, 27,397.26 shares, is minted as
-27,398. `test_wrong_price_feed_rejected` passes TSLAx's feed in NVDAx's place
+27,398. `test_wrong_price_feed_rejected` passes a copy of TSLAx's feed in NVDAx's place
 and checks that deposit and rebalance fail with `InvalidPriceFeed`, as
 `test_truncated_price_feed_rejected` does for a price account cut off before
 its `posted_slot`; `test_non_positive_price_rejected` checks that a price of

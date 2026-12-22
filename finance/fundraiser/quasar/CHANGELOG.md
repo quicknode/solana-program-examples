@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The instructions, discriminators (0 to 5), account order,
+  instruction data bytes, seeds, error codes 6000 to 6012, and the `Fundraiser` and
+  `Contribution` layouts are unchanged (no strings, so no length prefixes moved). The arguments
+  are now the `InitializeFundraiserArgs` and `ContributeArgs` instruction-data structs.
+- The fundraiser and contribution accounts are `Pda<Account<..>>`s checked with `seeds(..)` and
+  their stored bumps, in place of `address = X::seeds(..)`; the fundraiser signs with the seeds
+  and bump it stores (`fundraiser.signer()`).
+- The mint and token accounts are `InterfaceAccount`s: Quasar 0.2.0's IDL build cannot describe
+  the classic layouts' `COption` fields. `Program<Token>` still limits every call to classic SPL
+  Token; the program still takes Classic Token Program tokens only.
+- Quasar 0.2.0's `quasar-spl` has no `transfer_checked`, so `src/transfer_checked.rs` builds SPL
+  Token's `TransferChecked` call by hand (same instruction as before). The vault is checked again
+  (`reload()`) after each such call, before its balance is read or it is closed.
+- Framework errors a client sees changed: a mismatched `has_one` is now `Error::HasOne` (3004,
+  was `HasOneMismatch`, 3005); an account not at its seeds' address is now
+  `ProgramError::InvalidSeeds` (was `InvalidPda`, 3002); a refund to a token account the
+  contributor does not own is now `token::Error::Authority` (3101, was `InvalidAccountData`); a
+  closed contribution account passed to `refund` is now `Error::DataLength` (3002, was
+  `IllegalOwner`); and `initialize_fundraiser` on a fundraiser that still exists now fails in the
+  System Program with `AccountAlreadyInUse` (`Custom(0)`, was `AccountAlreadyInitialized`).
+- Tests moved from `src/tests.rs` to `tests/fundraiser.rs` on the 0.2.0 `quasar-test` harness
+  (Mollusk), with token state packed through `spl-token-interface` and the clock set by rewriting
+  the Clock sysvar account. All 32 tests kept.
+
 ## [2026-10-04]
 
 ### Fixed

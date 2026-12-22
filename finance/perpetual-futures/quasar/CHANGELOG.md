@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-12-18
+
+Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds
+SBPFv3 with Solana CLI 4.x and Rust 1.100. The instructions, discriminators
+(0 to 7), account order, instruction data bytes, seeds, `Pool` and `Position`
+layouts and the program's own error codes (0 to 24) are unchanged. The
+arguments are now instruction-data structs: `InitializePoolArgs`,
+`AddLiquidityArgs`, `RemoveLiquidityArgs`, `OpenPositionArgs` and
+`ClosePositionArgs`.
+
+- The pool and the position are `Pda<Account<..>>`s checked with
+  `seeds(..)` in place of `address = ..::seeds(..)`, and the pool signs with
+  `pool.signer()`. Handlers no longer take bumps.
+- The collateral mint, the LP mint and every token account are
+  `InterfaceAccount`s: Quasar 0.2.0's IDL build cannot describe the classic
+  layouts' `COption` fields. `Program<Token>` still limits every call to
+  classic SPL Token.
+- Quasar 0.2.0's `quasar-spl` has no `transfer_checked`, and its
+  `init(..), mint(..)` and `init(..), token(..)` take no `seeds`, so
+  `src/token_calls.rs` builds `TransferChecked`, `InitializeAccount3` and
+  `InitializeMint2` by hand, and `initialize_pool` creates the LP mint and the
+  custody vault at their PDAs with `system::create`. The vault is no longer
+  `init(idempotent)`: the pool's own `init` already fails on a second
+  `initialize_pool`, so a vault that already exists cannot be reached.
+  `liquidate_position` reloads the vault between its two payouts.
+- `close_position` and `liquidate_position` check the position's stored
+  `owner` with `check(..)` instead of `has_one(owner)`, because Quasar 0.2.0's
+  `has_one(owner)` reads the account's owning program rather than the stored
+  field. A mismatch still fails with `Error::HasOne` (3004).
+- Token accounts the handlers create when missing (`provider_lp`,
+  `provider_collateral` on withdrawal, `authority_collateral` and
+  `liquidator_collateral`) are marked signer in the IDL, so a client signs for
+  them with their keypairs even when they already exist.
+- A `trader_collateral` that is not the owner's token account for the
+  collateral mint now fails with `quasar-spl`'s `Authority` (3101) or `Mint`
+  (3100) error instead of `InvalidAccountData`.
+- The program reads Quasar's built-in `quasar_lang::sysvar::LastRestartSlot`,
+  and `src/last_restart.rs`, which declared the sysvar's layout by hand, is
+  gone. Quasar 0.2.0 seals `SysvarData`, so a program can no longer declare
+  a sysvar of its own.
+- The tests moved from `src/tests.rs` to `tests/perpetual_futures.rs` and run
+  on `quasar-test` (Mollusk). All 56 (the 47 of the 0.1.0 suite and the 9
+  added with the fixes below) are kept with the same scenarios and
+  assertions.
+
 ## [Unreleased]
 
 ### Fixed

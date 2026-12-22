@@ -1,20 +1,19 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
-use quasar_lang::sysvars::Sysvar;
-use quasar_lang::{cpi::Seed, prelude::*};
-
-#[cfg(test)]
-mod tests;
+use {
+    quasar_lang::{pda::Seeds, prelude::*, sysvar::RentSource},
+    solana_msg::sol_log,
+};
 
 declare_id!("FjcHckEgXcBhFmSGai3FRpDLiT6hbpV893n8iTxVd81g");
 
 /// SPL Transfer Hook Interface discriminators (SHA-256 prefix).
-#[allow(dead_code)]
 const EXECUTE_DISCRIMINATOR: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
 
 /// The loader that owns every upgradeable program and its `ProgramData`
 /// account.
-const UPGRADEABLE_LOADER_ID: Address = address!("BPFLoaderUpgradeab1e11111111111111111111111");
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 
 /// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
 /// last deploy, a 1-byte flag saying whether there is an upgrade authority,
@@ -27,42 +26,58 @@ const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
 /// Offset of the `owner` field in a token account's data.
 const TOKEN_ACCOUNT_OWNER_OFFSET: usize = 32;
 
+/// The seed of the program's one admin config account.
+const ADMIN_CONFIG_SEED: &[u8] = b"admin-config";
+
+/// Whether `switch` turns the wallet's transfers on (any non-zero byte) or off.
+#[derive(InstructionData)]
+pub struct SwitchArgs {
+    pub on: u8,
+}
+
+/// The data of the transfer hook interface's Execute instruction: the amount
+/// being transferred.
+#[derive(InstructionData)]
+pub struct ExecuteArgs {
+    pub amount: u64,
+}
+
 /// Transfer hook with an on/off switch per wallet. An admin can enable or
 /// disable transfers for individual wallets. The hook checks the sender's
 /// switch account before allowing a transfer.
+///
+/// Every discriminator is 8 bytes wide, as the transfer hook interface's are.
 #[program]
 mod quasar_transfer_hook_switch {
     use super::*;
 
     /// Set up or change the admin. The program's upgrade authority names the
     /// first admin; after that only the current admin can change it.
-    #[instruction(discriminator = [0, 0, 0, 0, 0, 0, 0, 1])]
-    pub fn configure_admin(ctx: Ctx<ConfigureAdminAccountConstraints>) -> Result<(), ProgramError> {
+    #[instruction([0, 0, 0, 0, 0, 0, 0, 1])]
+    pub fn configure_admin(mut ctx: Ctx<ConfigureAdminAccountConstraints>) -> Result<()> {
         handle_configure_admin(&mut ctx.accounts)
     }
 
     /// Create the ExtraAccountMetaList PDA.
     /// Discriminator = sha256("spl-transfer-hook-interface:initialize-extra-account-metas")[:8]
-    #[instruction(discriminator = [43, 34, 13, 49, 167, 88, 235, 235])]
+    #[instruction([43, 34, 13, 49, 167, 88, 235, 235])]
     pub fn initialize_extra_account_metas_list(
-        ctx: Ctx<InitializeExtraAccountMetasAccountConstraints>,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<InitializeExtraAccountMetasAccountConstraints>,
+    ) -> Result<()> {
         handle_initialize_extra_account_metas_list(&mut ctx.accounts)
     }
 
     /// Toggle the transfer switch for a wallet.
-    #[instruction(discriminator = [0, 0, 0, 0, 0, 0, 0, 3])]
-    pub fn switch(ctx: Ctx<SwitchAccountConstraints>, on: u8) -> Result<(), ProgramError> {
-        handle_switch(&mut ctx.accounts, on != 0)
+    #[instruction([0, 0, 0, 0, 0, 0, 0, 3])]
+    pub fn switch(mut ctx: Ctx<SwitchAccountConstraints, SwitchArgs>) -> Result<()> {
+        let on = ctx.data.on != 0;
+        handle_switch(&mut ctx.accounts, on)
     }
 
     /// Transfer hook handler - checks the sender's switch is on.
     /// Discriminator = sha256("spl-transfer-hook-interface:execute")[:8]
-    #[instruction(discriminator = [105, 37, 101, 197, 75, 251, 102, 26])]
-    pub fn transfer_hook(
-        ctx: Ctx<TransferHookAccountConstraints>,
-        _amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction([105, 37, 101, 197, 75, 251, 102, 26])]
+    pub fn transfer_hook(mut ctx: Ctx<TransferHookAccountConstraints, ExecuteArgs>) -> Result<()> {
         handle_transfer_hook(&mut ctx.accounts)
     }
 }
@@ -91,17 +106,14 @@ pub struct ConfigureAdminAccountConstraints {
 }
 
 #[inline(always)]
-fn handle_configure_admin(
-    accounts: &mut ConfigureAdminAccountConstraints,
-) -> Result<(), ProgramError> {
-    let view = accounts.admin_config.to_account_view();
-    let data = view.try_borrow()?;
+fn handle_configure_admin(accounts: &mut ConfigureAdminAccountConstraints) -> Result<()> {
+    let data = accounts.admin_config.data();
 
     // If already initialised, verify caller is the current admin
     if data.len() >= 33 && data[32] != 0 {
-        let admin_address = accounts.admin.to_account_view().address();
+        let admin_address = accounts.admin.address();
         if &data[0..32] != admin_address.as_ref() {
-            log("Only the current admin can change the admin");
+            sol_log("Only the current admin can change the admin");
             return Err(ProgramError::IllegalOwner);
         }
     } else {
@@ -109,68 +121,55 @@ fn handle_configure_admin(
         // may name the first one: it already controls the program's code, so
         // this trusts nobody new. Without this check the first wallet to call
         // would become admin.
-        let (program_data_pda, _) = quasar_lang::pda::try_find_program_address(
-            &[crate::ID.as_ref()],
-            &UPGRADEABLE_LOADER_ID,
-        )?;
-        let program_data_view = accounts.program_data.to_account_view();
-        if program_data_view.address() != &program_data_pda {
+        let (program_data_pda, _) =
+            Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+        if accounts.program_data.address() != &program_data_pda {
             return Err(ProgramError::InvalidSeeds);
         }
-        if !program_data_view.owned_by(&UPGRADEABLE_LOADER_ID) {
+        if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
             return Err(ProgramError::IllegalOwner);
         }
-        let program_data = program_data_view.try_borrow()?;
-        let admin_address = accounts.admin.to_account_view().address();
+        let program_data = accounts.program_data.data();
+        let admin_address = accounts.admin.address();
         if program_data.len() < UPGRADE_AUTHORITY_END
             || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
             || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
             || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
                 != admin_address.as_ref()
         {
-            log("Only the upgrade authority can set the first admin");
+            sol_log("Only the upgrade authority can set the first admin");
             return Err(ProgramError::IncorrectAuthority);
         }
     }
-    drop(data);
 
     // Create or reuse admin_config PDA
-    let (admin_config_pda, bump) =
-        quasar_lang::pda::try_find_program_address(&[b"admin-config"], &crate::ID)?;
-    if accounts.admin_config.to_account_view().address() != &admin_config_pda {
+    let (admin_config_pda, bump) = Seeds::new([ADMIN_CONFIG_SEED]).canonical(&crate::ID)?;
+    if accounts.admin_config.address() != &admin_config_pda {
         return Err(ProgramError::InvalidSeeds);
     }
 
     // If account doesn't exist, create it
-    if accounts.admin_config.to_account_view().data_len() == 0 {
-        let size: u64 = 33; // 32 admin + 1 flag
-        let lamports = Rent::get()?.try_minimum_balance(size as usize)?;
-        let bump_bytes = [bump];
-        let seeds = [
-            Seed::from(b"admin-config" as &[u8]),
-            Seed::from(&bump_bytes as &[u8]),
-        ];
-        accounts
-            .system_program
-            .create_account(
-                &accounts.admin,
-                &accounts.admin_config,
-                lamports,
-                size,
-                &crate::ID,
-            )
-            .invoke_signed(&seeds)?;
+    if accounts.admin_config.data().is_empty() {
+        let size = 33; // 32 admin + 1 flag
+        let signer = Seeds::new([ADMIN_CONFIG_SEED]).with_bump(bump);
+        quasar_lang::system::create(
+            &accounts.system_program,
+            &accounts.admin,
+            &mut accounts.admin_config,
+            size,
+            &crate::ID,
+            Some(&signer),
+            &RentSource::new(None),
+        )?;
     }
 
     // Write new admin
-    let mview =
-        unsafe { &mut *(&mut accounts.admin_config as *mut UncheckedAccount as *mut AccountView) };
-    let mut data = mview.try_borrow_mut()?;
-    let new_admin_address = accounts.new_admin.to_account_view().address();
+    let new_admin_address = *accounts.new_admin.address();
+    let data = accounts.admin_config.data_mut();
     data[0..32].copy_from_slice(new_admin_address.as_ref());
     data[32] = 1; // is_initialised
 
-    log("Admin configured");
+    sol_log("Admin configured");
     Ok(())
 }
 
@@ -191,48 +190,32 @@ pub struct InitializeExtraAccountMetasAccountConstraints {
 #[inline(always)]
 fn handle_initialize_extra_account_metas_list(
     accounts: &mut InitializeExtraAccountMetasAccountConstraints,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     // 1 extra account: the switch PDA of the wallet that owns the source token
     // account, seeded by [AccountData(account 0, bytes 32..64)].
-    let meta_list_size: u64 = 51; // 8 + 4 + 4 + 35
-    let lamports = Rent::get()?.try_minimum_balance(meta_list_size as usize)?;
+    let meta_list_size = 51; // 8 + 4 + 4 + 35
 
-    let mint_address = accounts.token_mint.to_account_view().address();
-    let (expected_pda, bump) = quasar_lang::pda::try_find_program_address(
-        &[b"extra-account-metas", mint_address.as_ref()],
-        &crate::ID,
-    )?;
-    if accounts
-        .extra_account_metas_list
-        .to_account_view()
-        .address()
-        != &expected_pda
-    {
+    let mint_address = accounts.token_mint.address();
+    let (expected_pda, bump) =
+        Seeds::new([b"extra-account-metas".as_slice(), mint_address.as_ref()])
+            .canonical(&crate::ID)?;
+    if accounts.extra_account_metas_list.address() != &expected_pda {
         return Err(ProgramError::InvalidSeeds);
     }
 
-    let bump_bytes = [bump];
-    let seeds = [
-        Seed::from(b"extra-account-metas" as &[u8]),
-        Seed::from(mint_address.as_ref()),
-        Seed::from(&bump_bytes as &[u8]),
-    ];
+    let signer =
+        Seeds::new([b"extra-account-metas".as_slice(), mint_address.as_ref()]).with_bump(bump);
+    quasar_lang::system::create(
+        &accounts.system_program,
+        &accounts.payer,
+        &mut accounts.extra_account_metas_list,
+        meta_list_size,
+        &crate::ID,
+        Some(&signer),
+        &RentSource::new(None),
+    )?;
 
-    accounts
-        .system_program
-        .create_account(
-            &accounts.payer,
-            &accounts.extra_account_metas_list,
-            lamports,
-            meta_list_size,
-            &crate::ID,
-        )
-        .invoke_signed(&seeds)?;
-
-    let view = unsafe {
-        &mut *(&mut accounts.extra_account_metas_list as *mut UncheckedAccount as *mut AccountView)
-    };
-    let mut data = view.try_borrow_mut()?;
+    let data = accounts.extra_account_metas_list.data_mut();
     data[0..8].copy_from_slice(&EXECUTE_DISCRIMINATOR);
     data[8..12].copy_from_slice(&39u32.to_le_bytes());
     data[12..16].copy_from_slice(&1u32.to_le_bytes());
@@ -251,7 +234,7 @@ fn handle_initialize_extra_account_metas_list(
     data[49] = 0; // not signer
     data[50] = 0; // not writable (just reading switch state)
 
-    log("Extra account metas list initialized");
+    sol_log("Extra account metas list initialized");
     Ok(())
 }
 
@@ -271,67 +254,56 @@ pub struct SwitchAccountConstraints {
 }
 
 #[inline(always)]
-fn handle_switch(accounts: &mut SwitchAccountConstraints, on: bool) -> Result<(), ProgramError> {
+fn handle_switch(accounts: &mut SwitchAccountConstraints, on: bool) -> Result<()> {
     // The admin config is the program's `admin-config` account. Without this
     // check any account holding a public key followed by a non-zero byte,
     // such as a wallet's own switch account, would pass as the admin config.
-    let (admin_config_pda, _) =
-        quasar_lang::pda::try_find_program_address(&[b"admin-config"], &crate::ID)?;
-    let config_view = accounts.admin_config.to_account_view();
-    if config_view.address() != &admin_config_pda {
+    let (admin_config_pda, _) = Seeds::new([ADMIN_CONFIG_SEED]).canonical(&crate::ID)?;
+    let config = &accounts.admin_config;
+    if config.address() != &admin_config_pda {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !config_view.owned_by(&crate::ID) {
+    if config.owner() != &crate::ID {
         return Err(ProgramError::IllegalOwner);
     }
 
     // Verify admin
-    let config_data = config_view.try_borrow()?;
+    let config_data = config.data();
     if config_data.len() < 33 || config_data[32] == 0 {
         return Err(ProgramError::UninitializedAccount);
     }
-    let admin_address = accounts.admin.to_account_view().address();
+    let admin_address = accounts.admin.address();
     if &config_data[0..32] != admin_address.as_ref() {
-        log("Only admin can switch");
+        sol_log("Only admin can switch");
         return Err(ProgramError::IllegalOwner);
     }
-    drop(config_data);
 
     // Create wallet switch PDA if needed
-    let wallet_address = accounts.wallet.to_account_view().address();
-    let (switch_pda, switch_bump) =
-        quasar_lang::pda::try_find_program_address(&[wallet_address.as_ref()], &crate::ID)?;
-    if accounts.wallet_switch.to_account_view().address() != &switch_pda {
+    let wallet_address = *accounts.wallet.address();
+    let (switch_pda, switch_bump) = Seeds::new([wallet_address.as_ref()]).canonical(&crate::ID)?;
+    if accounts.wallet_switch.address() != &switch_pda {
         return Err(ProgramError::InvalidSeeds);
     }
 
-    if accounts.wallet_switch.to_account_view().data_len() == 0 {
-        let size: u64 = 33; // 32 wallet + 1 on
-        let lamports = Rent::get()?.try_minimum_balance(size as usize)?;
-        let switch_bump_bytes = [switch_bump];
-        let switch_seeds = [
-            Seed::from(wallet_address.as_ref()),
-            Seed::from(&switch_bump_bytes as &[u8]),
-        ];
-        accounts
-            .system_program
-            .create_account(
-                &accounts.admin,
-                &accounts.wallet_switch,
-                lamports,
-                size,
-                &crate::ID,
-            )
-            .invoke_signed(&switch_seeds)?;
+    if accounts.wallet_switch.data().is_empty() {
+        let size = 33; // 32 wallet + 1 on
+        let switch_signer = Seeds::new([wallet_address.as_ref()]).with_bump(switch_bump);
+        quasar_lang::system::create(
+            &accounts.system_program,
+            &accounts.admin,
+            &mut accounts.wallet_switch,
+            size,
+            &crate::ID,
+            Some(&switch_signer),
+            &RentSource::new(None),
+        )?;
     }
 
-    let mview =
-        unsafe { &mut *(&mut accounts.wallet_switch as *mut UncheckedAccount as *mut AccountView) };
-    let mut data = mview.try_borrow_mut()?;
+    let data = accounts.wallet_switch.data_mut();
     data[0..32].copy_from_slice(wallet_address.as_ref());
     data[32] = if on { 1 } else { 0 };
 
-    log("Switch toggled");
+    sol_log("Switch toggled");
     Ok(())
 }
 
@@ -354,15 +326,15 @@ pub struct TransferHookAccountConstraints {
 }
 
 #[inline(always)]
-fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result<(), ProgramError> {
-    let switch_view = accounts.wallet_switch.to_account_view();
-    let data = switch_view.try_borrow()?;
+fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result<()> {
+    let switch = &accounts.wallet_switch;
+    let data = switch.data();
 
     if data.len() < 33 {
-        log("Switch not initialized - transfers disabled by default");
+        sol_log("Switch not initialized - transfers disabled by default");
         return Err(ProgramError::UninitializedAccount);
     }
-    if !switch_view.owned_by(&crate::ID) {
+    if switch.owner() != &crate::ID {
         return Err(ProgramError::IllegalOwner);
     }
 
@@ -371,22 +343,21 @@ fn handle_transfer_hook(accounts: &mut TransferHookAccountConstraints) -> Result
     // not always the owner. If the hook used the authority's switch, a wallet
     // whose switch is off could approve a delegate whose switch is on and
     // move its tokens anyway.
-    let source_view = accounts.source_token_account.to_account_view();
-    let source_data = source_view.try_borrow()?;
+    let source_data = accounts.source_token_account.data();
     let owner_end = TOKEN_ACCOUNT_OWNER_OFFSET + 32;
     if source_data.len() < owner_end {
         return Err(ProgramError::InvalidAccountData);
     }
     if source_data[TOKEN_ACCOUNT_OWNER_OFFSET..owner_end] != data[0..32] {
-        log("Switch does not belong to the wallet that owns the tokens");
+        sol_log("Switch does not belong to the wallet that owns the tokens");
         return Err(ProgramError::InvalidSeeds);
     }
 
     if data[32] != 1 {
-        log("Transfer switch is OFF");
+        sol_log("Transfer switch is OFF");
         return Err(ProgramError::InvalidArgument);
     }
 
-    log("Transfer switch is ON - transfer allowed");
+    sol_log("Transfer switch is ON - transfer allowed");
     Ok(())
 }

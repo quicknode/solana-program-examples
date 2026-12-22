@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (0 and 1), their
+  accounts, the `amount: u64` argument and the error codes (`PayerNotOwnedByProgram` 6000,
+  `InsufficientFunds` 6001, `AmountOverflow` 6002) are unchanged.
+- `transfer_sol_with_program` still requires the payer to sign and to be owned by this program,
+  checked in that order. Quasar 0.2 can only take lamports out of an `UncheckedAccount` or an
+  `Account<K>`, so the payer is now an `UncheckedAccount` with an explicit signature check
+  (`MissingRequiredSignature`) instead of a `Signer`. The IDL and the generated instruction
+  builder therefore list the payer as an ordinary account: clients mark it as a signer
+  themselves.
+- Tests moved to `tests/transfer_sol.rs` on the 0.2.0 `quasar-test` harness (Mollusk).
+
 ## [2026-12-18]
 
 ### Fixed

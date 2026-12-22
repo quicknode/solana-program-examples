@@ -11,7 +11,7 @@ pub const MIN_AMOUNT_TO_RAISE: u64 = 3;
 
 /// One major unit of a token with `decimals` decimals, in minor units:
 /// `10^decimals`.
-pub fn one_major_unit(decimals: u8) -> Result<u64, ProgramError> {
+pub fn one_major_unit(decimals: u8) -> Result<u64> {
     Ok(10_u64
         .checked_pow(decimals as u32)
         .ok_or(FundraiserError::MathOverflow)?)
@@ -19,7 +19,7 @@ pub fn one_major_unit(decimals: u8) -> Result<u64, ProgramError> {
 
 /// State for the fundraiser: records the maker, target mint, vault, amounts,
 /// and timing.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"fundraiser", maker: Address)]
 pub struct Fundraiser {
     pub maker: Address,
@@ -37,7 +37,7 @@ pub struct Fundraiser {
     /// Set by `check_contributions`. A claimed fundraiser accepts no more
     /// contributions and no second claim, and stays open until every
     /// contribution account written for it has been closed.
-    pub claimed: PodBool,
+    pub claimed: bool,
     /// How many contribution accounts written for this fundraiser are still
     /// open. `close_fundraiser` requires zero, so a new fundraiser at the
     /// same address never starts with contribution accounts from an old one.
@@ -48,7 +48,7 @@ pub struct Fundraiser {
 /// Tracks how much a specific contributor has given to a specific fundraiser.
 /// The seeds bind this record to one (fundraiser, contributor) pair, so it
 /// can never be spent by another signer or against another fundraiser.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"contribution", fundraiser: Address, contributor: Address)]
 pub struct Contribution {
     pub amount: u64,
@@ -58,7 +58,7 @@ pub struct Contribution {
 /// The unix timestamp at which the fundraising window closes. Contributions
 /// are allowed while `now < deadline`; refunds are allowed once
 /// `now >= deadline`.
-pub fn fundraiser_deadline(time_started: i64, duration_days: u16) -> Result<i64, ProgramError> {
+pub fn fundraiser_deadline(time_started: i64, duration_days: u16) -> Result<i64> {
     let window_seconds = (duration_days as i64)
         .checked_mul(SECONDS_PER_DAY)
         .ok_or(FundraiserError::MathOverflow)?;

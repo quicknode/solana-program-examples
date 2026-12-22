@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The `read_price` instruction, its discriminator (0), its account,
+  every check (owner, discriminator, verification level, age) and the error codes (6000 to 6004)
+  are unchanged.
+- The program reads the price update through the account's safe `data()` accessor; the `unsafe`
+  slice it built from a raw pointer is gone.
+- Quasar 0.2.0 has no public logging function, so the program logs through `solana-msg`'s
+  `sol_log` (a new dependency).
+- Tests moved to `tests/pyth.rs` on the 0.2.0 `quasar-test` harness (Mollusk). They set the
+  clock by rewriting the harness's Clock sysvar account.
+
 ## [2026-12-17]
 
 ### Fixed

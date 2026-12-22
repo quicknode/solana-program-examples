@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Ported both programs to Quasar 0.2.0 (rev `1515a67`). Instructions,
+  discriminators, account order, account layouts, seeds, custom error codes
+  and program IDs are unchanged, and each instruction's data has the same
+  bytes. The tests moved to `managed-fund/tests/managed_fund.rs` and
+  `mock-swap-router/tests/mock_swap_router.rs` and run on `quasar-test`.
+- Clients now pass every account, PDAs included, in field order: the 0.2.0
+  generated client derives none of them. It passes remaining accounts
+  read-only, so a client marks each vault, asset mint and withdrawal
+  recipient writable itself.
+- Quasar 0.2.0 refuses any account passed twice in one instruction, with
+  `DuplicateAccount` (3000). `test_wrong_price_feed_rejected` now passes a copy
+  of TSLAx's feed at its own address in NVDAx's place, and
+  `test_withdraw_rejects_recipient_for_another_mint` a second NVDAx account,
+  since TSLAx's feed and Alice's NVDAx account were already in the list. Both
+  still assert the same errors.
+- A wrong fund, share mint, vault, registry, approved asset, asset config,
+  router config or treasury address now fails with Quasar's `InvalidSeeds`
+  rather than an address mismatch, and `has_one` failures without a custom
+  error report Quasar 0.2.0's `HasOne` (3004).
+- The share mint and the USDC and asset vaults are created by hand at their
+  PDAs, and the router creates its treasury by hand on the first `set_rate`
+  and checks its mint and authority on later calls (`Mint` 3100 and
+  `Authority` 3101 from quasar-spl). Creating any of them tops up an address
+  that already holds lamports instead of failing.
+- Mints and token accounts are declared as `InterfaceAccount`s: the 0.2.0 IDL
+  cannot describe the classic layout's `COption` fields. `Program<Token>`
+  still limits every call to classic SPL Token.
+- The program reads quasar-lang's built-in `LastRestartSlot` sysvar and no
+  longer declares its own (`src/last_restart.rs` is gone): Quasar seals
+  `SysvarData`, so a program cannot implement it for its own type. The
+  program no longer depends on `solana-address`, `solana-program-error`
+  or `solana-define-syscall`, and the oracle reads accounts without `unsafe`.
+
+### Fixed
+
+- A depositor's slippage was shared with every holder. `deposit` fixed the
+  share count from the USDC sent, `floor(usdc_amount × total_shares / NAV)`,
+  before it ran the swaps. A swap may deliver up to `max_slippage_bps` (at
+  most 10%) less than the oracle price says, so the depositor was minted
+  shares for value the fund never received and the shortfall was spread over
+  all shares. A 100 USDC deposit into a 900 USDC fund at 1% slippage minted
+  100,000,000 shares for 99.0099 USDC of value, and the earlier shares lost
+  0.89 USDC. `deposit` now runs the swaps first and mints `floor(value_added ×
+  total_shares / NAV)`, where `value_added` is each asset received at its
+  oracle price, rounded down, plus the USDC no swap spent, and NAV is the
+  fund's value before the deposit. `minimum_shares` is checked against that
+  count. The first deposit is still priced 1:1 on the USDC sent: it has no
+  other holders. Tested by `test_deposit_prices_shares_on_value_received`. The
+  Kani crate adds `deposit_shares_for_value` and
+  `proof_deposit_slippage_is_not_shared_with_holders`.
+
 ## 2026-12-22
 
 ### Fixed
@@ -20,26 +75,6 @@
   `mock-swap-router/src/tests.rs` checks that Mallory is refused and Maria
   succeeds; with the check removed it fails because Mallory's transaction
   succeeds. The `managed-fund` program is unchanged.
-
-## 2026-12-18
-
-### Fixed
-
-- A depositor's slippage was shared with every holder. `deposit` fixed the
-  share count from the USDC sent, `floor(usdc_amount × total_shares / NAV)`,
-  before it ran the swaps. A swap may deliver up to `max_slippage_bps` (at
-  most 10%) less than the oracle price says, so the depositor was minted
-  shares for value the fund never received and the shortfall was spread over
-  all shares. A 100 USDC deposit into a 900 USDC fund at 1% slippage minted
-  100,000,000 shares for 99.0099 USDC of value, and the earlier shares lost
-  0.89 USDC. `deposit` now runs the swaps first and mints `floor(value_added ×
-  total_shares / NAV)`, where `value_added` is each asset received at its
-  oracle price, rounded down, plus the USDC no swap spent, and NAV is the
-  fund's value before the deposit. `minimum_shares` is checked against that
-  count. The first deposit is still priced 1:1 on the USDC sent: it has no
-  other holders. Tested by `test_deposit_prices_shares_on_value_received`. The
-  Kani crate adds `deposit_shares_for_value` and
-  `proof_deposit_slippage_is_not_shared_with_holders`.
 
 ## 2026-12-16
 

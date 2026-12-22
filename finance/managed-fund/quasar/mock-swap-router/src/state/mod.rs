@@ -7,7 +7,7 @@ pub const ASSET_RATE_SEED: &[u8] = b"rate";
 /// account naming the authority (who may set rates) and the base USDC mint.
 /// It is also the authority of the USDC treasury and the mint authority of
 /// every asset mint the router mints, and signs those CPIs with its own seeds.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"router_config")]
 pub struct RouterConfig {
     pub authority: Address,
@@ -16,7 +16,7 @@ pub struct RouterConfig {
 }
 
 /// A fixed price for one asset. PDA: `["rate", mint]`.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"rate", mint: Address)]
 pub struct AssetRate {
     pub mint: Address,

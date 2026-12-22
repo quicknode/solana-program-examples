@@ -2,10 +2,12 @@ use {
     crate::{
         constants::{STATUS_HELD, STATUS_LISTED},
         errors::OptionsError,
-        instructions::shared::{add_owed, check_custody, may_exercise, split_premium},
+        instructions::shared::{
+            add_owed, check_custody, may_exercise, split_premium, transfer_checked,
+        },
         state::{Market, OptionContract},
     },
-    quasar_lang::{prelude::*, sysvars::Sysvar as _},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
@@ -29,30 +31,30 @@ pub struct BuyOptionAccountConstraints {
     pub writer: UncheckedAccount,
     #[account(
         mut,
-        address = Market::seeds(underlying_mint.address(), quote_mint.address()),
+        seeds(underlying_mint, quote_mint, bump = market.bump()),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
+    pub market: Pda<Account<Market>>,
     #[account(
         mut,
         has_one(market),
         has_one(writer),
-        address = OptionContract::seeds(market.address(), writer.address(), option.id.into()),
+        seeds(market, writer, option.id(), bump = option.bump()),
     )]
-    pub option: Account<OptionContract>,
+    pub option: Pda<Account<OptionContract>>,
     /// CHECK: seed input for the market PDA.
     pub underlying_mint: UncheckedAccount,
-    pub quote_mint: Account<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub buyer_quote: Account<Token>,
+    pub buyer_quote: InterfaceAccount<TokenAccount>,
     /// Must be the writer's quote-token account: bound below in the handler
     /// against the token account's owner, so a buyer cannot route the
     /// premium to themselves.
     #[account(mut)]
-    pub writer_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub writer_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 /// Buy a listed option. The premium is the only money that changes hands: the
@@ -68,73 +70,74 @@ pub struct BuyOptionAccountConstraints {
 pub fn handle_buy_option(
     accounts: &mut BuyOptionAccountConstraints,
     arguments: BuyOptionArguments,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     require!(
-        accounts.option.status == STATUS_LISTED,
+        accounts.option.status() == STATUS_LISTED,
         OptionsError::OptionNotListed
     );
     // The switched-option check, before anything moves: the buyer pays only
     // for the option they saw.
     require!(
-        accounts.option.kind == arguments.kind
-            && accounts.option.underlying_amount.get() == arguments.underlying_amount
-            && accounts.option.strike_amount.get() == arguments.strike_amount
-            && accounts.option.premium.get() == arguments.premium
-            && accounts.option.expiry.get() == arguments.expiry,
+        accounts.option.kind() == arguments.kind
+            && accounts.option.underlying_amount() == arguments.underlying_amount
+            && accounts.option.strike_amount() == arguments.strike_amount
+            && accounts.option.premium() == arguments.premium
+            && accounts.option.expiry() == arguments.expiry,
         OptionsError::OptionTermsChanged
     );
     // An option nobody can exercise any more is not for sale.
-    let now: i64 = Clock::get()?.unix_timestamp.into();
+    let now = Clock::get()?.unix_timestamp;
     require!(
-        may_exercise(now, accounts.option.expiry.get()),
+        may_exercise(now, accounts.option.expiry()),
         OptionsError::OptionExpired
     );
     // The premium goes to the writer's own quote account, nowhere else.
+    // `owner()` on the wrapper is the program that owns the account (the
+    // Token program); dereferencing first reads the token account's owner
+    // field.
     require!(
-        accounts.writer_quote.owner() == accounts.writer.address()
+        (*accounts.writer_quote).owner() == accounts.writer.address()
             && accounts.writer_quote.mint() == accounts.quote_mint.address(),
         OptionsError::InvalidParameter
     );
     // A writer cannot buy their own option: the same address would sit in the
-    // `buyer` and `writer` slots at once, so the runtime hands the program the
-    // second as a duplicate of the first, and Quasar's account parsing refuses
-    // the duplicate with `AccountBorrowFailed` before this handler runs,
+    // `buyer` and `writer` slots at once, and Quasar's account parsing
+    // refuses the duplicate with `DuplicateAccount` before this handler runs,
     // whichever of the writer's token accounts the premium would come from.
 
-    let (fee, to_writer) =
-        split_premium(accounts.option.premium.get(), accounts.market.fee_bps.get())?;
+    let (fee, to_writer) = split_premium(accounts.option.premium(), accounts.market.fee_bps())?;
 
     // Effects before the transfers.
-    accounts.option.holder = *accounts.buyer.address();
-    accounts.option.status = STATUS_HELD;
+    accounts.option.set_holder(*accounts.buyer.address())?;
+    accounts.option.set_status(STATUS_HELD)?;
     let mut quote_after = accounts.quote_vault.amount();
-    add_owed(&mut accounts.market.fees_owed, &mut quote_after, fee)?;
-    let underlying_after = accounts.market.underlying_owed.get();
+    let fees_owed = add_owed(accounts.market.fees_owed(), &mut quote_after, fee)?;
+    accounts.market.set_fees_owed(fees_owed)?;
+    let underlying_after = accounts.market.underlying_owed();
     check_custody(&accounts.market, underlying_after, quote_after)?;
 
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.buyer_quote,
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.buyer_quote,
+        &accounts.quote_mint,
+        &mut accounts.writer_quote,
+        &accounts.buyer,
+        to_writer,
+    )
+    .invoke()?;
+    if fee > 0 {
+        // The first transfer was built by hand, so the buyer's account is
+        // checked again before it is passed to the second.
+        accounts.buyer_quote.reload()?;
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.buyer_quote,
             &accounts.quote_mint,
-            &accounts.writer_quote,
+            &mut accounts.quote_vault,
             &accounts.buyer,
-            to_writer,
-            accounts.quote_mint.decimals(),
+            fee,
         )
         .invoke()?;
-    if fee > 0 {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.buyer_quote,
-                &accounts.quote_mint,
-                &accounts.quote_vault,
-                &accounts.buyer,
-                fee,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke()?;
     }
     Ok(())
 }

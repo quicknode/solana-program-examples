@@ -4,10 +4,9 @@
 //! favoring the market. Errors are `ProgramError::Custom(code)`; the codes are
 //! listed here.
 
-use quasar_lang::{prelude::*, sysvars::Sysvar};
+use quasar_lang::{prelude::*, sysvar::LastRestartSlot};
 
 use crate::constants::{BASIS_POINTS_DENOMINATOR, MAX_PRICE_STALENESS_SLOTS};
-use crate::last_restart::LastRestartSlot;
 
 pub mod error {
     pub const ZERO_AMOUNT: u32 = 0;
@@ -64,7 +63,7 @@ const FEED_MINIMUM_LENGTH: usize = CONFIDENCE_OFFSET + 8;
 /// owned by any program other than `oracle_program` before decoding a byte,
 /// then a stale, non-positive, mis-scaled or wide-confidence price.
 pub fn read_oracle_price(
-    feed: &AccountView,
+    feed: &UncheckedAccount,
     oracle_program: &Address,
     expected_scale: u32,
     current_slot: u64,
@@ -74,9 +73,7 @@ pub fn read_oracle_price(
         return Err(err(error::PRICE_FEED_NOT_FROM_ORACLE));
     }
 
-    let data = feed
-        .try_borrow()
-        .map_err(|_| err(error::ORACLE_DATA_TOO_SHORT))?;
+    let data = feed.data();
     if data.len() < FEED_MINIMUM_LENGTH {
         return Err(err(error::ORACLE_DATA_TOO_SHORT));
     }
@@ -117,8 +114,10 @@ pub fn read_oracle_price(
     // price is hours old. For a market maker that is a free option for
     // whoever trades first, so reject any price stamped at or before the
     // restart slot; the market refuses to quote until the publisher posts
-    // again. Zero means the cluster has never restarted.
-    let last_restart = u64::from(LastRestartSlot::get()?.last_restart_slot);
+    // again. Zero means the cluster has never restarted. Quasar's built-in
+    // `LastRestartSlot` reads the sysvar (SIMD-0047) with the
+    // `sol_get_sysvar` syscall.
+    let last_restart = LastRestartSlot::get()?.last_restart_slot;
     if last_restart != 0 && last_update_slot <= last_restart {
         return Err(err(error::PRICE_PREDATES_RESTART));
     }

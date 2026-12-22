@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The `set_favorites` instruction, its discriminator (0), its
+  accounts, the `favorites` PDA seeds and the `Favorites` discriminator (1) are unchanged.
+- Account layout: Quasar 0.2 stores `color` (`#[max_len(50)] String`) after a `u32` length, as
+  Borsh does, where 0.1.0's `String<50>` used a `u8` length. The account is now
+  `[disc(1)] [number(8)] [color length(4)] [color bytes]`, three bytes longer for the same color.
+  The account's length still follows the color, and the payer settles the rent after each write.
+- Wire format: instruction data has one size in Quasar 0.2, so the color argument is an
+  `ArrayString<50>`: a `u32` length, then all 50 bytes of room (unused bytes zero). The data after
+  the discriminator is always 62 bytes. Shorter data is rejected with `InvalidInstructionData`.
+- Tests moved to `tests/favorites.rs` on the 0.2.0 `quasar-test` harness (Mollusk). The byte-layout
+  assertions follow the new `u32` color length.
+
 ## [2026-07-22]
 
 ### Changed

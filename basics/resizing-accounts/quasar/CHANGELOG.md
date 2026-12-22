@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The `initialize` and `update` instructions, their
+  discriminators (0 and 1), their accounts, the `MessageAccount` discriminator (1) and the
+  authority check on `update` are unchanged. The account's length still follows the message, and
+  the payer (on `initialize`) or the authority (on `update`) settles the rent after each write.
+- `update` declares `realloc(payer = authority)` instead of relying on `set_inner` to resize.
+- Account layout: Quasar 0.2 stores `message` (`#[max_len(1024)] String`) after a `u32` length,
+  as Borsh does, where 0.1.0's `String<1024, 2>` used a `u16` length. The account is now
+  `[disc(1)] [authority(32)] [message length(4)] [message bytes]`, two bytes longer for the same
+  message.
+- Wire format: instruction data has one size in Quasar 0.2, so the message argument of both
+  instructions is an `ArrayString<800>`: a `u32` length, then all 800 bytes of room (unused bytes
+  zero), 804 bytes after the discriminator. A message is now at most 800 bytes (0.1.0 declared
+  1024, though a 0.1.0 `initialize` transaction could carry at most about 928). A 1024-byte room
+  would put every `initialize` transaction past the 1,232-byte transaction limit. Shorter data is
+  rejected with `InvalidInstructionData`.
+- Errors: an update by another wallet now fails with Quasar 0.2's `HasOne` (custom error 3004)
+  instead of 0.1.0's `HasOneMismatch` (custom error 3005).
+- Tests moved to `tests/resizing_accounts.rs` on the 0.2.0 `quasar-test` harness (Mollusk). They
+  also check that the account holds exactly its rent-exempt balance after each write.
+
 ## 2026-12-16
 
 ### Fixed

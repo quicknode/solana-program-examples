@@ -9,7 +9,7 @@ close-factor liquidation with a bonus.
 ## What's different from the Anchor version
 
 Quasar accounts are fixed-size and zero-copy. Quasar *does* support bounded
-collections (`Vec<T, N>` / `PodVec`) and remaining accounts (`CtxWithRemaining`),
+collections (`Vec<T, N>` / `PodVec`) and remaining accounts (`Remaining<T>`),
 the `multisig` example uses both, so a multi-asset obligation is expressible. But
 the shipped Quasar DeFi examples (`escrow`, `vault`) model one position with
 fixed-size accounts, so this port follows that idiom:
@@ -48,10 +48,9 @@ fixed-size accounts, so this port follows that idiom:
   the Anchor version's rule that an update may only raise the liquidation
   threshold holds here trivially.
 
-- **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
-  Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself and reads it with the same `sol_get_sysvar` syscall. `price_scaled`
-  uses it to reject prices published before a cluster restart, which slot-based
+- **The `LastRestartSlot` sysvar, read through quasar-lang.** `price_scaled`
+  reads quasar-lang's built-in `LastRestartSlot` with `FixedSysvar::get`, which
+  copies it with the `sol_get_sysvar` syscall, and uses it to reject prices published before a cluster restart, which slot-based
   staleness alone cannot catch (a halt passes hours of wall-clock time in zero
   slots).
 
@@ -172,7 +171,7 @@ only the owner may close it.
 
 The collateral vault closes when its last share leaves. The rent was paid by
 the obligation's owner when `deposit_obligation_collateral` created the vault
-(`init(idempotent)` creates it again on a later deposit). A withdrawal that
+(a later deposit creates it again). A withdrawal that
 empties the vault returns that rent to the owner straight away. A liquidation
 that empties it closes it into the obligation account instead, so
 liquidation takes no account the borrower controls
@@ -204,12 +203,12 @@ liquidation leaves holding debt and no collateral is not unwound:
 ## Testing
 
 ```sh
-cargo build-sbf          # produces target/deploy/quasar_lending.so
-cargo test tests::       # runs the quasar-svm integration tests
+quasar build             # produces target/deploy/quasar_lending.so
+cargo test               # runs the integration tests in tests/lending.rs
 ```
 
-`cargo build-sbf` must run first: the tests load the compiled
-`target/deploy/quasar_lending.so` into `quasar-svm`. The suite drives the full
+`quasar build` must run first: the tests load the compiled
+`target/deploy/quasar_lending.so` into `quasar-test`. The suite drives the full
 lifecycle: supply/redeem (1:1 first deposit, less the withheld minimum), borrow up to the LTV limit (and
 rejection beyond it), a price whose confidence band is too wide, repay, interest
 accrual lifting the share value after time passes, interest that follows seconds

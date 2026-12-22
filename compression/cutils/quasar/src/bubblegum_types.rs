@@ -3,7 +3,7 @@
 /// mpl-bubblegum depends on solana-program 2.x which is incompatible with
 /// Quasar's solana 3.x types. These types produce borsh-compatible binary
 /// serialization via manual encode methods.
-use quasar_lang::prelude::*;
+use quasar_lang::{pda::Seeds, prelude::*};
 
 /// MintToCollectionV1 instruction discriminator from mpl-bubblegum.
 pub const MINT_TO_COLLECTION_V1_DISCRIMINATOR: [u8; 8] = [153, 18, 178, 47, 197, 158, 86, 15];
@@ -102,18 +102,15 @@ pub fn encode_mint_to_collection_v1(
 }
 
 /// Compute the asset id from tree and nonce, matching mpl_bubblegum::utils::get_asset_id().
-pub fn get_asset_id(tree: &Address, nonce: u64) -> Address {
+pub fn get_asset_id(tree: &Address, nonce: u64) -> Result<Address> {
     let nonce_bytes = nonce.to_le_bytes();
-    let seeds: &[&[u8]] = &[b"asset", tree.as_ref(), &nonce_bytes];
-    let (pda, _bump) = quasar_lang::pda::try_find_program_address(seeds, &crate::MPL_BUBBLEGUM_ID)
-        .expect("asset PDA derivation failed");
-    pda
+    let (pda, _bump) = Seeds::new([b"asset".as_slice(), tree.as_ref(), &nonce_bytes])
+        .canonical(&crate::MPL_BUBBLEGUM_ID)?;
+    Ok(pda)
 }
 
-/// Compute the leaf hash for a V1 LeafSchema using keccak256.
-///
-/// On SBF this calls the sol_keccak256 syscall directly.
-/// Offchain (tests) this is a no-op returning zeros.
+/// Compute the leaf hash for a V1 LeafSchema using keccak256 (the
+/// `sol_keccak256` syscall on SBF).
 pub fn leaf_schema_v1_hash(
     id: &Address,
     owner: &Address,
@@ -132,32 +129,5 @@ pub fn leaf_schema_v1_hash(
     input[105..137].copy_from_slice(data_hash);
     input[137..169].copy_from_slice(creator_hash);
 
-    keccak256(&input)
-}
-
-/// Keccak256 hash using the SBF syscall onchain, or a placeholder offchain.
-fn keccak256(input: &[u8]) -> [u8; 32] {
-    #[cfg(any(target_os = "solana", target_arch = "bpf"))]
-    {
-        extern "C" {
-            fn sol_keccak256(vals: *const u8, val_len: u64, hash_result: *mut u8) -> u64;
-        }
-        let mut hash = [0u8; 32];
-        // The syscall takes an array-of-slices format, same as sol_sha256.
-        let input_slices: &[&[u8]] = &[input];
-        unsafe {
-            sol_keccak256(
-                input_slices as *const _ as *const u8,
-                input_slices.len() as u64,
-                hash.as_mut_ptr(),
-            );
-        }
-        hash
-    }
-
-    #[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
-    {
-        let _ = input;
-        [0u8; 32]
-    }
+    solana_keccak_hasher::hash(&input).to_bytes()
 }

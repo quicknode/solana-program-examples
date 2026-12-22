@@ -2,8 +2,8 @@ use {
     crate::{
         instructions::shared::{err, error},
         state::Market,
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
     quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
@@ -13,23 +13,23 @@ pub struct WithdrawInventory {
     #[account(mut)]
     pub operator: Signer,
     #[account(
-        address = Market::seeds(base_mint.address(), quote_mint.address()),
+        seeds(base_mint, quote_mint, bump = market.bump()),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),
     )]
-    pub market: Account<Market>,
-    pub base_mint: Account<Mint>,
-    pub quote_mint: Account<Mint>,
+    pub market: Pda<Account<Market>>,
+    pub base_mint: InterfaceAccount<Mint>,
+    pub quote_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub base_vault: Account<Token>,
+    pub base_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub quote_vault: Account<Token>,
+    pub quote_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub operator_base: Account<Token>,
+    pub operator_base: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub operator_quote: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub operator_quote: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 /// The operator takes inventory back out — up to every token in both vaults,
@@ -41,7 +41,7 @@ pub fn handle_withdraw_inventory(
     accounts: &mut WithdrawInventory,
     base_amount: u64,
     quote_amount: u64,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     if base_amount == 0 && quote_amount == 0 {
         return Err(err(error::ZERO_AMOUNT));
     }
@@ -53,42 +53,34 @@ pub fn handle_withdraw_inventory(
     }
 
     // The market owns both vaults and signs the withdrawal with its own seeds.
-    let bump = [accounts.market.bump];
-    let base_mint = *accounts.base_mint.address();
-    let quote_mint = *accounts.quote_mint.address();
-    let seeds: &[Seed] = &[
-        Seed::from(b"market".as_ref()),
-        Seed::from(base_mint.as_ref()),
-        Seed::from(quote_mint.as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
+    let signer = accounts.market.signer();
 
     if base_amount > 0 {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.base_vault,
-                &accounts.base_mint,
-                &accounts.operator_base,
-                &accounts.market,
-                base_amount,
-                accounts.base_mint.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        let decimals = accounts.base_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.base_vault,
+            &accounts.base_mint,
+            &mut accounts.operator_base,
+            &accounts.market,
+            base_amount,
+            decimals,
+        )
+        .invoke_signed(&signer)?;
     }
 
     if quote_amount > 0 {
-        accounts
-            .token_program
-            .transfer_checked(
-                &accounts.quote_vault,
-                &accounts.quote_mint,
-                &accounts.operator_quote,
-                &accounts.market,
-                quote_amount,
-                accounts.quote_mint.decimals(),
-            )
-            .invoke_signed(seeds)?;
+        let decimals = accounts.quote_mint.decimals();
+        transfer_checked(
+            &accounts.token_program,
+            &mut accounts.quote_vault,
+            &accounts.quote_mint,
+            &mut accounts.operator_quote,
+            &accounts.market,
+            quote_amount,
+            decimals,
+        )
+        .invoke_signed(&signer)?;
     }
 
     Ok(())

@@ -26,7 +26,7 @@ pub enum EventStatus {
 /// payouts with the event's seeds.
 ///
 /// PDA: `["event", event_id]`.
-#[account(discriminator = 2, set_inner)]
+#[account(discriminator = 2)]
 #[seeds(b"event", event_id: u64)]
 pub struct Event {
     pub event_id: u64,
@@ -59,8 +59,12 @@ pub struct Event {
     pub distributable_losing_pool: u64,
     pub bump: u8,
     pub description_len: u8,
-    pub description: [u8; MAX_DESCRIPTION_LEN],
+    // The IDL build takes only a literal array length: this is
+    // `MAX_DESCRIPTION_LEN`, which the assertion below holds to 200.
+    pub description: [u8; 200],
 }
+
+const _: () = assert!(MAX_DESCRIPTION_LEN == 200);
 
 /// PDA marker for an event's single pool vault: `["vault", event]`. The Anchor
 /// build uses an associated token account (ATA) owned by the Event PDA; this
@@ -69,25 +73,6 @@ pub struct Event {
 #[derive(Seeds)]
 #[seeds(b"vault", event: Address)]
 pub struct EventVaultPda;
-
-pub fn snapshot_event(event: &Account<Event>) -> EventInner {
-    EventInner {
-        event_id: u64::from(event.event_id),
-        outcome_count: event.outcome_count,
-        open_outcomes: event.open_outcomes,
-        open_bets: u64::from(event.open_bets),
-        total_pool: u64::from(event.total_pool),
-        status: event.status,
-        betting_closes_at: i64::from(event.betting_closes_at),
-        fee_bps: u16::from(event.fee_bps),
-        winning_outcome_index: event.winning_outcome_index,
-        winning_pool: u64::from(event.winning_pool),
-        distributable_losing_pool: u64::from(event.distributable_losing_pool),
-        bump: event.bump,
-        description_len: event.description_len,
-        description: event.description,
-    }
-}
 
 /// Bets are accepted while `now < betting_closes_at`.
 pub fn betting_is_open(now: i64, betting_closes_at: i64) -> bool {

@@ -5,23 +5,11 @@ use {
         logic::{accrue, now, snapshot_reserve},
         math::{mul_div_floor, net_total_liquidity, total_shares},
         state::Reserve,
+        token_calls::transfer_checked,
     },
-    quasar_lang::{cpi::Seed, prelude::*},
-    quasar_spl::prelude::*,
+    quasar_lang::prelude::*,
+    quasar_spl::{prelude::*, token},
 };
-
-/// Reserve PDA signer seeds, used to authorize mint/transfer from the vault.
-macro_rules! reserve_seeds {
-    ($lending_market:expr, $liquidity_mint:expr, $bump:expr) => {
-        [
-            Seed::from(crate::constants::RESERVE_SEED),
-            Seed::from($lending_market.as_ref()),
-            Seed::from($liquidity_mint.as_ref()),
-            Seed::from($bump.as_ref()),
-        ]
-    };
-}
-pub(crate) use reserve_seeds;
 
 // ---------------------------------------------------------------------------
 // deposit_reserve_liquidity
@@ -38,25 +26,25 @@ pub struct DepositReserveLiquidity {
         has_one(share_mint)
     )]
     pub reserve: Account<Reserve>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub share_mint: Account<Mint>,
+    pub share_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub supplier_liquidity: Account<Token>,
+    pub supplier_liquidity: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub supplier_share: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub supplier_share: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl DepositReserveLiquidity {
     #[inline(always)]
-    pub fn run(&mut self, amount: u64) -> Result<(), ProgramError> {
+    pub fn run(&mut self, amount: u64) -> Result<()> {
         require!(amount > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        let mut reserve = snapshot_reserve(&self.reserve);
+        let mut reserve = snapshot_reserve(&self.reserve)?;
         accrue(&mut reserve, slot, timestamp)?;
 
         let total = net_total_liquidity(
@@ -104,31 +92,29 @@ impl DepositReserveLiquidity {
             .ok_or(LendingError::MathOverflow)?;
 
         let decimals = reserve.liquidity_decimals;
-        let bump = [reserve.bump];
-        let lending_market = reserve.lending_market;
-        let liquidity_mint = reserve.liquidity_mint;
-        self.reserve.set_inner(reserve);
+        let seeds = Reserve::seeds(&reserve.lending_market, &reserve.liquidity_mint)
+            .with_bump(reserve.bump);
+        self.reserve.set_inner(&reserve)?;
 
-        self.token_program
-            .transfer_checked(
-                &self.supplier_liquidity,
-                &self.liquidity_mint,
-                &self.liquidity_vault,
-                &self.supplier,
-                amount,
-                decimals,
-            )
-            .invoke()?;
+        transfer_checked(
+            &self.token_program,
+            &mut self.supplier_liquidity,
+            &self.liquidity_mint,
+            &mut self.liquidity_vault,
+            &self.supplier,
+            amount,
+            decimals,
+        )
+        .invoke()?;
 
-        let seeds = reserve_seeds!(lending_market, liquidity_mint, bump);
-        self.token_program
-            .mint_to(
-                &self.share_mint,
-                &self.supplier_share,
-                &self.reserve,
-                shares,
-            )
-            .invoke_signed(&seeds)
+        token::mint_to(
+            &self.token_program,
+            &mut self.share_mint,
+            &mut self.supplier_share,
+            &self.reserve,
+            shares,
+        )
+        .invoke_signed(&seeds)
     }
 }
 
@@ -147,25 +133,25 @@ pub struct RedeemReserveCollateral {
         has_one(share_mint)
     )]
     pub reserve: Account<Reserve>,
-    pub liquidity_mint: Account<Mint>,
+    pub liquidity_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub liquidity_vault: Account<Token>,
+    pub liquidity_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub share_mint: Account<Mint>,
+    pub share_mint: InterfaceAccount<Mint>,
     #[account(mut)]
-    pub supplier_liquidity: Account<Token>,
+    pub supplier_liquidity: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub supplier_share: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub supplier_share: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
 }
 
 impl RedeemReserveCollateral {
     #[inline(always)]
-    pub fn run(&mut self, shares: u64) -> Result<(), ProgramError> {
+    pub fn run(&mut self, shares: u64) -> Result<()> {
         require!(shares > 0, LendingError::ZeroAmount);
         let (slot, timestamp) = now()?;
 
-        let mut reserve = snapshot_reserve(&self.reserve);
+        let mut reserve = snapshot_reserve(&self.reserve)?;
         accrue(&mut reserve, slot, timestamp)?;
         require!(
             reserve.share_mint_supply > 0,
@@ -201,30 +187,28 @@ impl RedeemReserveCollateral {
             .ok_or(LendingError::MathOverflow)?;
 
         let decimals = reserve.liquidity_decimals;
-        let bump = [reserve.bump];
-        let lending_market = reserve.lending_market;
-        let liquidity_mint = reserve.liquidity_mint;
-        self.reserve.set_inner(reserve);
+        let seeds = Reserve::seeds(&reserve.lending_market, &reserve.liquidity_mint)
+            .with_bump(reserve.bump);
+        self.reserve.set_inner(&reserve)?;
 
-        self.token_program
-            .burn(
-                &self.supplier_share,
-                &self.share_mint,
-                &self.supplier,
-                shares,
-            )
-            .invoke()?;
+        token::burn(
+            &self.token_program,
+            &mut self.supplier_share,
+            &mut self.share_mint,
+            &self.supplier,
+            shares,
+        )
+        .invoke()?;
 
-        let seeds = reserve_seeds!(lending_market, liquidity_mint, bump);
-        self.token_program
-            .transfer_checked(
-                &self.liquidity_vault,
-                &self.liquidity_mint,
-                &self.supplier_liquidity,
-                &self.reserve,
-                liquidity,
-                decimals,
-            )
-            .invoke_signed(&seeds)
+        transfer_checked(
+            &self.token_program,
+            &mut self.liquidity_vault,
+            &self.liquidity_mint,
+            &mut self.supplier_liquidity,
+            &self.reserve,
+            liquidity,
+            decimals,
+        )
+        .invoke_signed(&seeds)
     }
 }

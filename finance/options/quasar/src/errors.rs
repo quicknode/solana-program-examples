@@ -1,12 +1,11 @@
 use quasar_lang::prelude::*;
 
-/// Program errors. Codes start at 6000, the Anchor-compatible offset, so the
-/// two builds report the same numbers (Quasar's `#[error_code]` starts at 0
-/// unless told otherwise; framework errors occupy 3000+).
+/// Program errors. `#[error_code]` numbers the variants from 6000, the
+/// Anchor-compatible offset, so the two builds report the same numbers.
 #[error_code]
 pub enum OptionsError {
     /// Market or option parameter is outside the allowed range.
-    InvalidParameter = 6000,
+    InvalidParameter,
     /// Option expiry must be in the future.
     ExpiryInPast,
     /// Arithmetic overflow.
@@ -27,10 +26,15 @@ pub enum OptionsError {
     CustodyInvariantViolated,
     /// Option terms differ from the terms the buyer agreed to.
     OptionTermsChanged,
+    // Never returned: this build takes Classic Token Program tokens only, so
+    // no token can carry a transfer fee. `#[error_code]` numbers variants by
+    // position and takes no explicit codes, so this variant holds 6011, the
+    // code the Anchor builds give it, and `NotUpgradeAuthority` keeps 6012
+    // in every build.
+    /// Tokens with a transfer fee are not supported.
+    TransferFeeNotSupported,
     // Returned by `initialize_market` when `admin` is not the program's
-    // upgrade authority. The Anchor builds use 6011 for an error this build
-    // does not have, so the code is set to keep this one the same number in
-    // every build.
+    // upgrade authority.
     /// Only the program's upgrade authority can create a market.
-    NotUpgradeAuthority = 6012,
+    NotUpgradeAuthority,
 }

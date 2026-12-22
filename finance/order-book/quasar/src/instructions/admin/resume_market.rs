@@ -7,16 +7,14 @@ use crate::state::Market;
 /// true, so `place_order` accepts orders again.
 #[derive(Accounts)]
 pub struct ResumeMarketAccountConstraints {
-    #[account(mut, has_one(authority) @ OrderBookError::NotMarketAuthority)]
+    #[account(mut, has_one(authority @ OrderBookError::NotMarketAuthority))]
     pub market: Account<Market>,
 
     pub authority: Signer,
 }
 
 #[inline(always)]
-pub fn handle_resume_market(
-    accounts: &mut ResumeMarketAccountConstraints,
-) -> Result<(), ProgramError> {
-    accounts.market.is_active = PodBool::from(true);
+pub fn handle_resume_market(accounts: &mut ResumeMarketAccountConstraints) -> Result<()> {
+    accounts.market.set_is_active(true)?;
     Ok(())
 }

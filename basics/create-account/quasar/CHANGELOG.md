@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-18
+
+### Changed
+
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
+  Solana CLI 4.x and Rust 1.100. The `create_system_account` instruction, its discriminator (0)
+  and its accounts are unchanged.
+- The account is created with `quasar_lang::system::create`, which reads the rent itself. It
+  sends the same `create_account` call for an account with no lamports. Unlike the bare
+  `create_account` call, it also accepts an account that already holds lamports: it tops it up to
+  the rent-exempt minimum and allocates and assigns it, where the old program failed.
+- Tests moved to `tests/create_account.rs` on the 0.2.0 `quasar-test` harness (Mollusk).
+
 ## [2026-07-22]
 
 ### Changed

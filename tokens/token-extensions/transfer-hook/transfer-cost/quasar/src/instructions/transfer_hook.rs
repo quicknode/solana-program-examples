@@ -1,62 +1,77 @@
 use {
     crate::{
         errors::TransferError,
-        extra_account_metas::WSOL_MINT,
+        extra_account_metas::{AssociatedTokenProgram, WSOL_MINT},
         state::{Counter, DelegatePda, ExtraAccountMetaListPda},
         token_extensions::{check_is_transferring, check_mint_uses_this_hook},
     },
-    quasar_lang::{cpi::Seed, prelude::*},
+    quasar_lang::{
+        cpi::{Cpi, CpiAccount},
+        prelude::*,
+    },
     quasar_spl::prelude::*,
 };
+
+/// The data of the transfer hook interface's Execute instruction: the amount
+/// being transferred.
+#[derive(InstructionData)]
+pub struct ExecuteArgs {
+    pub amount: u64,
+}
+
+/// The Classic Token Program's `TransferChecked` instruction. Quasar 0.2.0
+/// has no helper for it, so the hook builds the call itself: the tag, the
+/// amount and the decimals.
+const TRANSFER_CHECKED: u8 = 12;
 
 // The order of these accounts is fixed. The first four are the accounts of
 // the transfer, the fifth is the mint's ExtraAccountMetaList, and the rest
 // are the accounts that list names, in its order. The Token Extensions
 // Program passes them all when it calls the hook.
+//
+// The token accounts and mints load as `InterfaceAccount`, which accepts
+// either token program. The handler's checks on the mint's and the source's
+// extensions hold only for Token Extensions Program accounts, and the
+// Classic Token Program, which moves the fee, refuses wrapped SOL accounts
+// of any other program.
 #[derive(Accounts)]
 pub struct TransferHookAccountConstraints {
     #[account(token(mint = mint, authority = owner))]
-    pub source_token: Account<Token2022>,
+    pub source_token: InterfaceAccount<TokenAccount>,
 
-    pub mint: Account<Mint2022>,
+    pub mint: InterfaceAccount<Mint>,
 
-    // Checked in the handler to be a token account of `mint`. The `token`
-    // constraint also needs the account's owner, which the hook is not given.
-    pub destination_token: Account<Token2022>,
+    // Checked in the handler to be a token account of `mint`, after the
+    // checks that the call is part of a transfer of this hook's token.
+    pub destination_token: InterfaceAccount<TokenAccount>,
 
     // Unchecked: a wallet or a PDA of any program can own a token account.
     // It pays the fee, and `source_token` and `sender_wsol_token_account`
     // are both checked to be its accounts.
     pub owner: UncheckedAccount,
 
-    #[account(address = ExtraAccountMetaListPda::seeds(mint.address()))]
-    pub extra_account_meta_list: UncheckedAccount,
+    #[account(seeds(mint))]
+    pub extra_account_meta_list: Pda<UncheckedAccount, ExtraAccountMetaListPda>,
 
     // Checked in the handler to be the wrapped SOL mint.
-    pub wsol_mint: Account<Mint>,
+    pub wsol_mint: InterfaceAccount<Mint>,
 
-    pub token_program: Program<TokenProgram>,
+    pub token_program: Program<Token>,
 
     pub associated_token_program: Program<AssociatedTokenProgram>,
 
     // Unchecked: the delegate holds no data. It exists to sign.
-    #[account(mut, address = DelegatePda::seeds())]
-    pub delegate: UncheckedAccount,
+    #[account(mut, seeds())]
+    pub delegate: Pda<UncheckedAccount, DelegatePda>,
 
-    #[account(
-        mut,
-        token(mint = wsol_mint, authority = delegate, token_program = token_program),
-    )]
-    pub delegate_wsol_token_account: Account<Token>,
+    #[account(mut, token(mint = wsol_mint, authority = delegate))]
+    pub delegate_wsol_token_account: InterfaceAccount<TokenAccount>,
 
-    #[account(
-        mut,
-        token(mint = wsol_mint, authority = owner, token_program = token_program),
-    )]
-    pub sender_wsol_token_account: Account<Token>,
+    #[account(mut, token(mint = wsol_mint, authority = owner))]
+    pub sender_wsol_token_account: InterfaceAccount<TokenAccount>,
 
-    #[account(mut, address = Counter::seeds(mint.address()))]
-    pub counter_account: Account<Counter>,
+    #[account(mut, seeds(mint))]
+    pub counter_account: Pda<Account<Counter>>,
 }
 
 /// Count the transfer and charge the sender `amount` lamports of wrapped SOL.
@@ -64,39 +79,39 @@ pub struct TransferHookAccountConstraints {
 pub fn handle_transfer_hook(
     accounts: &mut TransferHookAccountConstraints,
     amount: u64,
-    bumps: &TransferHookAccountConstraintsBumps,
-) -> Result<(), ProgramError> {
-    check_is_transferring(accounts.source_token.to_account_view())?;
-    check_mint_uses_this_hook(accounts.mint.to_account_view())?;
-    require_keys_eq!(
-        *accounts.wsol_mint.address(),
-        WSOL_MINT,
+) -> Result<()> {
+    check_is_transferring(accounts.source_token.data())?;
+    check_mint_uses_this_hook(accounts.mint.data())?;
+    require!(
+        *accounts.wsol_mint.address() == WSOL_MINT,
         TransferError::FeeTokenIsNotWrappedSol
     );
-    require_keys_eq!(
-        *accounts.destination_token.mint(),
-        *accounts.mint.address(),
+    require!(
+        accounts.destination_token.mint() == accounts.mint.address(),
         ProgramError::InvalidAccountData
     );
 
-    let count: u64 = accounts.counter_account.count.into();
-    let new_count = count.checked_add(1).ok_or(TransferError::CounterOverflow)?;
-    accounts.counter_account.count = PodU64::from(new_count);
+    let new_count = accounts
+        .counter_account
+        .count()
+        .checked_add(1)
+        .ok_or(TransferError::CounterOverflow)?;
+    accounts.counter_account.set_count(new_count)?;
 
-    let delegate_bump = [bumps.delegate];
-    let delegate_seeds = [
-        Seed::from(b"delegate" as &[u8]),
-        Seed::from(&delegate_bump as &[u8]),
-    ];
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.sender_wsol_token_account,
-            &accounts.wsol_mint,
-            &accounts.delegate_wsol_token_account,
-            &accounts.delegate,
-            amount,
-            accounts.wsol_mint.decimals(),
-        )
-        .invoke_signed(&delegate_seeds)
+    let mut data = [0u8; 10];
+    data[0] = TRANSFER_CHECKED;
+    data[1..9].copy_from_slice(&amount.to_le_bytes());
+    data[9] = accounts.wsol_mint.decimals();
+    let signer = DelegatePda::seeds().with_bump(accounts.delegate.bump());
+    Cpi::new(
+        &accounts.token_program,
+        [
+            CpiAccount::writable(&mut accounts.sender_wsol_token_account),
+            CpiAccount::readonly(&accounts.wsol_mint),
+            CpiAccount::writable(&mut accounts.delegate_wsol_token_account),
+            CpiAccount::readonly(&accounts.delegate).signer(),
+        ],
+        data,
+    )
+    .invoke_signed(&signer)
 }

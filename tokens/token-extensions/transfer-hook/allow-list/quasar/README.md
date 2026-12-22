@@ -42,10 +42,12 @@ Prerequisites: [Quasar](https://quasar-lang.com/docs) CLI and [Agave](https://do
 
 ## Testing
 
-In-process tests via **Quasar SVM** (`quasar-svm` in `Quasar.toml`):
+In-process tests via **Mollusk** (`framework = "mollusk"` in `Quasar.toml`). They run the
+program that `quasar build` writes to `target/deploy/`, so build first:
 
 ```bash
-cargo test
+quasar build
+quasar test
 ```
 
 The harness runs each instruction directly, so the tests call `transfer_hook` with the accounts Token Extensions would pass during a transfer, rather than making a transfer. They check that the hook accepts an allowed wallet; that it refuses a wallet not on the list, a disallowed wallet, a wallet allowed only for another mint, and an allowed wallet account passed for a different recipient; that fifty wallets can be allowed; that only the mint authority can create the allow list; and that only its authority can allow or disallow a wallet. No local validator.

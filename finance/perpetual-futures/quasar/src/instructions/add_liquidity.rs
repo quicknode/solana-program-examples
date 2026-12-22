@@ -1,15 +1,15 @@
 use {
     crate::{
+        LpMintPda,
         constants::MINIMUM_LIQUIDITY,
         instructions::shared::{
-            err, error, refresh_price_and_funding_within_band, traders_accrued_funding,
-            traders_unrealized_pnl, Rounding,
+            Rounding, err, error, refresh_price_and_funding_within_band, traders_accrued_funding,
+            traders_unrealized_pnl,
         },
         state::Pool,
-        LpMintPda,
+        token_calls::transfer_checked,
     },
-    quasar_lang::cpi::Seed,
-    quasar_lang::{prelude::*, sysvars::clock::Clock},
+    quasar_lang::prelude::*,
     quasar_spl::prelude::*,
 };
 
@@ -19,27 +19,25 @@ pub struct AddLiquidity {
     pub provider: Signer,
     #[account(
         mut,
-        address = Pool::seeds(collateral_mint.address(), oracle_feed.address()),
+        seeds(collateral_mint, oracle_feed, bump = pool.bump()),
         has_one(custody_vault),
     )]
-    pub pool: Account<Pool>,
+    pub pool: Pda<Account<Pool>>,
     /// CHECK: bound to the pool via its seeds (the pool PDA is derived from it).
     pub oracle_feed: UncheckedAccount,
-    pub collateral_mint: Account<Mint>,
-    #[account(mut, address = LpMintPda::seeds(pool.address()))]
-    pub lp_mint: InterfaceAccount<Mint>,
+    pub collateral_mint: InterfaceAccount<Mint>,
+    #[account(mut, seeds(pool))]
+    pub lp_mint: Pda<InterfaceAccount<Mint>, LpMintPda>,
     #[account(mut)]
-    pub custody_vault: Account<Token>,
+    pub custody_vault: InterfaceAccount<TokenAccount>,
     #[account(mut)]
-    pub provider_collateral: Account<Token>,
+    pub provider_collateral: InterfaceAccount<TokenAccount>,
     #[account(
-        mut,
-        init(idempotent),
-        payer = provider,
-        token(mint = lp_mint, authority = provider, token_program = token_program),
+        init(payer = provider, idempotent),
+        token(mint = lp_mint, authority = provider),
     )]
-    pub provider_lp: Account<Token>,
-    pub token_program: Program<TokenProgram>,
+    pub provider_lp: InterfaceAccount<TokenAccount>,
+    pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
     pub clock: Sysvar<Clock>,
 }
@@ -49,14 +47,13 @@ pub fn handle_add_liquidity(
     accounts: &mut AddLiquidity,
     amount: u64,
     minimum_shares_out: u64,
-    bumps: &AddLiquidityBumps,
-) -> Result<(), ProgramError> {
+) -> Result<()> {
     if amount == 0 {
         return Err(err(error::ZERO_AMOUNT));
     }
 
-    let slot = accounts.clock.slot.get();
-    let unix_timestamp = accounts.clock.unix_timestamp.get();
+    let slot = accounts.clock.slot();
+    let unix_timestamp = accounts.clock.unix_timestamp();
     let price = refresh_price_and_funding_within_band(
         &mut accounts.pool,
         &accounts.oracle_feed,
@@ -68,16 +65,16 @@ pub fn handle_add_liquidity(
     // Bootstrap only an empty pool. Once any deposit has landed, the withheld
     // minimum's slice stays in `liquidity` even if every provider leaves, and
     // later deposits are priced against it.
-    let shares: u64 = if lp_supply == 0 && accounts.pool.liquidity.get() == 0 {
+    let shares: u64 = if lp_supply == 0 && accounts.pool.liquidity() == 0 {
         amount
             .checked_sub(MINIMUM_LIQUIDITY)
             .ok_or_else(|| err(error::DEPOSIT_TOO_SMALL))?
     } else {
         let traders = traders_unrealized_pnl(
-            accounts.pool.long_size.get(),
-            accounts.pool.long_size_scaled.get(),
-            accounts.pool.short_size.get(),
-            accounts.pool.short_size_scaled.get(),
+            accounts.pool.long_size(),
+            accounts.pool.long_size_scaled(),
+            accounts.pool.short_size(),
+            accounts.pool.short_size_scaled(),
             price,
             // Rounded down, so the pool is valued high and a fraction of a
             // minor unit raises the price of a share rather than lowering it.
@@ -85,7 +82,7 @@ pub fn handle_add_liquidity(
         )?;
         // Funding the open positions have accrued, rounded up with the pool.
         let funding = traders_accrued_funding(&accounts.pool, Rounding::Up)?;
-        let aum = (accounts.pool.liquidity.get() as i128)
+        let aum = (accounts.pool.liquidity() as i128)
             .checked_sub(traders)
             .ok_or(ProgramError::ArithmeticOverflow)?
             .checked_add(funding)
@@ -118,41 +115,33 @@ pub fn handle_add_liquidity(
 
     let new_liquidity = accounts
         .pool
-        .liquidity
-        .get()
+        .liquidity()
         .checked_add(amount)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-    accounts.pool.liquidity.set(new_liquidity);
+    accounts.pool.set_liquidity(new_liquidity)?;
 
-    accounts
-        .token_program
-        .transfer_checked(
-            &accounts.provider_collateral,
-            &accounts.collateral_mint,
-            &accounts.custody_vault,
-            &accounts.provider,
-            amount,
-            accounts.collateral_mint.decimals(),
-        )
-        .invoke()?;
+    let decimals = accounts.collateral_mint.decimals();
+    transfer_checked(
+        &accounts.token_program,
+        &mut accounts.provider_collateral,
+        &accounts.collateral_mint,
+        &mut accounts.custody_vault,
+        &accounts.provider,
+        amount,
+        decimals,
+    )
+    .invoke()?;
 
     // The pool signs the CPI below with its own seeds.
-    let bump = [bumps.pool];
-    let seeds: &[Seed] = &[
-        Seed::from(b"pool".as_ref()),
-        Seed::from(accounts.collateral_mint.address().as_ref()),
-        Seed::from(accounts.oracle_feed.address().as_ref()),
-        Seed::from(&bump as &[u8]),
-    ];
-    accounts
-        .token_program
-        .mint_to(
-            &accounts.lp_mint,
-            &accounts.provider_lp,
-            &accounts.pool,
-            shares,
-        )
-        .invoke_signed(seeds)?;
+    let signer = accounts.pool.signer();
+    token::mint_to(
+        &accounts.token_program,
+        &mut accounts.lp_mint,
+        &mut accounts.provider_lp,
+        &accounts.pool,
+        shares,
+    )
+    .invoke_signed(&signer)?;
 
     Ok(())
 }

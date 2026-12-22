@@ -1,14 +1,17 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 
 use quasar_lang::prelude::*;
 
 pub mod error;
 pub mod instructions;
-use instructions::*;
+use instructions::{
+    ClaimAdminFeesAccountConstraints, DepositLiquidityAccountConstraints,
+    InitializeConfigAccountConstraints, InitializePoolAccountConstraints,
+    SwapTokensAccountConstraints, WithdrawLiquidityAccountConstraints,
+};
 pub mod liquidity;
 pub mod state;
-#[cfg(test)]
-mod tests;
+mod token_calls;
 
 declare_id!("GahM6PrXesrBkHiGJ5no4EskLNnVBCaSwVKbM4UtzyK6");
 
@@ -24,9 +27,8 @@ pub const CONFIG_SEED: &[u8] = b"config";
 /// Seed for the liquidity mint PDA.
 pub const LIQUIDITY_SEED: &[u8] = b"liquidity";
 
-// PDA seed markers required since PR #195 (inline `seeds = [...]` is gone).
-// Each marker captures the prefix and Address args; `address = T::seeds(...)`
-// drives derivation in the `#[account]` constraint.
+// PDA seed markers. Each captures the prefix and Address args; a field
+// declared `Pda<.., Marker>` with `seeds(..)` checks its address against them.
 
 /// Singleton `Config` PDA at seeds = [b"config"]. One per deployed program.
 #[derive(Seeds)]
@@ -61,6 +63,44 @@ pub struct PoolAPda;
 #[seeds(b"pool_b", pool_config: Address)]
 pub struct PoolBPda;
 
+/// The `initialize_config` instruction's data.
+#[derive(InstructionData)]
+pub struct InitializeConfigArgs {
+    pub fee: u16,
+    pub admin_share_bps: u16,
+}
+
+/// The `initialize_pool` instruction's data: the creator's first deposit.
+#[derive(InstructionData)]
+pub struct InitializePoolArgs {
+    pub amount_a: u64,
+    pub amount_b: u64,
+}
+
+/// The `deposit_liquidity` instruction's data.
+#[derive(InstructionData)]
+pub struct DepositLiquidityArgs {
+    pub amount_a: u64,
+    pub amount_b: u64,
+    pub minimum_lp_tokens_out: u64,
+}
+
+/// The `withdraw_liquidity` instruction's data.
+#[derive(InstructionData)]
+pub struct WithdrawLiquidityArgs {
+    pub amount: u64,
+    pub minimum_token_a_out: u64,
+    pub minimum_token_b_out: u64,
+}
+
+/// The `swap_tokens` instruction's data.
+#[derive(InstructionData)]
+pub struct SwapTokensArgs {
+    pub input_is_token_a: bool,
+    pub input_amount: u64,
+    pub min_output_amount: u64,
+}
+
 /// Simple constant-product AMM (token swap).
 ///
 /// Six instructions:
@@ -77,76 +117,76 @@ pub struct PoolBPda;
 mod quasar_token_swap {
     use super::*;
 
-    #[instruction(discriminator = 0)]
+    #[instruction(0)]
     pub fn initialize_config(
-        ctx: Ctx<InitializeConfigAccountConstraints>,
-        fee: u16,
-        admin_share_bps: u16,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<InitializeConfigAccountConstraints, InitializeConfigArgs>,
+    ) -> Result<()> {
+        let InitializeConfigArgs {
+            fee,
+            admin_share_bps,
+        } = ctx.data;
         instructions::handle_initialize_config(&mut ctx.accounts, fee, admin_share_bps)
     }
 
-    #[instruction(discriminator = 1)]
+    #[instruction(1)]
     pub fn initialize_pool(
-        ctx: Ctx<InitializePoolAccountConstraints>,
-        amount_a: u64,
-        amount_b: u64,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_initialize_pool(&mut ctx.accounts, amount_a, amount_b, &ctx.bumps)
+        mut ctx: Ctx<InitializePoolAccountConstraints, InitializePoolArgs>,
+    ) -> Result<()> {
+        let InitializePoolArgs { amount_a, amount_b } = ctx.data;
+        instructions::handle_initialize_pool(&mut ctx.accounts, amount_a, amount_b)
     }
 
-    #[instruction(discriminator = 2)]
+    #[instruction(2)]
     pub fn deposit_liquidity(
-        ctx: Ctx<DepositLiquidityAccountConstraints>,
-        amount_a: u64,
-        amount_b: u64,
-        minimum_lp_tokens_out: u64,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<DepositLiquidityAccountConstraints, DepositLiquidityArgs>,
+    ) -> Result<()> {
+        let DepositLiquidityArgs {
+            amount_a,
+            amount_b,
+            minimum_lp_tokens_out,
+        } = ctx.data;
         instructions::handle_deposit_liquidity(
             &mut ctx.accounts,
             amount_a,
             amount_b,
             minimum_lp_tokens_out,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 3)]
+    #[instruction(3)]
     pub fn withdraw_liquidity(
-        ctx: Ctx<WithdrawLiquidityAccountConstraints>,
-        amount: u64,
-        minimum_token_a_out: u64,
-        minimum_token_b_out: u64,
-    ) -> Result<(), ProgramError> {
+        mut ctx: Ctx<WithdrawLiquidityAccountConstraints, WithdrawLiquidityArgs>,
+    ) -> Result<()> {
+        let WithdrawLiquidityArgs {
+            amount,
+            minimum_token_a_out,
+            minimum_token_b_out,
+        } = ctx.data;
         instructions::handle_withdraw_liquidity(
             &mut ctx.accounts,
             amount,
             minimum_token_a_out,
             minimum_token_b_out,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 4)]
-    pub fn swap_tokens(
-        ctx: Ctx<SwapTokensAccountConstraints>,
-        input_is_token_a: bool,
-        input_amount: u64,
-        min_output_amount: u64,
-    ) -> Result<(), ProgramError> {
+    #[instruction(4)]
+    pub fn swap_tokens(mut ctx: Ctx<SwapTokensAccountConstraints, SwapTokensArgs>) -> Result<()> {
+        let SwapTokensArgs {
+            input_is_token_a,
+            input_amount,
+            min_output_amount,
+        } = ctx.data;
         instructions::handle_swap_tokens(
             &mut ctx.accounts,
             input_is_token_a,
             input_amount,
             min_output_amount,
-            &ctx.bumps,
         )
     }
 
-    #[instruction(discriminator = 5)]
-    pub fn claim_admin_fees(
-        ctx: Ctx<ClaimAdminFeesAccountConstraints>,
-    ) -> Result<(), ProgramError> {
-        instructions::handle_claim_admin_fees(&mut ctx.accounts, &ctx.bumps)
+    #[instruction(5)]
+    pub fn claim_admin_fees(mut ctx: Ctx<ClaimAdminFeesAccountConstraints>) -> Result<()> {
+        instructions::handle_claim_admin_fees(&mut ctx.accounts)
     }
 }

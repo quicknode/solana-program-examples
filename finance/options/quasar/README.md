@@ -23,8 +23,9 @@ differs in the Quasar version.
 - **The writer's underlying account is created if needed; every other token
   account must already exist.** `write_option`, `cancel_option`,
   `reclaim_collateral` and `collect_proceeds` take the writer's underlying
-  account as their associated token account, created with
-  `init(idempotent)` at the writer's expense, so a put writer who has never
+  account as their associated token account, created if needed at the
+  writer's expense by a call to the Associated Token Account program's
+  `CreateIdempotent`, so a put writer who has never
   held the underlying can write, cancel, reclaim and collect
   (`put_writer_without_an_underlying_account_writes_and_reclaims`,
   `put_writer_without_an_underlying_account_writes_and_cancels`). The Anchor
@@ -43,7 +44,7 @@ differs in the Quasar version.
   destination resolve to the same associated token account. Here the writer's
   address would sit in the `buyer` and `writer` slots at once, so the runtime
   hands the program the second as a duplicate of the first, and Quasar's
-  account parsing refuses it with `AccountBorrowFailed` before the handler
+  account parsing refuses it with `DuplicateAccount` before the handler
   runs, whichever of the writer's token accounts the premium would come from
   (`writer_cannot_buy_their_own_option`). The same check is what refuses one
   mint on both sides of `initialize_market`.
@@ -58,19 +59,25 @@ differs in the Quasar version.
   reads the upgrade authority, and fails with `NotUpgradeAuthority` unless
   `admin` is that wallet
   (`only_the_upgrade_authority_can_create_a_market`). The error has the same
-  code, 6012, as in the Anchor version, where 6011 is
-  `TransferFeeNotSupported`, an error this version does not have.
-- **State writes** use Quasar's zero-copy field accessors (`field.get()` /
-  `field.set()`) and `set_inner`, rather than Anchor's account mutation.
+  code, 6012, as in the Anchor version. Quasar's `#[error_code]` numbers
+  errors by position and takes no explicit codes, so `OptionsError` keeps
+  the Anchor version's `TransferFeeNotSupported` at 6011 to hold that place.
+  This version never returns it: it takes Classic Token Program tokens only,
+  which cannot carry a transfer fee.
+- **State reads and writes** use Quasar's generated getters and setters
+  (`option.status()`, `option.set_status(..)?`) and `set_inner`, rather than
+  Anchor's account mutation.
 
 ## Testing
 
 ```bash
 quasar build
-cargo test
+quasar test
 ```
 
-Tests run in-process with [`quasar-test`](https://github.com/blueshift-gg/quasar).
+The tests in `tests/options.rs` run in-process with
+[`quasar-test`](https://github.com/blueshift-gg/quasar), with classic SPL
+Token and the Associated Token Account program loaded beside the program.
 They set up both mints, a venue at a 1% fee, and the five characters with
 their token accounts, warp the clock to a fixed start time so the week-long
 expiry is deterministic, then walk the call from write to collected strike
