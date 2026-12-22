@@ -100,6 +100,28 @@ fn assert_fails_with_anchor_error<T>(result: Result<T, String>, expected: Anchor
     assert_fails_with_code(result, expected as u32);
 }
 
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address() -> Pubkey {
+    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Pubkey::find_program_address(&[options::id().as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Pubkey) {
+    let program_data = program_data_address();
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
 /// How many CPIs the transaction's one instruction made. The handlers here
 /// call no program but the token program, so this is the number of token
 /// transfers.
@@ -160,7 +182,10 @@ impl Venue {
         .unwrap();
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
+        // `admin` deployed the program, so it is the upgrade authority and
+        // the only wallet that can create a market.
         let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
+        set_upgrade_authority(&mut svm, &admin.pubkey());
         let underlying_mint =
             create_token_mint(&mut svm, &admin, NVDAX_DECIMALS, None, None).unwrap();
         let quote_mint = if same_mint {
@@ -189,6 +214,7 @@ impl Venue {
                 quote_mint,
                 underlying_vault,
                 quote_vault,
+                program_data: program_data_address(),
                 token_program: token_program_id(),
                 system_program: system_program::id(),
             }
@@ -1464,6 +1490,85 @@ fn test_initialize_market_rejects_the_same_mint_on_both_sides() {
     );
 }
 
+/// Maria deployed the program, so she is its upgrade authority. Before she
+/// has opened the NVDAx/USDC market, Mallory calls `initialize_market` for
+/// the same pair, naming herself admin with a 99.99% fee. There is one market
+/// per pair and it can only be created once, so if the first caller could
+/// create it Mallory would collect nearly all of every premium paid on the
+/// pair for good. Only the upgrade authority may create it.
+#[test]
+fn test_only_the_upgrade_authority_can_create_a_market() {
+    let mut svm = LiteSVM::new();
+    svm.add_program(
+        options::id(),
+        include_bytes!("../../../target/deploy/options.so"),
+    )
+    .unwrap();
+
+    let maria = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &maria.pubkey());
+    let underlying_mint = create_token_mint(&mut svm, &maria, NVDAX_DECIMALS, None, None).unwrap();
+    let quote_mint = create_token_mint(&mut svm, &maria, USDC_DECIMALS, None, None).unwrap();
+
+    let market = Pubkey::find_program_address(
+        &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
+        &options::id(),
+    )
+    .0;
+    let underlying_vault =
+        Pubkey::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id()).0;
+    let quote_vault =
+        Pubkey::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
+
+    let initialize_market_instruction = |admin: &Keypair, fee_bps: u16| {
+        Instruction::new_with_bytes(
+            options::id(),
+            &options::instruction::InitializeMarket { fee_bps }.data(),
+            options::accounts::InitializeMarketAccountConstraints {
+                admin: admin.pubkey(),
+                market,
+                underlying_mint,
+                quote_mint,
+                underlying_vault,
+                quote_vault,
+                program_data: program_data_address(),
+                token_program: token_program_id(),
+                system_program: system_program::id(),
+            }
+            .to_account_metas(None),
+        )
+    };
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_market_instruction(&mallory, 9_999)],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"));
+    assert_fails_with(result, OptionsError::NotUpgradeAuthority);
+    assert!(
+        svm.get_account(&market).is_none(),
+        "Mallory created the market"
+    );
+
+    // Maria opens the market, and her address and fee are the ones recorded.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_market_instruction(&maria, FEE_BPS)],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .expect("the upgrade authority creates the market");
+    let account = svm.get_account(&market).expect("the market exists");
+    let market_state = MarketState::try_deserialize(&mut account.data.as_slice()).unwrap();
+    assert_eq!(market_state.admin, maria.pubkey());
+    assert_eq!(market_state.fee_bps, FEE_BPS);
+}
+
 /// The Token Extensions Program.
 fn token_extensions_program_id() -> Pubkey {
     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -1546,6 +1651,7 @@ fn initialize_market_with_token_extensions_tokens(
     .unwrap();
 
     let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &admin.pubkey());
     let underlying_mint = add_token_extensions_mint(
         &mut svm,
         &admin.pubkey(),
@@ -1583,6 +1689,7 @@ fn initialize_market_with_token_extensions_tokens(
             quote_mint,
             underlying_vault,
             quote_vault,
+            program_data: program_data_address(),
             token_program: token_extensions_program_id(),
             system_program: system_program::id(),
         }

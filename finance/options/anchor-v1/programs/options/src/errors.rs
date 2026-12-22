@@ -40,4 +40,9 @@ pub enum OptionsError {
     // and a transfer fee would leave its vaults holding less than that.
     #[msg("Tokens with a transfer fee are not supported")]
     TransferFeeNotSupported,
+
+    // Returned by `initialize_market` when the signer is not the program's
+    // upgrade authority.
+    #[msg("Only the program's upgrade authority can create a market")]
+    NotUpgradeAuthority,
 }

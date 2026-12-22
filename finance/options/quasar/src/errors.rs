@@ -27,4 +27,10 @@ pub enum OptionsError {
     CustodyInvariantViolated,
     /// Option terms differ from the terms the buyer agreed to.
     OptionTermsChanged,
+    // Returned by `initialize_market` when `admin` is not the program's
+    // upgrade authority. The Anchor builds use 6011 for an error this build
+    // does not have, so the code is set to keep this one the same number in
+    // every build.
+    /// Only the program's upgrade authority can create a market.
+    NotUpgradeAuthority = 6012,
 }

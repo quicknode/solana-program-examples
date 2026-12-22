@@ -108,8 +108,20 @@ NVDAx the story hands them. NVDAx is trading around $165 offchain.
 `initialize_market(fee_bps = 100)` creates the `Market` account (a PDA of the
 two mints) and the two vaults. The market account is the token authority of
 both vaults: it owns them and signs every transfer out of them with its own
-seeds. Maria's key is recorded as `admin`: it can sweep fees and do nothing
-else.
+seeds. Maria's address is recorded as `admin`: it can sweep fees and do
+nothing else.
+
+Only the program's upgrade authority can create a market, and Maria deployed
+the program, so that is her. The instruction takes the program's `ProgramData`
+account, which stores the upgrade authority, and fails with
+`NotUpgradeAuthority` unless `admin` is that wallet. There is one market per
+pair of tokens and it can only be created once, so otherwise the first wallet
+to call would fix the admin and the fee for the pair. The upgrade authority
+already controls the program's code, so this trusts nobody new.
+
+The accounts are `admin` (signer), `market`, `underlying_mint`, `quote_mint`,
+`underlying_vault`, `quote_vault`, `program_data`, `token_program` and
+`system_program`.
 
 ### Step 2: Alice writes a covered call on 5 NVDAx
 
@@ -220,6 +232,9 @@ holders in the vault.
   `TransferFeeNotSupported` when either token has that extension, whatever the
   fee is set to. Token Extensions tokens without it work the same as Classic
   Token Program tokens.
+- Only the program's upgrade authority can create a market, so a program
+  whose upgrade authority has been removed can open no new markets. Markets
+  that exist keep working.
 - An option is bought and exercised as a whole; there is no partial exercise and
   no secondary sale of a held option.
 - The writer sets the premium and a buyer takes it or leaves it. There is no
@@ -262,7 +277,9 @@ switched by cancelling and rewriting the option
 writer buying their own option,
 exercise by a non-holder, collection by a non-writer or before exercise,
 reclaim after exercise, fee collection by a non-admin, a second sweep with
-nothing owed, and the parameter checks at market and write time.
+nothing owed, market creation by a wallet that is not the program's upgrade
+authority (`test_only_the_upgrade_authority_can_create_a_market`), and the
+parameter checks at market and write time.
 
 ## FAQ
 

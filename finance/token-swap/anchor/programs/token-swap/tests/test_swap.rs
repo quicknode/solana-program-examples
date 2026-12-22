@@ -68,7 +68,7 @@ fn setup() -> (LiteSVM, Address, Keypair) {
     (svm, program_id, payer)
 }
 
-/// Addresshe `ProgramData` account the loader keeps for the program.
+/// The `ProgramData` account the loader keeps for the program.
 fn program_data_address(program_id: &Address) -> Address {
     let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
         .parse()
@@ -76,9 +76,9 @@ fn program_data_address(program_id: &Address) -> Address {
     Address::find_program_address(&[program_id.as_ref()], &loader).0
 }
 
-/// LiteSVM deploys programs with no upgrade authority. Addresshis writes
+/// LiteSVM deploys programs with no upgrade authority. This writes
 /// `upgrade_authority` into the program's `ProgramData` account, as a real
-/// deploy by that wallet would. Addresshe layout is a 4-byte tag, an 8-byte slot, a
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
 /// 1-byte "has authority" flag, then the authority's address.
 fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Address, upgrade_authority: &Address) {
     let program_data = program_data_address(program_id);

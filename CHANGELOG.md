@@ -4,6 +4,20 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Order book, options, perpetual futures and prop AMM: only the upgrade authority creates a market
+
+- `initialize_market` (order book, options, prop AMM) and `initialize_pool` (perpetual futures)
+  could be called by any wallet, in all three versions of each program. A market's address comes
+  from its token pair (for perpetual futures, its collateral token and oracle feed), so there is
+  one per pair, and the first caller fixed its fees, its other parameters and who runs it. An
+  attacker could create the market for a pair first, with parameters that favour them.
+- The signer of each of these instructions must be the program's upgrade authority, read from the
+  program's `ProgramData` account. Any other wallet is refused with `NotUpgradeAuthority`. This is
+  the check token swap's `initialize_config` already makes.
+- Breaking for clients: each instruction takes one new read-only account, `program_data`.
+- A program whose upgrade authority has been removed can create no new markets.
+- Token swap: three garbled comments in the Anchor v2 test file are corrected.
+
 ## [2026-12-21] - Transfer cost: the Quasar hook charges the fee
 
 - The Quasar version of the transfer cost hook only counted transfers. `transfer_hook()` now does

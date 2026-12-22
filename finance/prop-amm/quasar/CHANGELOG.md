@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased, 2026-12-22
+
+`initialize_market` requires `operator` to be the program's upgrade authority,
+read from the program's `ProgramData` account (new `program_data` account,
+second in the account list after `operator`; new error
+`NOT_UPGRADE_AUTHORITY` (16)). Before, any wallet could call it first for a
+token pair, become that pair's operator and choose its spread and oracle feed,
+and nobody else could open a market for the pair.
+`only_the_upgrade_authority_can_create_a_market` has Mallory call first with a
+99.99% spread: she is refused, then the upgrade authority creates the market.
+The tests install the `ProgramData` account with `add_program_data`.
+
 ## Unreleased, 2026-10-07
 
 Add `close_market` (discriminator 5). The market account and its two vaults

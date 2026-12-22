@@ -94,6 +94,19 @@ the oracle feed, the program that owns it (`price_feed_program`, read from
 the feed account's owner), its scale, a 10 bps spread, and a 1% confidence
 limit. One market per pair: the deployment is the firm.
 
+Only the program's upgrade authority can create a market, so Maria signs
+`initialize_market` with the wallet that deployed the program, and that wallet
+becomes the market's operator. The handler reads the upgrade authority from
+the program's `ProgramData` account and refuses any other signer with
+`NotUpgradeAuthority`. That wallet already controls the program's code, so
+this trusts nobody new. Without the check, the first wallet to call for a
+token pair would become its operator and choose its spread and oracle feed,
+and nobody else could open a market for that pair.
+
+The accounts, in order: `operator` (signer, pays the rent), `program_data`,
+`market`, `base_mint`, `quote_mint`, `oracle_feed`, `base_vault`,
+`quote_vault`, `token_program`, `associated_token_program`, `system_program`.
+
 ### Step 2: Maria stocks the inventory
 
 `deposit_inventory` moves 1,000 NVDAx and 200,000 USDC of the firm's own
@@ -185,7 +198,13 @@ to deliver one minor unit (`test_swap_rejects_amount_that_rounds_to_zero`).
 `test_close_market_returns_all_three_rents` closes an emptied market and
 checks the operator gets the three rents back to the lamport;
 `test_close_market_refuses_while_a_vault_holds_tokens` and
-`test_close_market_rejects_non_operator` cover its refusals. Every
+`test_close_market_rejects_non_operator` cover its refusals.
+`test_only_the_upgrade_authority_can_create_a_market` has Mallory, who is not
+the upgrade authority, call `initialize_market` for a pair with no market: she
+is refused with `NotUpgradeAuthority`, then the upgrade authority creates it.
+The suite writes the operator's address into the program's `ProgramData`
+account (`set_upgrade_authority`), because LiteSVM deploys programs with no
+upgrade authority. Every
 refusal test asserts its error code: `assert_fails_with` for the program's
 own errors and `assert_fails_with_anchor_error` for the constraint that keeps
 the operator's instructions to the operator.
@@ -195,6 +214,10 @@ the operator's instructions to the operator.
 ### What is a proprietary AMM on Solana?
 
 A venue where a single market-making firm supplies all the capital and quotes both sides from an oracle price plus a spread, instead of pricing from pool reserves. The operator stocks it with `deposit_inventory`, traders call `swap`, and the operator adjusts or pauses the quote with `set_quote`. Venues like Lifinity, SolFi, and HumidiFi use this design.
+
+### Who can create a market?
+
+Only the program's upgrade authority: the wallet that deployed the program and can replace its code. `initialize_market` reads that wallet's address from the program's `ProgramData` account and refuses anyone else with `NotUpgradeAuthority`. There is one market per token pair and its creator becomes the operator, so an open `initialize_market` would let the first caller take the pair and choose its spread and oracle feed.
 
 ### Why do trades have no price impact?
 

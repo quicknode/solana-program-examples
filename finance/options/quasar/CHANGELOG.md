@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- Only the program's upgrade authority can create a market (new error `NotUpgradeAuthority`, code 6012, the same code as in the Anchor versions; the other codes are unchanged). `initialize_market` could be called by anyone, and there is one market per pair of tokens, so the first caller chose the admin and the fee for the pair for good. `initialize_market` now takes the program's `ProgramData` account, placed after `quote_vault` and before `token_program`, and fails unless `admin` is the upgrade authority stored there. Clients must pass the new account. Tested by `only_the_upgrade_authority_can_create_a_market`.
+
 ## Unreleased, 2026-10-07
 
 `buy_option` takes the five terms the buyer read from the option (`kind`,

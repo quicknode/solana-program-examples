@@ -134,9 +134,43 @@ fn set_last_restart_slot(test: &mut Test, slot: u64) {
     ));
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// `OPERATOR` deployed the program, so it is the upgrade authority and the
+/// only wallet that can create a market.
 fn init_market(test: &mut Test, spread_bps: u16) -> Outcome {
+    add_program_data(test, OPERATOR);
+    init_market_as(test, OPERATOR, spread_bps)
+}
+
+fn init_market_as(test: &mut Test, operator: Pubkey, spread_bps: u16) -> Outcome {
     test.send(InitializeMarketInstruction {
-        operator: OPERATOR,
+        operator,
+        program_data: program_data_address(),
         base_mint: BASE_MINT,
         quote_mint: QUOTE_MINT,
         oracle_feed: FEED,
@@ -1153,6 +1187,33 @@ fn swap_rejects_insufficient_inventory(test: &mut Test) {
         0,
     )
     .fails_with(error::INSUFFICIENT_INVENTORY);
+}
+
+/// Maria (`OPERATOR`) deployed the program, so she is its upgrade authority.
+/// Before she has created the NVDAx/USDC market, Mallory calls
+/// `initialize_market` for the pair with a 99.99% spread. There is one market
+/// per pair and its creator becomes the operator, so if the first caller
+/// could create it Mallory would hold the pair's only market for as long as
+/// she liked. Only the upgrade authority may create a market.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_a_market(test: &mut Test) {
+    test.add(Wallet::new().at(OPERATOR));
+    test.add(Wallet::new().at(MALLORY));
+    test.add(Mint::new(OPERATOR).at(BASE_MINT).decimals(NVDAX_DECIMALS));
+    test.add(Mint::new(OPERATOR).at(QUOTE_MINT).decimals(USDC_DECIMALS));
+    set_feed(test, dollars(165), 0);
+    set_clock(test);
+    add_program_data(test, OPERATOR);
+    let market = test.derive_pda(Market::seeds(&BASE_MINT, &QUOTE_MINT));
+
+    init_market_as(test, MALLORY, 9_999).fails_with(error::NOT_UPGRADE_AUTHORITY);
+    assert!(test.account(market).is_none(), "Mallory created the market");
+
+    // Maria creates the market and is recorded as its operator.
+    init_market_as(test, OPERATOR, SPREAD_BPS).succeeds();
+    let state = test.read::<Market>(market);
+    assert_eq!(state.operator, OPERATOR);
+    assert_eq!(state.spread_bps.get(), SPREAD_BPS);
 }
 
 #[quasar_test]

@@ -125,6 +125,28 @@ fn order_pda(program_id: &Pubkey, market: &Pubkey, order_id: u64) -> Pubkey {
     order
 }
 
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address(program_id: &Pubkey) -> Pubkey {
+    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Pubkey::find_program_address(&[program_id.as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Pubkey, upgrade_authority: &Pubkey) {
+    let program_data = program_data_address(program_id);
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // Scenario: a market with a buyer and a seller, both funded in both mints.
 // ---------------------------------------------------------------------------
@@ -170,7 +192,10 @@ fn full_setup() -> Scenario {
     // 100 SOL for the payer is overkill, but rent + a few init-ATA hops add
     // up and a generous balance keeps setup logic simple.
     let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    // `authority` deployed the program, so it is the upgrade authority and
+    // the only wallet that can create a market.
     let authority = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &program_id, &authority.pubkey());
     let buyer = create_wallet(&mut svm, 10_000_000_000).unwrap();
     let seller = create_wallet(&mut svm, 10_000_000_000).unwrap();
 
@@ -300,6 +325,7 @@ fn build_initialize_market_ix(
             quote_vault: sc.quote_vault,
             fee_vault: sc.fee_vault,
             authority: sc.authority.pubkey(),
+            program_data: program_data_address(&sc.program_id),
             token_program: token_program_id(),
             system_program: system_program::id(),
         }
@@ -621,6 +647,69 @@ fn initialize_market_sets_market_and_order_book() {
         get_token_account_balance(&sc.svm, &sc.quote_vault).unwrap(),
         0
     );
+}
+
+/// The market for a pair of tokens can be created once, and whoever creates
+/// it becomes its authority and fixes its fee. Mallory, who is not the
+/// program's upgrade authority, tries to create the market first with a 100%
+/// taker fee that she would collect. She is refused with
+/// `NotUpgradeAuthority` and nothing is created. Maria, the upgrade
+/// authority, then creates the market and is recorded as its authority.
+#[test]
+fn only_the_upgrade_authority_can_create_a_market() {
+    let mut sc = full_setup();
+    let mallory = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+
+    let mallory_fee_basis_points: u16 = 10_000;
+    let create_ix = build_create_order_book_account_ix(&sc, &mallory.pubkey());
+    let mut ix = build_initialize_market_ix(
+        &sc,
+        mallory_fee_basis_points,
+        TICK_SIZE,
+        BASE_LOT_SIZE,
+        QUOTE_LOT_SIZE,
+        MIN_ORDER_SIZE,
+    );
+    // Same accounts as Maria would pass, with Mallory as the signer.
+    for account in ix.accounts.iter_mut() {
+        if account.pubkey == sc.authority.pubkey() {
+            account.pubkey = mallory.pubkey();
+        }
+    }
+    let error = failure_text(
+        &mut sc.svm,
+        vec![create_ix, ix],
+        &[&mallory, &sc.order_book],
+        &mallory.pubkey(),
+        "a wallet that is not the upgrade authority created a market",
+    );
+    assert_fails_with(&error, order_book::errors::ErrorCode::NotUpgradeAuthority);
+    assert!(
+        sc.svm.get_account(&sc.market).is_none(),
+        "Mallory created the market"
+    );
+
+    // Maria creates the market. The authority's address follows the 8-byte
+    // discriminator.
+    let create_ix = build_create_order_book_account_ix(&sc, &sc.authority.pubkey());
+    let ix = build_initialize_market_ix(
+        &sc,
+        FEE_BASIS_POINTS,
+        TICK_SIZE,
+        BASE_LOT_SIZE,
+        QUOTE_LOT_SIZE,
+        MIN_ORDER_SIZE,
+    );
+    send_transaction_from_instructions(
+        &mut sc.svm,
+        vec![create_ix, ix],
+        &[&sc.authority, &sc.order_book],
+        &sc.authority.pubkey(),
+        None,
+    )
+    .expect("the upgrade authority creates the market");
+    let market_account = sc.svm.get_account(&sc.market).expect("market exists");
+    assert_eq!(&market_account.data[8..40], sc.authority.pubkey().as_ref());
 }
 
 #[test]

@@ -117,6 +117,28 @@ fn assert_fails_with_code<T>(result: Result<T, String>, code: u32) {
     );
 }
 
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address() -> Address {
+    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Address::find_program_address(&[perpetual_futures::id().as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Address) {
+    let program_data = program_data_address();
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
 /// One deployed market plus the keys needed to drive it.
 struct Market {
     svm: LiteSVM,
@@ -142,6 +164,17 @@ impl Market {
     /// `initialize_pool` rejection instead of panicking, so tests can probe the
     /// parameter validation.
     fn try_new(initial_price: i128, parameters: PoolParameters) -> Result<Market, String> {
+        let mut market = Market::without_pool(initial_price);
+        let admin = market.admin.insecure_clone();
+        market.initialize_pool(&admin, parameters)?;
+        Ok(market)
+    }
+
+    /// Everything a pool needs except the pool itself: both programs, the
+    /// collateral token and the oracle feed. The admin deployed the program,
+    /// so it is the upgrade authority and the only wallet that can create a
+    /// pool.
+    fn without_pool(initial_price: i128) -> Market {
         let mut svm = anchor_v2_testing::svm();
         svm.add_program(
             perpetual_futures::id(),
@@ -162,6 +195,7 @@ impl Market {
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
         let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
+        set_upgrade_authority(&mut svm, &admin.pubkey());
         let collateral_mint = create_token_mint(&mut svm, &admin, DECIMALS, None, None).unwrap();
 
         // Create the mock oracle feed as a fresh account owned by the mock
@@ -202,32 +236,7 @@ impl Market {
         let custody_vault =
             Address::find_program_address(&[b"vault", pool.as_ref()], &perpetual_futures::id()).0;
 
-        let initialize_pool = Instruction::new_with_bytes(
-            perpetual_futures::id(),
-            &perpetual_futures::instruction::InitializePool { parameters }.data(),
-            perpetual_futures::accounts::InitializePoolAccountConstraints {
-                authority: admin.pubkey(),
-                pool,
-                collateral_mint,
-                oracle_feed: feed,
-                lp_mint,
-                custody_vault,
-                token_program: token_program_id(),
-                associated_token_program: ata_program_id(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-        );
-        send_transaction_from_instructions(
-            &mut svm,
-            vec![initialize_pool],
-            &[&admin],
-            &admin.pubkey(),
-            None,
-        )
-        .map_err(|error| format!("{error:?}"))?;
-
-        Ok(Market {
+        Market {
             svm,
             payer,
             admin,
@@ -236,7 +245,41 @@ impl Market {
             pool,
             lp_mint,
             custody_vault,
-        })
+        }
+    }
+
+    /// Send `initialize_pool` signed by `authority`.
+    fn initialize_pool(
+        &mut self,
+        authority: &Keypair,
+        parameters: PoolParameters,
+    ) -> Result<(), String> {
+        let initialize_pool = Instruction::new_with_bytes(
+            perpetual_futures::id(),
+            &perpetual_futures::instruction::InitializePool { parameters }.data(),
+            perpetual_futures::accounts::InitializePoolAccountConstraints {
+                authority: authority.pubkey(),
+                pool: self.pool,
+                collateral_mint: self.collateral_mint,
+                oracle_feed: self.feed,
+                lp_mint: self.lp_mint,
+                custody_vault: self.custody_vault,
+                program_data: program_data_address(),
+                token_program: token_program_id(),
+                associated_token_program: ata_program_id(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        );
+        send_transaction_from_instructions(
+            &mut self.svm,
+            vec![initialize_pool],
+            &[authority],
+            &authority.pubkey(),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"))
     }
 
     fn default_market() -> Market {
@@ -726,6 +769,38 @@ fn test_initialize_pool() {
     let lp_mint = market.svm.get_account(&market.lp_mint).unwrap();
     let mint_authority = Address::new_from_array(lp_mint.data[4..36].try_into().unwrap());
     assert_eq!(mint_authority, market.pool);
+}
+
+/// Maria (the admin) deployed the program, so she is its upgrade authority.
+/// Before she has created the pool for this collateral token and oracle feed,
+/// Mallory calls `initialize_pool` with a 99.99% open fee. There is one pool
+/// per token and feed, and its parameters and authority never change, so if
+/// the first caller could create it Mallory would set its fees and collect
+/// them for good. Only the upgrade authority may create a pool.
+#[test]
+fn test_only_the_upgrade_authority_can_create_a_pool() {
+    let mut market = Market::without_pool(dollars(100));
+    let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+
+    let result = market.initialize_pool(
+        &mallory,
+        PoolParameters {
+            open_fee_bps: 9_999,
+            ..default_parameters(0)
+        },
+    );
+    assert_fails_with(result, PerpError::NotUpgradeAuthority);
+    assert!(
+        market.svm.get_account(&market.pool).is_none(),
+        "Mallory created the pool"
+    );
+
+    // Maria creates the pool and is recorded as its authority.
+    let maria = market.admin.insecure_clone();
+    market
+        .initialize_pool(&maria, default_parameters(0))
+        .expect("the upgrade authority creates the pool");
+    assert_eq!(market.pool_state().authority, maria.pubkey());
 }
 
 #[test]

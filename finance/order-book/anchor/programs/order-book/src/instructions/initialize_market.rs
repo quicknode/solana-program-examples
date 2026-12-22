@@ -12,6 +12,19 @@ use crate::transfer_fee::require_no_transfer_fee;
 // would be nonsensical, so we cap here.
 const MAX_FEE_BASIS_POINTS: u16 = 10_000;
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+pub const UPGRADEABLE_LOADER_ID: Address =
+    anchor_lang::address!("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
 pub fn handle_initialize_market(
     context: &mut Context<InitializeMarketAccountConstraints>,
     fee_basis_points: u16,
@@ -20,6 +33,28 @@ pub fn handle_initialize_market(
     quote_lot_size: u64,
     min_order_size: u64,
 ) -> Result<()> {
+    // A market's address comes from its two tokens, so there is one market
+    // per pair, and its fee, lot sizes and authority are fixed when it is
+    // created. Only the wallet that can upgrade the program may create one:
+    // that wallet already controls the program's code, so this trusts nobody
+    // new. Without this check the first wallet to call would choose those
+    // parameters for the pair and collect its fees.
+    let program_data = context.accounts.program_data.account();
+    require!(
+        program_data.owned_by(&UPGRADEABLE_LOADER_ID),
+        ErrorCode::NotUpgradeAuthority
+    );
+    let data = program_data.try_borrow()?;
+    require!(
+        data.len() >= UPGRADE_AUTHORITY_END
+            && data[..PROGRAM_DATA_TAG.len()] == PROGRAM_DATA_TAG
+            && data[HAS_UPGRADE_AUTHORITY_OFFSET] == 1
+            && data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
+                == *context.accounts.authority.address().as_ref(),
+        ErrorCode::NotUpgradeAuthority
+    );
+    drop(data);
+
     // The market records the amounts sent to its vaults, so a token that
     // keeps a fee from every transfer cannot be its base or quote token.
     require_no_transfer_fee(context.accounts.base_mint.account())?;
@@ -130,8 +165,22 @@ pub struct InitializeMarketAccountConstraints {
     )]
     pub fee_vault: InterfaceAccount<TokenAccount>,
 
+    /// Pays the rent, becomes the market's authority, and must be the
+    /// program's upgrade authority.
     #[account(mut)]
     pub authority: Signer,
+
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    /// CHECK: the seeds pin the address; the handler checks the owner and
+    /// reads the upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = UPGRADEABLE_LOADER_ID,
+    )]
+    pub program_data: UncheckedAccount,
 
     pub token_program: Interface<TokenInterface>,
 

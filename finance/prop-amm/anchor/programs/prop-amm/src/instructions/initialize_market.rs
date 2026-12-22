@@ -9,6 +9,19 @@ use crate::constants::{BASE_VAULT_SEED, BASIS_POINTS_DENOMINATOR, MARKET_SEED, Q
 use crate::errors::PropAmmError;
 use crate::state::Market;
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+pub const UPGRADEABLE_LOADER_ID: Address =
+    anchor_lang::address!("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
 /// Quote parameters set at market creation. Bundled into one struct so the
 /// instruction signature stays readable.
 #[derive(Clone, IdlType, wincode::SchemaRead, wincode::SchemaWrite)]
@@ -27,6 +40,28 @@ pub fn handle_initialize_market(
     context: &mut Context<InitializeMarketAccountConstraints>,
     parameters: MarketParameters,
 ) -> Result<()> {
+    // Only the wallet that can upgrade the program may create a market. There
+    // is one market per token pair and its creator becomes the operator, who
+    // sets the spread, picks the oracle feed and owns the inventory. That
+    // wallet already controls the program's code, so this trusts nobody new.
+    // Without this check the first wallet to call would become the operator
+    // for the pair and choose its parameters.
+    let program_data = context.accounts.program_data.account();
+    require!(
+        program_data.owned_by(&UPGRADEABLE_LOADER_ID),
+        PropAmmError::NotUpgradeAuthority
+    );
+    let data = program_data.try_borrow()?;
+    require!(
+        data.len() >= UPGRADE_AUTHORITY_END
+            && data[..PROGRAM_DATA_TAG.len()] == PROGRAM_DATA_TAG
+            && data[HAS_UPGRADE_AUTHORITY_OFFSET] == 1
+            && data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
+                == *context.accounts.operator.address().as_ref(),
+        PropAmmError::NotUpgradeAuthority
+    );
+    drop(data);
+
     let denominator = BASIS_POINTS_DENOMINATOR as u16;
     // A market quoting the same token against itself prices nothing.
     require_keys_neq!(
@@ -70,8 +105,22 @@ pub fn handle_initialize_market(
 
 #[derive(Accounts)]
 pub struct InitializeMarketAccountConstraints {
+    /// Pays the rent, becomes the market's operator, and must be the
+    /// program's upgrade authority.
     #[account(mut)]
     pub operator: Signer,
+
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    /// CHECK: the seeds pin the address; the handler checks the owner and
+    /// reads the upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = UPGRADEABLE_LOADER_ID,
+    )]
+    pub program_data: UncheckedAccount,
 
     // One market per pair: the deployment IS the firm. A real prop AMM is a
     // closed program deployed by the market-making firm itself, so there is no

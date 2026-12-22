@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- `initialize_market` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`, appended to the error enum so existing codes keep their numbers). Any wallet could call it before. A market's address comes from its two tokens, so the first caller chose the fee, the lot sizes and the market authority for that pair for good. The instruction takes a new read-only account, `program_data`, after `fee_vault` and before `rent`; clients must pass the program's `ProgramData` address. New test: `only_the_upgrade_authority_can_create_a_market`.
+
 ## Unreleased - 2026-10-05
 
 ### Added

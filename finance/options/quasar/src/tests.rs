@@ -128,11 +128,41 @@ fn add_person_without_nvdax_account(test: &mut Test, who: &Person, usdc: u64) {
     );
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// Maria deployed the program, so she is the upgrade authority and the only
+/// wallet that can create a market.
 fn initialize_market(test: &mut Test, fee_bps: u16, quote_mint: Pubkey) -> Outcome {
+    add_program_data(test, MARIA);
     test.send(InitializeMarketInstruction {
         admin: MARIA,
         underlying_mint: NVDAX_MINT,
         quote_mint,
+        program_data: program_data_address(),
         fee_bps,
     })
 }
@@ -1161,6 +1191,38 @@ fn initialize_market_rejects_the_same_mint_on_both_sides(test: &mut Test) {
     test.add(Mint::new(MARIA).at(NVDAX_MINT).decimals(NVDAX_DECIMALS));
     initialize_market(test, FEE_BPS, NVDAX_MINT)
         .fails(ProgramError::Runtime("AccountBorrowFailed".into()));
+}
+
+/// Maria deployed the program, so she is its upgrade authority. Before she
+/// has opened the NVDAx/USDC market, Mallory calls `initialize_market` for
+/// the same pair, naming herself admin with a 99.99% fee. There is one market
+/// per pair and it can only be created once, so if the first caller could
+/// create it Mallory would collect nearly all of every premium paid on the
+/// pair for good. Only the upgrade authority may create it.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_a_market(test: &mut Test) {
+    test.add(Wallet::new().at(MARIA));
+    test.add(Wallet::new().at(MALLORY));
+    test.add(Mint::new(MARIA).at(NVDAX_MINT).decimals(NVDAX_DECIMALS));
+    test.add(Mint::new(MARIA).at(USDC_MINT).decimals(USDC_DECIMALS));
+    add_program_data(test, MARIA);
+    let market = test.derive_pda(Market::seeds(&NVDAX_MINT, &USDC_MINT));
+
+    test.send(InitializeMarketInstruction {
+        admin: MALLORY,
+        underlying_mint: NVDAX_MINT,
+        quote_mint: USDC_MINT,
+        program_data: program_data_address(),
+        fee_bps: 9_999,
+    })
+    .fails_with(OptionsError::NotUpgradeAuthority);
+    assert!(test.account(market).is_none(), "Mallory created the market");
+
+    // Maria opens the market, and her address and fee are the ones recorded.
+    initialize_market(test, FEE_BPS, USDC_MINT).succeeds();
+    let market_state = test.read::<Market>(market);
+    assert_eq!(market_state.admin, MARIA);
+    assert_eq!(u16::from(market_state.fee_bps), FEE_BPS);
 }
 
 /// A venue run at cost is a valid choice: with a zero fee the writer

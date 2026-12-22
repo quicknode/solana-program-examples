@@ -1,4 +1,5 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_spl::{
     associated_token::AssociatedToken,
     token_interface::{Mint, TokenAccount, TokenInterface},
@@ -54,6 +55,18 @@ pub fn handle_initialize_pool(
     context: Context<InitializePoolAccountConstraints>,
     parameters: PoolParameters,
 ) -> Result<()> {
+    // A pool's address comes from its collateral token and oracle feed, so
+    // there is one pool per pair, and its fees, margins and authority are
+    // fixed when it is created. Only the wallet that can upgrade the program
+    // may create a pool: that wallet already controls the program's code, so
+    // this trusts nobody new. Without this check the first wallet to call
+    // would choose those parameters for the pair.
+    require!(
+        context.accounts.program_data.upgrade_authority_address
+            == Some(context.accounts.authority.key()),
+        PerpError::NotUpgradeAuthority
+    );
+
     let denominator = BASIS_POINTS_DENOMINATOR as u16;
     // The rate never changes after this, so bounding it here bounds it for the
     // life of the pool.
@@ -171,6 +184,8 @@ pub fn handle_initialize_pool(
 
 #[derive(Accounts)]
 pub struct InitializePoolAccountConstraints<'info> {
+    /// Pays the rent, becomes the pool's authority, and must be the
+    /// program's upgrade authority.
     #[account(mut)]
     pub authority: Signer<'info>,
 
@@ -217,6 +232,16 @@ pub struct InitializePoolAccountConstraints<'info> {
         token::token_program = token_program,
     )]
     pub custody_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+    )]
+    pub program_data: Account<'info, ProgramData>,
 
     pub token_program: Interface<'info, TokenInterface>,
     pub associated_token_program: Program<'info, AssociatedToken>,
