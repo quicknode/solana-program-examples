@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the `spl-token` and `spl-associated-token-account` dependencies from the program's
+  `Cargo.toml`. Nothing used them. A comment said they were there to turn on `spl-token`'s
+  `no-entrypoint` feature for the copy `anchor-spl` pulls in, but `anchor-spl` 2.0.0-rc.4 does not
+  depend on either crate, and the tests' `solana-kite` already turns that feature on for its own
+  copy. Cargo 1.100 warned about both as unused. No change to the program or its tests.
+
 ### Fixed
 
 - `initialize_pool` can only be called by the program's upgrade authority.

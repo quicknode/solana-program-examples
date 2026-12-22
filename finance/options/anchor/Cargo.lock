@@ -1861,8 +1861,6 @@ dependencies = [
  "solana-clock 3.2.1",
  "solana-compute-budget",
  "solana-kite",
- "spl-associated-token-account",
- "spl-token",
  "wincode",
 ]
 
