@@ -15,11 +15,11 @@
   `[disc(1)] [authority(32)] [message length(4)] [message bytes]`, two bytes longer for the same
   message.
 - Wire format: instruction data has one size in Quasar 0.2, so the message argument of both
-  instructions is an `ArrayString<800>`: a `u32` length, then all 800 bytes of room (unused bytes
-  zero), 804 bytes after the discriminator. A message is now at most 800 bytes (0.1.0 declared
-  1024, though a 0.1.0 `initialize` transaction could carry at most about 928). A 1024-byte room
-  would put every `initialize` transaction past the 1,232-byte transaction limit. Shorter data is
-  rejected with `InvalidInstructionData`.
+  instructions is an `ArrayString<1024>`: a `u32` length, then all 1024 bytes of room (unused
+  bytes zero), 1028 bytes after the discriminator. Every `initialize` is then about 1,330 bytes,
+  past the 1,232-byte limit of legacy and v0 transactions, so clients must send it as a v1
+  transaction. (0.1.0 sent only the message's bytes, so a legacy transaction could carry a
+  message of up to about 928 bytes.) Shorter data is rejected with `InvalidInstructionData`.
 - Errors: an update by another wallet now fails with Quasar 0.2's `HasOne` (custom error 3004)
   instead of 0.1.0's `HasOneMismatch` (custom error 3005).
 - Tests moved to `tests/resizing_accounts.rs` on the 0.2.0 `quasar-test` harness (Mollusk). They

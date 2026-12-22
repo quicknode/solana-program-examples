@@ -9,17 +9,17 @@ pub use state::*;
 
 declare_id!("Fod47xKXjdHVQDzkFPBvfdWLm8gEAV4iMSXkfUzCHiSD");
 
-/// The new message: a `u32` length followed by 800 bytes of room.
+/// The new message: a `u32` length followed by 1024 bytes of room, the
+/// account's capacity.
 ///
 /// Instruction data has one size in Quasar 0.2, so every instruction sends
-/// all of the room, however short the message. A 1024-byte room, the
-/// account's capacity, would make `initialize` about 1,330 bytes as a
-/// transaction, past the 1,232-byte limit. With 800 bytes, `initialize` (two
-/// signatures) fits with space left for compute-budget instructions. The
-/// capacity is a literal because the IDL build reads it from the source.
+/// all of the room, however short the message. That makes `initialize` about
+/// 1,330 bytes as a transaction: past the 1,232-byte limit of legacy and v0
+/// transactions, so clients send it as a v1 transaction. The capacity is a
+/// literal because the IDL build reads it from the source.
 #[derive(InstructionData)]
 pub struct MessageArgs {
-    pub message: ArrayString<800>,
+    pub message: ArrayString<1024>,
 }
 
 #[program]
