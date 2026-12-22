@@ -8,6 +8,25 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
+  # As in the Anchor workflows: every input is pinned, so what still moves underneath an
+  # untouched project is the runner image's weekly refresh, which GitHub applies to a pinned
+  # image too, and a weekly build catches that on a cadence rather than at whatever unrelated
+  # pull request happens to touch these files next.
+  #
+  # Quasar needs it more than they do. A push builds only the projects it changed, and nothing
+  # outside a `quasar/` directory counts as a change to one, so between 2026-11-10 and
+  # 2026-12-10 no run built a single Quasar project: every run on main in that month finished
+  # in about twenty seconds with the build job skipped, and reported success. Two breakages sat
+  # there unseen for the month and surfaced only when #220 edited this file - Rust 1.100's new
+  # build-dir layout, which rust-toolchain.toml now pins 1.99 to avoid, and the platform-tools
+  # mismatch that holds the Solana CLI below at 3.1.14. Both are pins against moving ground,
+  # which is exactly what an unattended month hides.
+  #
+  # 04:00 Mondays, between the Anchor workflows at 03:00 and 05:00 and Kani at 06:00, so the
+  # weekly builds do not contend for runners. The analyze step already treats a scheduled run
+  # as "build everything".
+  schedule:
+    - cron: '0 4 * * 1'
 
 # A pull request's newer push cancels its older run. On main every commit gets its own group,
 # because a push builds only the projects it changed: a merge that cancelled the one before it
