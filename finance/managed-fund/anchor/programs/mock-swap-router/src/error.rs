@@ -14,4 +14,6 @@ pub enum RouterError {
     WrongUsdcMint,
     #[msg("Asset amount in must be greater than zero")]
     ZeroAmount,
+    #[msg("Only the program's upgrade authority can create the router config")]
+    NotUpgradeAuthority,
 }

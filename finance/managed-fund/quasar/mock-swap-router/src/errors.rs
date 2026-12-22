@@ -9,4 +9,5 @@ pub enum RouterError {
     MathOverflow,
     WrongUsdcMint,
     ZeroAmount,
+    NotUpgradeAuthority,
 }

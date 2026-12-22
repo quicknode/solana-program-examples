@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Managed fund: only the upgrade authority sets up the mock swap router
+
+- `initialize_router` in the mock swap router that ships with managed fund could be called by any
+  wallet, in all three versions. It creates the one `router_config` account and records its caller
+  as the authority that sets swap rates, so the first wallet to call it after deployment controlled
+  the rates for good.
+- The signer must be the router program's upgrade authority, read from its `ProgramData` account.
+  Any other wallet is refused with `NotUpgradeAuthority`.
+- Breaking for clients: one new read-only account, `program_data`, after `router_config`. The
+  managed fund program is unchanged.
+
 ## [2026-12-22] - Betting market: only the upgrade authority creates the config
 
 - `initialize_config` could be called by any wallet, in all three versions. It creates the one
