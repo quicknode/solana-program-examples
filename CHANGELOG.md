@@ -4,6 +4,30 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-21] - Transfer cost: the Quasar hook charges the fee
+
+- The Quasar version of the transfer cost hook only counted transfers. `transfer_hook()` now does
+  what the Anchor versions do: it moves a fee in wrapped SOL, one lamport for each minor unit of
+  the token transferred, from the sender's wrapped SOL token account to the delegate's, signing as
+  the delegate PDA (seeds `"delegate"`). Every holder approves the delegate PDA to spend their
+  wrapped SOL, and a transfer fails if the sender has not, or has approved less than the fee.
+- `initialize_extra_account_meta_list()` now writes the same seven accounts as the Anchor versions,
+  in the same order: the wrapped SOL mint, the Classic Token Program, the associated token
+  program, the delegate, the delegate's and the sender's wrapped SOL token accounts, and the
+  mint's counter. It also requires the mint to be a mint of either token program.
+- `transfer_hook()` refuses a mint whose transfer hook is another program, with
+  `MintDoesNotUseThisHook`. Without this, another mint's hook program could call this one during
+  its own transfer and charge a wallet that never sent this token. It refuses a fee token other
+  than wrapped SOL with `FeeTokenIsNotWrappedSol`, and a count at its maximum fails with
+  `CounterOverflow`, the code the Anchor versions use.
+- The counter is a typed `Counter` account that stores its PDA bump: a 1-byte discriminator, the
+  `u64` count and the bump. It was 16 raw bytes. A counter created by the earlier program is not
+  readable by this one.
+- The program is split into `src/instructions/`, `src/state.rs`, `src/errors.rs`,
+  `src/extra_account_metas.rs` and `src/token_extensions.rs`.
+- The tests send `TransferChecked` instructions to the Token Extensions Program, which reads the
+  list, finds the seven accounts and calls `transfer_hook()`.
+
 ## [2026-12-20] - Perpetual futures: liquidation charges the close fee first
 
 - `liquidate_position` charged no close fee in any of the three versions, while `close_position`
@@ -23,6 +47,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   haircut. The pool reduces only positive net claims and collects net
   charges in full.
 
+## [2026-12-18] - Quasar transfer hooks: the Token Extensions program can find the extra accounts
+
+- The Quasar versions of the account data as seed and allow/block list transfer hooks wrote the
+  seeds in a mint's ExtraAccountMetaList in a format the Token Extensions program does not read:
+  a seed count first, then type 0 for a literal and type 1 for account data. The Token Extensions
+  program could not work out the counter or the recipient's `ABWallet` from that, so every real
+  transfer of such a token failed. Both now write the `spl-tlv-account-resolution` format the
+  Anchor versions produce: the seeds one after another with no count, a literal as
+  `[1, length, bytes]` and account data as `[4, account index, data index, length]`.
+- `init_mint` and `attach_to_mint` in the allow/block list program now write the list with one
+  shared function, `write_ab_wallet_extra_metas`.
+- The Quasar counter and allow list hooks already wrote the right bytes and are unchanged. The
+  transfer switch hook is fixed separately.
+- Each Quasar transfer hook (hello world, counter, account data as seed, transfer cost, allow list,
+  allow/block list) has a new test that reads the list with `spl-tlv-account-resolution`, the
+  crate the Token Extensions program uses, and checks the seeds against the Anchor version's.
 ## [2026-12-18] - Betting market: claims are paid in the betting token only
 
 - `claim_refund` and `claim_winnings` in the Anchor v2 and Anchor v1 betting market programs did

@@ -3,6 +3,9 @@ use {
         InitializeExtraAccountMetaListInstruction, InitializeInstruction, TransferHookInstruction,
     },
     quasar_test::prelude::*,
+    spl_discriminator::{ArrayDiscriminator, SplDiscriminate},
+    spl_tlv_account_resolution::{account::ExtraAccountMeta, state::ExtraAccountMetaList},
+    spl_type_length_value::state::TlvStateBorrowed,
 };
 
 // Deterministic addresses keep tests independent of discovery order.
@@ -47,6 +50,51 @@ fn initialize_extra_account_meta_list_creates_the_pda(test: &mut Test) {
         mint: MINT,
     })
     .succeeds();
+}
+
+/// The instruction the Token Extensions program sends a transfer hook. Its
+/// discriminator is the type of the list's entry in the account.
+struct Execute;
+
+impl SplDiscriminate for Execute {
+    const SPL_DISCRIMINATOR: ArrayDiscriminator =
+        ArrayDiscriminator::new([105, 37, 101, 197, 75, 251, 102, 26]);
+}
+
+/// Read an ExtraAccountMetaList account with `spl-tlv-account-resolution`,
+/// the crate the Token Extensions program reads it with during a transfer.
+fn decode_extra_account_metas(data: &[u8]) -> Vec<ExtraAccountMeta> {
+    assert_eq!(
+        Execute::SPL_DISCRIMINATOR,
+        ArrayDiscriminator::new_with_hash_input("spl-transfer-hook-interface:execute"),
+    );
+    let state = TlvStateBorrowed::unpack(data).expect("the account is not a list of entries");
+    let metas = ExtraAccountMetaList::unpack_with_tlv_state::<Execute>(&state)
+        .expect("the account holds no list for the transfer hook instruction")
+        .to_vec();
+    assert_eq!(
+        data.len(),
+        ExtraAccountMetaList::size_of(metas.len()).unwrap(),
+        "the account is not the size of its list"
+    );
+    metas
+}
+
+/// The hook needs no extra accounts, so the list the Token Extensions
+/// program reads during a transfer must decode as empty, as the Anchor
+/// version's does.
+#[quasar_test]
+fn extra_account_meta_list_decodes_to_an_empty_list(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list_pda(),
+        mint: MINT,
+    })
+    .succeeds();
+
+    let metas = decode_extra_account_metas(&test.account(meta_list_pda()).unwrap().data);
+    assert!(metas.is_empty());
 }
 
 #[quasar_test]

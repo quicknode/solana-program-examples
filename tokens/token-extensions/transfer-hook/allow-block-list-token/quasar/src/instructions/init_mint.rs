@@ -281,8 +281,7 @@ fn top_up_rent(ctx: &InitMintAccountConstraints) -> Result<(), ProgramError> {
 fn init_extra_metas(ctx: &mut InitMintAccountConstraints) -> Result<(), ProgramError> {
     let mint_key = ctx.mint.to_account_view().address();
 
-    // Meta list with 1 extra account = 51 bytes
-    let meta_list_size: u64 = 51;
+    let meta_list_size = EXTRA_METAS_SIZE as u64;
     let lamports = Rent::get()?.try_minimum_balance(meta_list_size as usize)?;
 
     let (expected_pda, bump) = quasar_lang::pda::try_find_program_address(
@@ -315,34 +314,45 @@ fn init_extra_metas(ctx: &mut InitMintAccountConstraints) -> Result<(), ProgramE
     };
     let mut data = view.try_borrow_mut()?;
 
-    // TLV header
+    write_ab_wallet_extra_metas(&mut data);
+
+    Ok(())
+}
+
+/// Size of a mint's ExtraAccountMetaList account: an 8-byte type, a 4-byte
+/// length, a 4-byte count, and one 35-byte ExtraAccountMeta.
+pub const EXTRA_METAS_SIZE: usize = 51;
+
+/// Write the list of extra accounts the Token Extensions program must pass
+/// the transfer hook: one account, the recipient's ABWallet.
+///
+/// The ABWallet is a PDA of this program with seeds
+/// [Literal("ab_wallet"), AccountData(account_index=2, data_index=32, length=32)].
+/// Account 2 of a transfer is the destination token account, and the 32
+/// bytes at offset 32 of a token account are its owner.
+pub fn write_ab_wallet_extra_metas(data: &mut [u8]) {
+    // The list's type, the length of what follows, and the count of entries.
     data[0..8].copy_from_slice(&EXECUTE_DISCRIMINATOR);
     data[8..12].copy_from_slice(&39u32.to_le_bytes()); // data length: 4 + 35
     data[12..16].copy_from_slice(&1u32.to_le_bytes()); // count = 1
 
-    // ExtraAccountMeta for ABWallet PDA:
-    //   seeds = [Literal("ab_wallet"), AccountData(account_index=2, data_index=32, length=32)]
-    //   Account index 2 = destination token account; data_index 32 = owner field.
     data[16] = 1; // discriminator: PDA from seeds
+
+    // The seeds, packed one after another the way the Token Extensions
+    // program reads them, with no count in front and zeros after the last.
     let mut config = [0u8; 32];
-    config[0] = 2; // number of seeds
-
-    // Seed 0: Literal "ab_wallet"
-    config[1] = 0; // seed type: literal
-    config[2] = 9; // seed length
-    config[3..12].copy_from_slice(AB_WALLET_SEED);
-
-    // Seed 1: AccountData(account_index=2, data_index=32, length=32)
-    config[12] = 1; // seed type: account data
-    config[13] = 2; // account_index (destination token account)
-    config[14] = 32; // data_index (owner field offset in token account)
-    config[15] = 32; // length (pubkey size)
-
+    let literal_end = 2 + AB_WALLET_SEED.len();
+    config[0] = 1; // seed type: literal
+    config[1] = AB_WALLET_SEED.len() as u8; // literal length
+    config[2..literal_end].copy_from_slice(AB_WALLET_SEED);
+    config[literal_end] = 4; // seed type: account data
+    config[literal_end + 1] = 2; // account_index (destination token account)
+    config[literal_end + 2] = 32; // data_index (owner field offset in token account)
+    config[literal_end + 3] = 32; // length (pubkey size)
     data[17..49].copy_from_slice(&config);
+
     data[49] = 0; // is_signer = false
     data[50] = 0; // is_writable = false
-
-    Ok(())
 }
 
 /// Count decimal digits of a u64 value.

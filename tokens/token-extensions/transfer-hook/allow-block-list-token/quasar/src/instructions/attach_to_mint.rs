@@ -3,7 +3,7 @@ use quasar_lang::prelude::*;
 use quasar_lang::sysvars::Sysvar;
 
 use crate::constants::*;
-use crate::instructions::init_mint::Token2022;
+use crate::instructions::init_mint::{write_ab_wallet_extra_metas, Token2022, EXTRA_METAS_SIZE};
 
 #[derive(Accounts)]
 pub struct AttachToMintAccountConstraints {
@@ -61,7 +61,7 @@ pub fn handle_attach_to_mint(
     .invoke()?;
 
     // Initialize the ExtraAccountMetaList PDA (same as in init_mint).
-    let meta_list_size: u64 = 51;
+    let meta_list_size = EXTRA_METAS_SIZE as u64;
     let lamports = Rent::get()?.try_minimum_balance(meta_list_size as usize)?;
 
     let (expected_pda, bump) = quasar_lang::pda::try_find_program_address(
@@ -90,30 +90,12 @@ pub fn handle_attach_to_mint(
         )
         .invoke_signed(&seeds)?;
 
-    // Write ExtraAccountMeta TLV data
+    // Write the list: one extra account, the recipient's ABWallet.
     let view = unsafe {
         &mut *(&mut accounts.extra_metas_account as *mut UncheckedAccount as *mut AccountView)
     };
     let mut data = view.try_borrow_mut()?;
-
-    data[0..8].copy_from_slice(&EXECUTE_DISCRIMINATOR);
-    data[8..12].copy_from_slice(&39u32.to_le_bytes());
-    data[12..16].copy_from_slice(&1u32.to_le_bytes());
-
-    // ABWallet PDA: seeds = [Literal("ab_wallet"), AccountData(2, 32, 32)]
-    data[16] = 1; // PDA from seeds
-    let mut config = [0u8; 32];
-    config[0] = 2; // 2 seeds
-    config[1] = 0; // literal
-    config[2] = 9; // length
-    config[3..12].copy_from_slice(AB_WALLET_SEED);
-    config[12] = 1; // account data
-    config[13] = 2; // account_index (destination token account)
-    config[14] = 32; // data_index
-    config[15] = 32; // length
-    data[17..49].copy_from_slice(&config);
-    data[49] = 0; // not signer
-    data[50] = 0; // not writable
+    write_ab_wallet_extra_metas(&mut data);
 
     log("Transfer hook attached to mint");
     Ok(())

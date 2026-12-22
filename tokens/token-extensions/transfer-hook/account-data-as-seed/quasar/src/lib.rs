@@ -117,17 +117,18 @@ pub fn handle_initialize_extra_account_meta_list(
 
     // ExtraAccountMeta for counter PDA seeded by ["counter", AccountData(0, 32, 32)]
     data[16] = 1; // discriminator: PDA from seeds
+                  // The seeds, packed one after another the way the Token Extensions
+                  // program reads them, with no count in front and zeros after the last.
     let mut config = [0u8; 32];
-    config[0] = 2; // number of seeds
-                   // Seed 0: Literal "counter"
-    config[1] = 0; // seed type: literal
-    config[2] = 7; // seed length
-    config[3..10].copy_from_slice(b"counter");
+    // Seed 0: Literal "counter"
+    config[0] = 1; // seed type: literal
+    config[1] = 7; // literal length
+    config[2..9].copy_from_slice(b"counter");
     // Seed 1: AccountData(account_index=0, data_index=32, length=32)
-    config[10] = 1; // seed type: account data
-    config[11] = 0; // account_index
-    config[12] = 32; // data_index
-    config[13] = 32; // length
+    config[9] = 4; // seed type: account data
+    config[10] = 0; // account_index
+    config[11] = 32; // data_index
+    config[12] = 32; // length
     data[17..49].copy_from_slice(&config);
     data[49] = 0; // is_signer = false
     data[50] = 1; // is_writable = true

@@ -1,6 +1,11 @@
 use {
     crate::cpi::{InitializeExtraAccountMetaListInstruction, TransferHookInstruction},
     quasar_test::prelude::*,
+    spl_discriminator::{ArrayDiscriminator, SplDiscriminate},
+    spl_tlv_account_resolution::{
+        account::ExtraAccountMeta, seeds::Seed, state::ExtraAccountMetaList,
+    },
+    spl_type_length_value::state::TlvStateBorrowed,
 };
 
 // Deterministic addresses keep tests independent of discovery order.
@@ -159,15 +164,67 @@ fn a_second_token_sets_up_its_own_counter(test: &mut Test) {
     })
     .succeeds();
     assert!(test.account(second_counter).is_some());
+}
 
-    // The list tells the Token Extensions program how to find the counter:
-    // a PDA of this program (1) from the literal "counter" (type 1, length
-    // 7) and the address of account 1, the mint (type 3, index 1).
-    let meta_list = test.account(first_meta_list).unwrap();
-    assert_eq!(meta_list.data[16], 1);
-    assert_eq!(&meta_list.data[17..19], &[1, 7]);
-    assert_eq!(&meta_list.data[19..26], b"counter");
-    assert_eq!(&meta_list.data[26..28], &[3, 1]);
+/// The instruction the Token Extensions program sends a transfer hook. Its
+/// discriminator is the type of the list's entry in the account.
+struct Execute;
+
+impl SplDiscriminate for Execute {
+    const SPL_DISCRIMINATOR: ArrayDiscriminator =
+        ArrayDiscriminator::new([105, 37, 101, 197, 75, 251, 102, 26]);
+}
+
+/// Read an ExtraAccountMetaList account with `spl-tlv-account-resolution`,
+/// the crate the Token Extensions program reads it with during a transfer.
+fn decode_extra_account_metas(data: &[u8]) -> Vec<ExtraAccountMeta> {
+    assert_eq!(
+        Execute::SPL_DISCRIMINATOR,
+        ArrayDiscriminator::new_with_hash_input("spl-transfer-hook-interface:execute"),
+    );
+    let state = TlvStateBorrowed::unpack(data).expect("the account is not a list of entries");
+    let metas = ExtraAccountMetaList::unpack_with_tlv_state::<Execute>(&state)
+        .expect("the account holds no list for the transfer hook instruction")
+        .to_vec();
+    assert_eq!(
+        data.len(),
+        ExtraAccountMetaList::size_of(metas.len()).unwrap(),
+        "the account is not the size of its list"
+    );
+    metas
+}
+
+/// During a transfer the Token Extensions program reads the mint's
+/// ExtraAccountMetaList to work out which counter to pass the hook. The list
+/// must decode to the counter seeds the Anchor version of this program
+/// stores: "counter", then the address of account 1, which is the mint.
+#[quasar_test]
+fn extra_account_meta_list_decodes_to_the_counter_seeds(test: &mut Test) {
+    test.add(Wallet::new().at(PAYER));
+    let (meta_list, counter) = pdas();
+    test.send(InitializeExtraAccountMetaListInstruction {
+        payer: PAYER,
+        extra_account_meta_list: meta_list,
+        mint: MINT,
+        counter_account: counter,
+    })
+    .succeeds();
+
+    let metas = decode_extra_account_metas(&test.account(meta_list).unwrap().data);
+    assert_eq!(metas.len(), 1);
+    // 1: an account of this program, found from seeds.
+    assert_eq!(metas[0].discriminator, 1);
+    assert_eq!(
+        Seed::unpack_address_config(&metas[0].address_config).unwrap(),
+        vec![
+            Seed::Literal {
+                bytes: b"counter".to_vec()
+            },
+            Seed::AccountKey { index: 1 },
+        ]
+    );
+    assert!(!bool::from(metas[0].is_signer));
+    assert!(bool::from(metas[0].is_writable));
 }
 
 /// No transfer is happening. Mallory sends the hook instruction herself,
