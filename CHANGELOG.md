@@ -4,6 +4,12 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Anchor v1 projects and CI are on Anchor 1.2.2
+
+- Anchor v1 projects asked for `anchor-lang` and `anchor-spl` 1.2.1 and CI installed anchor-cli
+  1.2.1, while every lockfile resolved the libraries to 1.2.2. The projects ask for 1.2.2, CI
+  installs anchor-cli 1.2.2, and the READMEs name 1.2.2. The lockfiles are unchanged.
+
 ## [2026-12-22] - Toolchain versions line up
 
 - Every `Anchor.toml` named Solana 3.1.8 in `solana_version`, while CI installs the Solana CLI

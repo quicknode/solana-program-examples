@@ -24,8 +24,8 @@ custom-panic = []
 # party's token account for the asset they are about to be paid in, so a call
 # holder who has never held the underlying needs no separate setup transaction.
 # The receiving party is always the payer, so nobody funds another's rent.
-anchor-lang = { version = "1.2.1", features = ["init-if-needed"] }
-anchor-spl = "1.2.1"
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+anchor-spl = "1.2.2"
 
 [dev-dependencies]
 litesvm = "=0.18.2"

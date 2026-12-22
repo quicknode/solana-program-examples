@@ -23,8 +23,8 @@ custom-panic = []
 # init-if-needed lets add_liquidity create the provider's liquidity-provider
 # token account on their first deposit. The provider is the payer, so this does
 # not let one party fund another's rent.
-anchor-lang = { version = "1.2.1", features = ["init-if-needed"] }
-anchor-spl = "1.2.1"
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+anchor-spl = "1.2.2"
 # For the LastRestartSlot sysvar (not re-exported by anchor-lang): the oracle
 # reader rejects prices from before a cluster restart. Same major as the
 # solana-sysvar anchor-lang itself uses, so only one copy is compiled in.
