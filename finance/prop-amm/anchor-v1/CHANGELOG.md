@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased, 2026-12-22 (dependencies)
+
+Remove the `spl-token` and `spl-associated-token-account` dependencies from the program's
+`Cargo.toml`, as in the Anchor v2 copy. Nothing used them. A comment said they were there to turn
+on `spl-token`'s `no-entrypoint` feature for the copy `anchor-spl` pulls in, but `anchor-spl` 1.2.1
+does not depend on either crate, and the tests' `solana-kite` already turns that feature on for
+its own copy. No change to the program or its tests.
+
 ## Unreleased, 2026-12-22
 
 `initialize_market` requires `operator` to be the program's upgrade authority,

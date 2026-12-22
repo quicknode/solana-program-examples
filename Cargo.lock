@@ -2523,8 +2523,6 @@ dependencies = [
  "solana-clock 3.2.1",
  "solana-compute-budget",
  "solana-kite",
- "spl-associated-token-account",
- "spl-token",
  "wincode",
 ]
 
@@ -2649,8 +2647,6 @@ dependencies = [
  "solana-clock 3.2.1",
  "solana-kite",
  "solana-sysvar 3.1.1",
- "spl-associated-token-account",
- "spl-token",
  "wincode",
 ]
 
@@ -2836,8 +2832,6 @@ dependencies = [
  "solana-clock 3.2.1",
  "solana-kite",
  "solana-sysvar 3.1.1",
- "spl-associated-token-account",
- "spl-token",
  "wincode",
 ]
 

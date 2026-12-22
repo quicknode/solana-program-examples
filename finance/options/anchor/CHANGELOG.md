@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- Remove the `spl-token` and `spl-associated-token-account` dependencies from the program's `Cargo.toml`. Nothing used them. A comment said they were there to turn on `spl-token`'s `no-entrypoint` feature for the copy `anchor-spl` pulls in, but `anchor-spl` 2.0.0-rc.4 does not depend on either crate, and the tests' `solana-kite` already turns that feature on for its own copy. Cargo 1.100 warned about both as unused. No change to the program or its tests.
 - Only the program's upgrade authority can create a market (new error `NotUpgradeAuthority`, code 6012, added at the end of the error enum so the other codes are unchanged). `initialize_market` could be called by anyone, and there is one market per pair of tokens, so the first caller chose the admin and the fee for the pair for good. `initialize_market` now takes the program's `ProgramData` account, placed after `quote_vault` and before `token_program`, and fails unless `admin` is the upgrade authority stored there. Clients must pass the new account. Tested by `test_only_the_upgrade_authority_can_create_a_market`.
 
 ## 2026-12-18
