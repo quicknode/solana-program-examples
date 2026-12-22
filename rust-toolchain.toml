@@ -4,13 +4,10 @@
 # and only after every workflow passes on the new version.
 #
 # Quasar 0.2.0's test dependencies (the Agave 4.5 crates under Mollusk) need at least 1.99.1.
-# Quasar 0.2.0 also builds on 1.100 (0.1.0's quasar-cli did not: it linked its IDL runner
-# with `-L dependency=<rlib dir>/deps`, which 1.100's build-dir layout no longer creates), so
-# moving to 1.100 is now an ordinary toolchain change.
 #
 # Platform-tools builds (`cargo build-sbf`, which `anchor build` and `quasar build` call) use
 # the Rust that ships with the Solana CLI, not this one, and Kani uses its own toolchain.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 components = ["clippy", "rustfmt"]
 profile = "minimal"
