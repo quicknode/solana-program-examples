@@ -7,7 +7,7 @@ use anchor_spl::{
 use crate::constants::{POOL_SEED, POSITION_SEED, VAULT_SEED};
 use crate::errors::PerpError;
 use crate::instructions::shared::{
-    apply_haircut, basis_points_of, credit_fee, haircut_ratio, position_pnl,
+    apply_haircut, basis_points_of, credit_fee, haircut_ratio, position_funding, position_pnl,
     refresh_price_and_funding_within_band, settle_position,
 };
 use crate::state::{Pool, Position};
@@ -19,25 +19,53 @@ pub fn handle_close_position(
     let pool = &mut context.accounts.pool;
     let price = refresh_price_and_funding_within_band(pool, &context.accounts.oracle_feed)?;
 
+    // Net profit/loss against funding first. What the pool owes the position on
+    // net (`profit_and_loss - funding > 0`) is junior and is paid out of
+    // liquidity and the insurance fund up to the haircut ratio `h`. What the
+    // position owes the pool on net (`profit_and_loss - funding <= 0`) is
+    // senior and settles in full against its collateral. Netting before
+    // applying the haircut ensures a position that loses on price while owed
+    // funding, or profits on price while owing funding, is never haircut on
+    // one leg while charged in full on the other, which would make a healthy
+    // position uncloseable while liquidation still considers it healthy.
+    let position = &context.accounts.position;
+    let position_size = position.size;
+    let position_collateral = position.collateral;
+    let entry_slot = position.entry_slot;
+    let profit_and_loss = position_pnl(position.side, position.size, position.entry_price, price)?;
+    let funding = position_funding(
+        position.side,
+        position.size,
+        position.entry_funding,
+        pool.cumulative_funding,
+    )?;
+    let net_pnl = profit_and_loss
+        .checked_sub(funding)
+        .ok_or(PerpError::MathOverflow)?;
+    let junior_claim = net_pnl.max(0);
+    let senior_charges = net_pnl
+        .min(0)
+        .checked_neg()
+        .ok_or(PerpError::MathOverflow)?;
+
     // The haircut is computed while this position is still in the per-side
     // accumulators, so its own profit counts toward the liability and it is
     // paid the same fraction as any other winner closing at this price. Its
-    // own profit is passed too: if open losers offset it in the aggregate,
-    // the haircut is sized against that profit, so the payout is at most the
-    // backing and the close is never refused for lack of it.
-    let position = &context.accounts.position;
-    let closing_profit = position_pnl(position.side, position.size, position.entry_price, price)?;
-    let haircut = haircut_ratio(pool, price, closing_profit)?;
+    // own claim is passed too: if open losers offset its profit in the
+    // aggregate, or the pool also owes it funding, the haircut is sized
+    // against that claim, so the payment is at most the backing and the close
+    // is never refused for lack of it.
+    let haircut = haircut_ratio(pool, price, junior_claim)?;
 
-    let position_size = position.size;
-    let entry_slot = position.entry_slot;
-    let settlement = settle_position(pool, position, price)?;
+    // Removes the position from the pool's aggregates. Its profit/loss and
+    // funding are the figures computed above.
+    settle_position(pool, position, price)?;
     let close_fee = basis_points_of(position_size, pool.close_fee_bps)?;
 
     // A profit is paid only once the position has been open for the pool's
-    // warm-up, and then only the haircut fraction of it. A loss settles in
-    // full, at any time.
-    let realized_pnl = if settlement.profit_and_loss > 0 {
+    // warm-up, and then only the haircut fraction of the claim. A loss settles
+    // in full, at any time.
+    if profit_and_loss > 0 {
         let matured_at = entry_slot
             .checked_add(pool.profit_warmup_slots)
             .ok_or(PerpError::MathOverflow)?;
@@ -45,15 +73,12 @@ pub fn handle_close_position(
             Clock::get()?.slot >= matured_at,
             PerpError::ProfitNotMatured
         );
-        apply_haircut(settlement.profit_and_loss, haircut)?
-    } else {
-        settlement.profit_and_loss
-    };
-    let equity = settlement
-        .equity
-        .checked_sub(settlement.profit_and_loss)
+    }
+    let paid_claim = apply_haircut(junior_claim, haircut)?;
+    let equity = (position_collateral as i128)
+        .checked_add(paid_claim)
         .ok_or(PerpError::MathOverflow)?
-        .checked_add(realized_pnl)
+        .checked_sub(senior_charges)
         .ok_or(PerpError::MathOverflow)?;
 
     // The trader receives their equity minus the close fee. A non-positive
@@ -66,15 +91,14 @@ pub fn handle_close_position(
     let payout: u64 = payout.try_into().map_err(|_| PerpError::MathOverflow)?;
     require!(payout >= minimum_payout, PerpError::SlippageExceeded);
 
-    // Liquidity providers are the counterparty: they pay the trader's
-    // haircut profit and receive their loss, and collect the funding the
-    // trader owed. The part of a profit the haircut withholds stays in
-    // `liquidity`. A payment larger than `liquidity` takes the rest from the
-    // insurance fund, which the haircut counted as backing. The haircut keeps
-    // the profit within both; `PoolInsolvent` remains as a defensive check.
-    let liquidity_delta = settlement
-        .funding
-        .checked_sub(realized_pnl)
+    // Liquidity providers are the counterparty: they pay the haircut part of
+    // the trader's net claim, and receive the trader's net charge in full. The
+    // part of a claim the haircut withholds stays in `liquidity`. A payment
+    // larger than `liquidity` takes the rest from the insurance fund, which the
+    // haircut counted as backing. The haircut keeps the payment within both;
+    // `PoolInsolvent` remains as a defensive check.
+    let liquidity_delta = senior_charges
+        .checked_sub(paid_claim)
         .ok_or(PerpError::MathOverflow)?;
     let new_liquidity = (pool.liquidity as i128)
         .checked_add(liquidity_delta)

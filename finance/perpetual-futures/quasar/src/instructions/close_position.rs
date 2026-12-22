@@ -65,37 +65,54 @@ pub fn handle_close_position(
     let entry_slot = accounts.position.entry_slot.get();
 
     let pnl = position_pnl(side, size, entry_price, price)?;
-    // The haircut is computed while this position is still in the per-side
-    // accumulators, so its own profit counts toward the liability and it is
-    // paid the same fraction as any other winner closing at this price. Its
-    // own profit is passed too: if open losers offset it in the aggregate,
-    // the haircut is sized against that profit, so the payout is at most the
-    // backing and the close is never refused for lack of it.
-    let haircut = haircut_ratio(&accounts.pool, price, pnl)?;
     let funding = position_funding(
         side,
         size,
         entry_funding,
         accounts.pool.cumulative_funding.get(),
     )?;
+    // Net profit/loss against funding first. What the pool owes the position on
+    // net (`pnl - funding > 0`) is junior and is paid out of liquidity and the
+    // insurance fund up to the haircut ratio `h`. What the position owes the
+    // pool on net (`pnl - funding <= 0`) is senior and settles in full against
+    // its collateral. Netting before applying the haircut ensures a position
+    // that loses on price while owed funding, or profits on price while owing
+    // funding, is never haircut on one leg while charged in full on the other,
+    // which would make a healthy position uncloseable while liquidation still
+    // considers it healthy.
+    let net_pnl = pnl
+        .checked_sub(funding)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    let junior_claim = net_pnl.max(0);
+    let senior_charges = net_pnl
+        .min(0)
+        .checked_neg()
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+
+    // The haircut is computed while this position is still in the per-side
+    // accumulators, so its own profit counts toward the liability and it is
+    // paid the same fraction as any other winner closing at this price. Its
+    // own claim is passed too: if open losers offset its profit in the
+    // aggregate, or the pool also owes it funding, the haircut is sized
+    // against that claim, so the payment is at most the backing and the close
+    // is never refused for lack of it.
+    let haircut = haircut_ratio(&accounts.pool, price, junior_claim)?;
     // A profit is paid only once the position has been open for the pool's
-    // warm-up, and then only the haircut fraction of it. A loss settles in
-    // full, at any time.
-    let realized_pnl = if pnl > 0 {
+    // warm-up, and then only the haircut fraction of the claim. A loss settles
+    // in full, at any time.
+    if pnl > 0 {
         let matured_at = entry_slot
             .checked_add(accounts.pool.profit_warmup_slots.get())
             .ok_or(ProgramError::ArithmeticOverflow)?;
         if slot < matured_at {
             return Err(err(error::PROFIT_NOT_MATURED));
         }
-        apply_haircut(pnl, haircut)?
-    } else {
-        pnl
-    };
+    }
+    let paid_claim = apply_haircut(junior_claim, haircut)?;
     let equity = (collateral as i128)
-        .checked_add(realized_pnl)
+        .checked_add(paid_claim)
         .ok_or(ProgramError::ArithmeticOverflow)?
-        .checked_sub(funding)
+        .checked_sub(senior_charges)
         .ok_or(ProgramError::ArithmeticOverflow)?;
 
     let close_fee = basis_points_of(size, accounts.pool.close_fee_bps.get())?;
@@ -110,7 +127,7 @@ pub fn handle_close_position(
         return Err(err(error::SLIPPAGE_EXCEEDED));
     }
 
-    remove_open_interest(&mut accounts.pool, side, size, size_scaled)?;
+    remove_open_interest(&mut accounts.pool, side, size, size_scaled, entry_funding)?;
 
     let new_total_collateral = accounts
         .pool
@@ -120,14 +137,14 @@ pub fn handle_close_position(
         .ok_or(ProgramError::ArithmeticOverflow)?;
     accounts.pool.total_collateral.set(new_total_collateral);
 
-    // Liquidity providers are the counterparty: they pay the trader's
-    // haircut profit and receive their loss, and collect the funding the
-    // trader owed. The part of a profit the haircut withholds stays in
-    // `liquidity`. A payment larger than `liquidity` takes the rest from the
-    // insurance fund, which the haircut counted as backing. The haircut keeps
-    // the profit within both; `POOL_INSOLVENT` remains as a defensive check.
-    let liquidity_delta = funding
-        .checked_sub(realized_pnl)
+    // Liquidity providers are the counterparty: they pay the haircut part of
+    // the trader's net claim, and receive the trader's net charge in full. The
+    // part of a claim the haircut withholds stays in `liquidity`. A payment
+    // larger than `liquidity` takes the rest from the insurance fund, which the
+    // haircut counted as backing. The haircut keeps the payment within both;
+    // `POOL_INSOLVENT` remains as a defensive check.
+    let liquidity_delta = senior_charges
+        .checked_sub(paid_claim)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let new_liquidity = (accounts.pool.liquidity.get() as i128)
         .checked_add(liquidity_delta)
@@ -180,7 +197,11 @@ pub fn remove_open_interest(
     side: u8,
     size: u64,
     size_scaled: u128,
+    entry_funding: i128,
 ) -> Result<(), ProgramError> {
+    let entry_funding_weight = (size as i128)
+        .checked_mul(entry_funding)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
     if side == SIDE_LONG {
         let long_size = pool
             .long_size
@@ -194,6 +215,12 @@ pub fn remove_open_interest(
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         pool.long_size_scaled.set(long_scaled);
+        let net_entry_funding = pool
+            .net_entry_funding
+            .get()
+            .checked_sub(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        pool.net_entry_funding.set(net_entry_funding);
     } else {
         let short_size = pool
             .short_size
@@ -207,6 +234,12 @@ pub fn remove_open_interest(
             .checked_sub(size_scaled)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         pool.short_size_scaled.set(short_scaled);
+        let net_entry_funding = pool
+            .net_entry_funding
+            .get()
+            .checked_add(entry_funding_weight)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        pool.net_entry_funding.set(net_entry_funding);
     }
     Ok(())
 }

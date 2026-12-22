@@ -150,6 +150,7 @@ pub fn handle_initialize_pool(
     pool.short_size = 0;
     pool.long_size_scaled = 0;
     pool.short_size_scaled = 0;
+    pool.net_entry_funding = 0;
     pool.cumulative_funding = 0;
     pool.last_funding_timestamp = current_timestamp;
     pool.average_price = initial_price;

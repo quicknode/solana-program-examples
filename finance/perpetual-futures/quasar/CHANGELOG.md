@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `liquidate_position` charges the close fee, and takes it from the remaining
+  equity before the liquidator's fee and the trader's refund. A liquidation
+  used to charge no close fee, so a trader could avoid it by liquidating
+  their own position from a second wallet.
+- LP share prices now include net funding accrued on open positions. Settling
+  a position no longer adds all of its funding to the pool’s valuation at
+  once. Withdrawals remain capped at available liquidity.
+- The ordinary close nets funding against price profit or loss before
+  applying the haircut. A net charge is still collected in full.
+
+### Changed
+
+- `Pool` adds `net_entry_funding`, the signed total of entry funding weights.
+  Update decoders and reconstruct the total from open positions when
+  migrating existing pools.
+- When backing is insufficient, a winner with a positive net claim and a
+  funding charge effectively pays only the backed fraction of that charge.
+  This can leave less for LPs and later claimants. Fully backed payouts
+  are unchanged.
+
 ## Unreleased, 2026-12-16
 
 A liquidator could take the trader's refund. `liquidate_position` pays the

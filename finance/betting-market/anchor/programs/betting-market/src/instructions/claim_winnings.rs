@@ -4,7 +4,7 @@ use crate::state::Event;
 use anchor_spl::mint;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
-use crate::{error::BettingError, Bet, EventStatus};
+use crate::{error::BettingError, Bet, Config, EventStatus};
 
 use super::{transfer_tokens_from_vault, EventSigner};
 
@@ -13,7 +13,12 @@ pub struct ClaimWinningsAccountConstraints {
     #[account(mut, address = bet.bettor)]
     pub bettor: Signer,
 
-    #[account(mint::token_program = token_program)]
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: BorshAccount<Config>,
+
+    // The token every event stakes in. Without the tie to `config`, the
+    // vault below could be the event's token account for any token.
+    #[account(mint::token_program = token_program, address = config.token_mint)]
     pub token_mint: InterfaceAccount<Mint>,
 
     // `mut` because the handler lowers `open_bets`, and because the borrow

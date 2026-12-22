@@ -82,6 +82,10 @@ pub fn handle_open_position(
         .ok_or(PerpError::MathOverflow)?;
     credit_fee(pool, open_fee)?;
 
+    // A new position contributes zero accrued funding at the current index.
+    let entry_funding_weight = (size as i128)
+        .checked_mul(pool.cumulative_funding)
+        .ok_or(PerpError::MathOverflow)?;
     match side {
         Side::Long => {
             pool.long_size = pool
@@ -92,6 +96,10 @@ pub fn handle_open_position(
                 .long_size_scaled
                 .checked_add(size_scaled)
                 .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_add(entry_funding_weight)
+                .ok_or(PerpError::MathOverflow)?;
         }
         Side::Short => {
             pool.short_size = pool
@@ -101,6 +109,10 @@ pub fn handle_open_position(
             pool.short_size_scaled = pool
                 .short_size_scaled
                 .checked_add(size_scaled)
+                .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_sub(entry_funding_weight)
                 .ok_or(PerpError::MathOverflow)?;
         }
     }

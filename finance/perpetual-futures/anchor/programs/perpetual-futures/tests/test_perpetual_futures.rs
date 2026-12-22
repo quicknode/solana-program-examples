@@ -1472,6 +1472,78 @@ fn test_liquidation_of_underwater_long() {
     assert_eq!(market.pool_state().long_size, 0);
 }
 
+/// A liquidation charges the close fee before it pays anyone.
+///
+/// Mallory opens a 10,000 USDC long with 1,100 USDC, of which 10 is the open
+/// fee. The price falls 9%, the position loses 900 USDC, and 190 USDC of
+/// equity is left: below the 500 USDC maintenance margin, so anyone can
+/// liquidate it. Closing it herself would cost Mallory the 10 USDC close
+/// fee. If a liquidation charged no close fee she would liquidate it from a
+/// second wallet of hers, collect the 100 USDC reward there and the other 90
+/// as her refund, and the pool would earn nothing from the position ending.
+///
+/// The 190 USDC is split close fee first: 10 to the pool's fees, 100 to the
+/// liquidator, 80 back to the trader. Her two wallets together receive 180.
+#[test]
+fn test_liquidation_charges_the_close_fee_first() {
+    let mut market = Market::default_market();
+    market.seed_liquidity(100_000 * ONE_USDC);
+
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (mallory, mallory_collateral) = market.funded_trader(collateral);
+    market
+        .open_position(
+            &mallory,
+            mallory_collateral,
+            Side::Long,
+            collateral,
+            size,
+            0,
+        )
+        .unwrap();
+    market.set_price(dollars(91));
+
+    let second_wallet = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let second_wallet_collateral = create_associated_token_account(
+        &mut market.svm,
+        &second_wallet.pubkey(),
+        &market.collateral_mint,
+        &market.payer,
+        None,
+    )
+    .unwrap();
+
+    let pool_before = market.pool_state();
+    let fees_before = pool_before.insurance_fund + pool_before.program_fees;
+    market
+        .liquidate(
+            &second_wallet,
+            &mallory.pubkey(),
+            mallory_collateral,
+            Side::Long,
+        )
+        .unwrap();
+
+    let pool_after = market.pool_state();
+    let fees_after = pool_after.insurance_fund + pool_after.program_fees;
+    assert_eq!(
+        fees_after - fees_before,
+        10 * ONE_USDC,
+        "the pool collects the close fee"
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &second_wallet_collateral).unwrap(),
+        100 * ONE_USDC,
+        "the liquidator's reward"
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &mallory_collateral).unwrap(),
+        80 * ONE_USDC,
+        "the trader's refund"
+    );
+}
+
 /// A trader must not be able to make their own position unliquidatable.
 ///
 /// The refund of a liquidated position's remaining equity goes to a token
@@ -1547,14 +1619,15 @@ fn test_liquidation_cannot_be_blocked_by_reassigning_the_refund_account() {
         .expect("a trader cannot block their own liquidation");
 
     // 1,100 posted, less the 10 open fee and the 900 loss, leaves 190 of
-    // equity: 100 to the liquidator (1% of notional) and 90 back to the trader.
+    // equity: 10 for the close fee (0.1% of notional), 100 to the liquidator
+    // (1% of notional) and 80 back to the trader.
     assert_eq!(
         get_token_account_balance(&market.svm, &liquidator_collateral).unwrap(),
         100 * ONE_USDC
     );
     assert_eq!(
         get_token_account_balance(&market.svm, &refund_account).unwrap(),
-        90 * ONE_USDC
+        80 * ONE_USDC
     );
     assert!(market
         .svm
@@ -1617,7 +1690,7 @@ fn test_liquidation_refund_must_go_to_the_position_owner() {
         .unwrap();
     assert_eq!(
         get_token_account_balance(&market.svm, &trader_collateral).unwrap(),
-        90 * ONE_USDC
+        80 * ONE_USDC
     );
 }
 
@@ -1776,6 +1849,41 @@ fn test_profit_runs_uncapped_when_backed() {
     market.assert_vault_matches_ledger();
 }
 
+#[test]
+fn test_haircut_applies_to_profit_net_of_funding_charge() {
+    let mut market = Market::try_new(
+        dollars(100),
+        PoolParameters {
+            insurance_fee_bps: 0,
+            ..default_parameters(200)
+        },
+    )
+    .unwrap();
+    market.seed_liquidity(250 * ONE_USDC);
+    let collateral = 1_000 * ONE_USDC;
+    let size = 5_000 * ONE_USDC;
+    let (trader, account) = market.funded_trader(collateral);
+    market
+        .open_position(&trader, account, Side::Long, collateral, size, 0)
+        .unwrap();
+    market.pass_seconds(1_000);
+    market.set_price(dollars(110));
+
+    // The long earns 500 USDC and owes 1 USDC in funding. The 250 USDC
+    // backing covers half the aggregate price profit. Pay half of 499.
+    let paid = 249_500_000;
+    let payout = collateral - 2 * (size / 1_000) + paid;
+    market
+        .close_position(&trader, account, Side::Long, payout)
+        .unwrap();
+    assert_eq!(
+        get_token_account_balance(&market.svm, &account).unwrap(),
+        payout
+    );
+    assert_eq!(market.pool_state().liquidity, 250 * ONE_USDC - paid);
+    market.assert_vault_matches_ledger();
+}
+
 /// Two longs are owed $1,800 of profit between them, and the pool holds only
 /// $900 to pay it with, so each is paid half of their profit: the first to
 /// close is paid half of theirs, and the second, closing against what is left,
@@ -1924,6 +2032,232 @@ fn test_winner_offset_by_open_loser_is_paid_not_refused() {
     assert_eq!(pool.liquidity, bob_loss);
     assert_eq!(pool.insurance_fund, (alice_fee + bob_fee) / 2);
     assert_eq!(pool.total_collateral, 0);
+    market.assert_vault_matches_ledger();
+}
+
+// The book the funding-owed tests trade: Alice's 100,000 long on 20,000 of
+// collateral and Bob's 150,000 short on 50,000. Shorts are the heavier side,
+// so Bob pays funding and the pool owes Alice funding for every second the
+// book is open.
+const ALICE_COLLATERAL: u64 = 20_000 * ONE_USDC;
+const ALICE_SIZE: u64 = 100_000 * ONE_USDC;
+const BOB_COLLATERAL: u64 = 50_000 * ONE_USDC;
+const BOB_SIZE: u64 = 150_000 * ONE_USDC;
+// How long the book is open at the maximum funding rate.
+const FUNDING_OWED_SECONDS: i64 = 60;
+
+struct FundingOwedBook {
+    market: Market,
+    alice: Keypair,
+    alice_account: Address,
+    bob: Keypair,
+    bob_account: Address,
+}
+
+/// Open the book against `liquidity`, let `FUNDING_OWED_SECONDS` pass, which
+/// also passes the warm-up, and move the price to $112, inside the band:
+/// Alice is up $12,000 and Bob down $18,000, far above maintenance.
+fn open_book_owing_alice_funding(liquidity: u64) -> FundingOwedBook {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    market.seed_liquidity(liquidity);
+    let (alice, alice_account) = market.funded_trader(ALICE_COLLATERAL);
+    market
+        .open_position(
+            &alice,
+            alice_account,
+            Side::Long,
+            ALICE_COLLATERAL,
+            ALICE_SIZE,
+            0,
+        )
+        .unwrap();
+    let (bob, bob_account) = market.funded_trader(BOB_COLLATERAL);
+    market
+        .open_position(&bob, bob_account, Side::Short, BOB_COLLATERAL, BOB_SIZE, 0)
+        .unwrap();
+    assert_eq!(market.pool_state().cumulative_funding, 0);
+
+    market.pass_seconds(FUNDING_OWED_SECONDS);
+    market.set_price(dollars(112));
+    FundingOwedBook {
+        market,
+        alice,
+        alice_account,
+        bob,
+        bob_account,
+    }
+}
+
+/// The funding index once the book has been open `FUNDING_OWED_SECONDS`: it
+/// falls, because shorts are the heavier side.
+fn funding_index_after_book_opens() -> i128 {
+    -(MAX_FUNDING_RATE_PER_SECOND as i128) * FUNDING_OWED_SECONDS as i128
+}
+
+/// Alice is up $12,000 and the pool also owes her $1.662 of funding, against
+/// $10,125 of backing, while Bob's open loss offsets her in the aggregate.
+/// Funding owed to her is junior, like her profit, so the haircut is sized
+/// against her whole claim of $12,001.662 and she is paid that fraction of
+/// it: within the backing, so the close goes through and her collateral comes
+/// back. Bob's later close settles his loss and the funding he owes in full.
+#[test]
+fn test_winner_owed_funding_in_stressed_pool_is_paid_not_refused() {
+    let FundingOwedBook {
+        mut market,
+        alice,
+        alice_account,
+        bob,
+        bob_account,
+    } = open_book_owing_alice_funding(10_000 * ONE_USDC);
+    let pool = market.pool_state();
+    // $10,000 of liquidity plus half of the $100 and $150 open fees.
+    let backing = pool.liquidity + pool.insurance_fund;
+    assert_eq!(backing, 10_125 * ONE_USDC);
+
+    let index = funding_index_after_book_opens();
+    let alice_funding = position_funding(Side::Long, ALICE_SIZE, 0, index).unwrap();
+    assert_eq!(alice_funding, -1_662_000, "the pool owes Alice $1.662");
+    let alice_claim = (12_000 * ONE_USDC) as u128 + alice_funding.unsigned_abs();
+    let haircut = backing as u128 * HAIRCUT_PRECISION as u128 / alice_claim;
+    let alice_paid = (alice_claim * haircut / HAIRCUT_PRECISION as u128) as u64;
+    assert!(alice_paid <= backing);
+    assert_eq!(alice_paid, 10_124_999_990);
+
+    market
+        .close_position(&alice, alice_account, Side::Long, 0)
+        .unwrap();
+    let alice_fee = ALICE_SIZE / 1_000;
+    assert_eq!(
+        get_token_account_balance(&market.svm, &alice_account).unwrap(),
+        ALICE_COLLATERAL - alice_fee + alice_paid - alice_fee
+    );
+    // The payment emptied `liquidity` and took the rest from the insurance
+    // fund, which then took half of Alice's close fee.
+    let pool = market.pool_state();
+    assert_eq!(pool.cumulative_funding, index);
+    assert_eq!(pool.liquidity, 0);
+    assert_eq!(pool.insurance_fund, backing - alice_paid + alice_fee / 2);
+    market.assert_vault_matches_ledger();
+
+    // Bob closes at the same price and pays his loss and funding in full.
+    market
+        .close_position(&bob, bob_account, Side::Short, 0)
+        .unwrap();
+    let bob_fee = BOB_SIZE / 1_000;
+    let bob_loss = 18_000 * ONE_USDC;
+    let bob_funding = position_funding(Side::Short, BOB_SIZE, 0, index).unwrap() as u64;
+    assert_eq!(bob_funding, 2_493_000);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &bob_account).unwrap(),
+        BOB_COLLATERAL - bob_fee - bob_loss - bob_funding - bob_fee
+    );
+    let pool = market.pool_state();
+    assert_eq!(pool.liquidity, bob_loss + bob_funding);
+    assert_eq!(pool.total_collateral, 0);
+    market.assert_vault_matches_ledger();
+}
+
+/// The same book against a pool that backs it: the haircut is one, and Alice
+/// is paid her profit and the funding owed to her in full, out of
+/// `liquidity`.
+#[test]
+fn test_winner_owed_funding_in_backed_pool_is_paid_in_full() {
+    let FundingOwedBook {
+        mut market,
+        alice,
+        alice_account,
+        ..
+    } = open_book_owing_alice_funding(100_000 * ONE_USDC);
+    let index = funding_index_after_book_opens();
+    let alice_funding_received = position_funding(Side::Long, ALICE_SIZE, 0, index)
+        .unwrap()
+        .unsigned_abs() as u64;
+    let alice_profit = 12_000 * ONE_USDC;
+
+    market
+        .close_position(&alice, alice_account, Side::Long, 0)
+        .unwrap();
+    let alice_fee = ALICE_SIZE / 1_000;
+    assert_eq!(
+        get_token_account_balance(&market.svm, &alice_account).unwrap(),
+        ALICE_COLLATERAL - alice_fee + alice_profit + alice_funding_received - alice_fee
+    );
+    assert_eq!(
+        market.pool_state().liquidity,
+        100_000 * ONE_USDC - alice_profit - alice_funding_received
+    );
+    market.assert_vault_matches_ledger();
+}
+
+/// A position that loses on price while owed funding nets the two before any
+/// haircut. Here Alice's $10,000 long on $1,000 of net collateral loses $1,000
+/// at $90 while owed $599.705 of funding from Eve's $1,000,000 short. Eve's
+/// $100,000 profit stresses the $1,505 backing to h ~ 1.52%. Without netting,
+/// Alice's funding would be haircut to ~$9.12 while her $1,000 loss settled in
+/// full, failing close_position with PositionNotHealthy even though her
+/// unhaircut equity ($599.705) is above maintenance ($500) so liquidate_position
+/// rejects with PositionHealthy. Netting makes her a net payer of $400.295: she
+/// closes for $589.705 and adds $400.295 to pool.liquidity.
+#[test]
+fn test_loser_owed_funding_in_stressed_pool_is_not_deadlocked() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    market.seed_liquidity(1_000 * ONE_USDC);
+
+    let eve_collateral = 200_000 * ONE_USDC;
+    let eve_size = 1_000_000 * ONE_USDC;
+    let (eve, eve_account) = market.funded_trader(eve_collateral);
+    market
+        .open_position(&eve, eve_account, Side::Short, eve_collateral, eve_size, 0)
+        .unwrap();
+
+    let alice_collateral = 1_010 * ONE_USDC;
+    let alice_size = 10_000 * ONE_USDC;
+    let (alice, alice_account) = market.funded_trader(alice_collateral);
+    market
+        .open_position(
+            &alice,
+            alice_account,
+            Side::Long,
+            alice_collateral,
+            alice_size,
+            0,
+        )
+        .unwrap();
+
+    // 216,500s at 277/s with shorts heavier -> funding index = -59,970,500,
+    // so the pool owes Alice $599.705. At $90, Alice's price loss is $1,000
+    // (net -$400.295) while Eve's short is up $100,000 against $1,505 backing.
+    let elapsed: i64 = 216_500;
+    market.pass_seconds(elapsed);
+    market.set_price(dollars(90));
+
+    let index = -(MAX_FUNDING_RATE_PER_SECOND as i128) * elapsed as i128;
+    let alice_funding = position_funding(Side::Long, alice_size, 0, index).unwrap();
+    assert_eq!(alice_funding, -599_705_000);
+
+    // Alice's unhaircut equity ($599.705) exceeds maintenance ($500), so she
+    // cannot be liquidated.
+    let liquidator = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    assert_fails_with(
+        market.liquidate(&liquidator, &alice.pubkey(), alice_account, Side::Long),
+        PerpError::PositionHealthy,
+    );
+
+    // Voluntary close must succeed: net loss is $400.295, close fee is $10,
+    // so Alice receives $589.705 and pool.liquidity grows by $400.295.
+    market
+        .close_position(&alice, alice_account, Side::Long, 0)
+        .unwrap();
+    let alice_fee = alice_size / 1_000;
+    let alice_net_loss: u64 = 1_000 * ONE_USDC - alice_funding.unsigned_abs() as u64;
+    assert_eq!(alice_net_loss, 400_295_000);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &alice_account).unwrap(),
+        alice_collateral - alice_fee - alice_net_loss - alice_fee
+    );
+    let pool = market.pool_state();
+    assert_eq!(pool.liquidity, 1_000 * ONE_USDC + alice_net_loss);
+    assert_eq!(pool.insurance_fund, 510 * ONE_USDC);
     market.assert_vault_matches_ledger();
 }
 
@@ -2324,7 +2658,8 @@ fn test_liquidation_of_bankrupt_position_charges_insurance_before_liquidity() {
 /// position is liquidatable at an equity of 250,000,001 minor units, the
 /// maintenance requirement 250,000,000.05 rounded up, where a requirement
 /// rounded down would have left it one minor unit too healthy, and the
-/// liquidation fee is 50,000,001.
+/// liquidation fee is 50,000,001. The liquidation also charges the 5,000,001
+/// close fee.
 #[test]
 fn test_fees_and_maintenance_requirement_round_up() {
     let mut market = Market::default_market();
@@ -2379,10 +2714,11 @@ fn test_fees_and_maintenance_requirement_round_up() {
         get_token_account_balance(&market.svm, &liquidator_collateral).unwrap(),
         50_000_001
     );
-    // The trader is refunded the equity less the liquidation fee.
+    // The trader is refunded the equity less the close fee and the
+    // liquidation fee.
     assert_eq!(
         get_token_account_balance(&market.svm, &trader_collateral).unwrap(),
-        collateral - fee - fee + (250_000_001 - 50_000_001)
+        collateral - fee - fee + (250_000_001 - fee - 50_000_001)
     );
     market.assert_vault_matches_ledger();
 }
@@ -2788,4 +3124,175 @@ fn test_one_manipulated_read_after_idle_does_not_move_average() {
         market.open_position(&trader, trader_collateral, Side::Long, collateral, size, 0),
         PerpError::PriceOutsideBand,
     );
+}
+
+/// Accrued funding is part of the liquidity providers' value. A lone long owes
+/// a week of funding at the maximum rate, 1,675.296 USDC, which reaches
+/// `liquidity` only when the position closes. The trader adds 900,000 USDC of
+/// liquidity just before closing and removes it just after. Priced without the
+/// accrued funding, that deposit bought in below value and took back about 90%
+/// of the trader's own funding payment; priced with it, the trader's
+/// liquidity comes back with no gain and the honest provider earns the
+/// funding.
+#[test]
+fn test_liquidity_round_trip_around_a_close_does_not_recapture_funding() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let honest_deposit = 100_000 * ONE_USDC;
+    let (honest, honest_collateral) = market.seed_liquidity(honest_deposit);
+    let honest_lp = derive_ata(&honest.pubkey(), &market.lp_mint);
+    let honest_shares = get_token_account_balance(&market.svm, &honest_lp).unwrap();
+
+    let size = 10_000 * ONE_USDC;
+    let collateral = 5_000 * ONE_USDC;
+    let round_trip = 900_000 * ONE_USDC;
+    let (trader, trader_collateral) = market.funded_trader(collateral + round_trip);
+    market
+        .open_position(&trader, trader_collateral, Side::Long, collateral, size, 0)
+        .unwrap();
+    let week = 604_800;
+    market.pass_seconds(week);
+    market.set_price(dollars(100));
+    let funding = size * MAX_FUNDING_RATE_PER_SECOND * week as u64 / FUNDING_PRECISION;
+    assert_eq!(funding, 1_675_296_000);
+
+    market
+        .add_liquidity(&trader, trader_collateral, round_trip, 0)
+        .unwrap();
+    let trader_lp = derive_ata(&trader.pubkey(), &market.lp_mint);
+    let trader_shares = get_token_account_balance(&market.svm, &trader_lp).unwrap();
+    // Priced with the accrued funding, the deposit buys fewer shares than its
+    // USDC minor units.
+    assert_eq!(trader_shares, 885_170_769_505);
+    let before_close = get_token_account_balance(&market.svm, &trader_collateral).unwrap();
+    market
+        .close_position(&trader, trader_collateral, Side::Long, 0)
+        .unwrap();
+    let close_payout =
+        get_token_account_balance(&market.svm, &trader_collateral).unwrap() - before_close;
+    market
+        .remove_liquidity(&trader, trader_collateral, trader_shares, 0)
+        .unwrap();
+    let withdrawn = get_token_account_balance(&market.svm, &trader_collateral).unwrap()
+        - before_close
+        - close_payout;
+    // The round trip returns its deposit less a minor unit of rounding.
+    assert_eq!(withdrawn, round_trip - 1);
+
+    market
+        .remove_liquidity(&honest, honest_collateral, honest_shares, 0)
+        .unwrap();
+    let honest_gain = get_token_account_balance(&market.svm, &honest_collateral).unwrap() as i128
+        - honest_shares as i128;
+    // The honest provider earns the funding less 16 minor units: the withheld
+    // minimum's slice, and rounding.
+    assert_eq!(honest_gain, 1_675_295_984);
+    market.assert_vault_matches_ledger();
+}
+
+/// Accrued funding counts toward the providers' value, but like traders'
+/// unrealized losses it is not in `liquidity` until the position settles, so a
+/// withdrawal is still capped at `liquidity`
+/// (`test_remove_liquidity_capped_at_liquidity`). A sole provider cannot take
+/// out its whole value while a long owes a week of funding; once the long
+/// closes and pays it, it can.
+#[test]
+fn test_withdrawal_capped_at_liquidity_while_funding_is_owed() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let (provider, provider_collateral) = market.seed_liquidity(100_000 * ONE_USDC);
+    let provider_lp = derive_ata(&provider.pubkey(), &market.lp_mint);
+    let shares = get_token_account_balance(&market.svm, &provider_lp).unwrap();
+    let (trader, trader_collateral) = market.funded_trader(5_000 * ONE_USDC);
+    market
+        .open_position(
+            &trader,
+            trader_collateral,
+            Side::Long,
+            5_000 * ONE_USDC,
+            10_000 * ONE_USDC,
+            0,
+        )
+        .unwrap();
+    market.pass_seconds(604_800);
+    market.set_price(dollars(100));
+    // The provider's shares are worth the 100,000 USDC of liquidity plus most
+    // of the 1,675.296 USDC of funding owed, more than `liquidity` holds.
+    assert_eq!(market.pool_state().liquidity, 100_000 * ONE_USDC);
+    assert_fails_with(
+        market.remove_liquidity(&provider, provider_collateral, shares, 0),
+        PerpError::InsufficientLiquidity,
+    );
+
+    market
+        .close_position(&trader, trader_collateral, Side::Long, 0)
+        .unwrap();
+    let before = get_token_account_balance(&market.svm, &provider_collateral).unwrap();
+    market
+        .remove_liquidity(&provider, provider_collateral, shares, 0)
+        .unwrap();
+    // The close paid the funding into `liquidity`, so the same withdrawal now
+    // pays out, leaving only the withheld minimum's slice.
+    assert_eq!(
+        get_token_account_balance(&market.svm, &provider_collateral).unwrap() - before,
+        101_675_294_983
+    );
+    assert_eq!(market.pool_state().liquidity, 1_017);
+    market.assert_vault_matches_ledger();
+}
+
+#[test]
+fn test_net_entry_funding_reverses_on_close_and_liquidation() {
+    let mut market = Market::new(dollars(100), MAX_FUNDING_RATE_PER_SECOND);
+    let liquidity = 100_000 * ONE_USDC;
+    market.seed_liquidity(liquidity);
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let (first, first_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&first, first_ata, Side::Short, collateral, size / 2, 0)
+        .unwrap();
+
+    // The first short drives the index below zero. Both later entries use it.
+    market.pass_seconds(60);
+    market.set_price(dollars(100));
+    let (long, long_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&long, long_ata, Side::Long, collateral, size, 0)
+        .unwrap();
+    let index = market.pool_state().cumulative_funding;
+    assert!(index < 0);
+    let weight = i128::from(size) * index;
+    assert_eq!(market.pool_state().net_entry_funding, weight);
+    let (short, short_ata) = market.funded_trader(collateral);
+    market
+        .open_position(&short, short_ata, Side::Short, collateral, size / 2, 0)
+        .unwrap();
+    assert_eq!(market.pool_state().net_entry_funding, weight / 2);
+
+    // Equal open sizes cancel at the current index, but the first short
+    // already owes 5,000 USDC × 277 × 60 / 1e9 = 83,100 minor units.
+    // A deposit equal to the marked value must double the effective supply.
+    let deposit = liquidity + 83_100;
+    let (provider, account) = market.funded_trader(deposit);
+    market
+        .add_liquidity(&provider, account, deposit, 0)
+        .unwrap();
+    let shares = derive_ata(&provider.pubkey(), &market.lp_mint);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &shares).unwrap(),
+        liquidity
+    );
+
+    market
+        .close_position(&short, short_ata, Side::Short, 0)
+        .unwrap();
+    assert_eq!(market.pool_state().net_entry_funding, weight);
+    // Liquidation must remove the original weight even after the index moves.
+    market.pass_seconds(10);
+    market.set_price(dollars(91));
+    market
+        .liquidate(&short, &long.pubkey(), long_ata, Side::Long)
+        .unwrap();
+    assert_ne!(market.pool_state().cumulative_funding, index);
+    assert_eq!(market.pool_state().net_entry_funding, 0);
+    market.assert_vault_matches_ledger();
 }

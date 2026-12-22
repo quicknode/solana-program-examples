@@ -327,6 +327,7 @@ fn claim_winnings_ix(
         &betting_market::instruction::ClaimWinnings {}.data(),
         betting_market::accounts::ClaimWinningsAccountConstraints {
             bettor: *bettor,
+            config: config_pda(),
             token_mint: mint,
             event,
             bet: bet_pda(&outcome, bettor),
@@ -365,6 +366,7 @@ fn claim_refund_ix(
         &betting_market::instruction::ClaimRefund {}.data(),
         betting_market::accounts::ClaimRefundAccountConstraints {
             bettor: *bettor,
+            config: config_pda(),
             token_mint: mint,
             event,
             bet: bet_pda(&outcome, bettor),
@@ -1374,6 +1376,131 @@ fn test_cancel_and_refund() {
     assert_eq!(
         get_token_account_balance(&market.svm, &market.fee_recipient_ata).unwrap(),
         0
+    );
+}
+
+/// `claim_refund` and `claim_winnings` pay out of the event's vault for the
+/// betting token the config names. The event also has a token account
+/// address for every other token, and anyone can create and fund one. Alice
+/// stakes 250 of the betting token, the event is cancelled, and she makes a
+/// token of her own, funds the event's token account for it with 250, and
+/// asks for her refund in that token. If the program paid it, her bet would
+/// close and her 250 of the betting token would stay in the real vault for
+/// the fee recipient to collect when the event closes. Both instructions
+/// refuse a token that is not the config's.
+#[test]
+fn test_claims_refuse_a_token_that_is_not_the_betting_token() {
+    let mut market = setup();
+    let event_id: u64 = 12;
+    let (alice, alice_ata) = create_bettor(&mut market, 1_000);
+    let (carol, carol_ata) = create_bettor(&mut market, 1_000);
+
+    init_config(&mut market);
+    let admin = market.admin.pubkey();
+    let mint = market.mint;
+    open_yes_no_market(&mut market, event_id, "Voided event");
+    place_bet(&mut market, &alice, &alice_ata, event_id, 0, 250);
+    place_bet(&mut market, &carol, &carol_ata, event_id, 1, 750);
+
+    // Alice's own token, 250 of it in the event's token account for that
+    // token and none in her own.
+    let other_mint = create_token_mint(&mut market.svm, &alice, DECIMALS, None, None).unwrap();
+    let event = event_pda(event_id);
+    let other_vault =
+        create_associated_token_account(&mut market.svm, &event, &other_mint, &alice, None)
+            .unwrap();
+    mint_tokens_to_token_account(
+        &mut market.svm,
+        &other_mint,
+        &other_vault,
+        250,
+        &alice,
+        None,
+    )
+    .unwrap();
+    let alice_other_ata = create_associated_token_account(
+        &mut market.svm,
+        &alice.pubkey(),
+        &other_mint,
+        &alice,
+        None,
+    )
+    .unwrap();
+
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![cancel_event_ix(admin, event_id)],
+        &[&market.admin],
+        &admin,
+        None,
+    )
+    .unwrap();
+
+    let refund_in_other_token = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![claim_refund_ix(
+            other_mint,
+            &alice.pubkey(),
+            &alice_other_ata,
+            event_id,
+            0,
+        )],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    );
+    assert_fails_with_anchor_error(
+        refund_in_other_token,
+        anchor_lang::error::ErrorCode::ConstraintHasOne,
+    );
+    let winnings_in_other_token = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![claim_winnings_ix(
+            other_mint,
+            &alice.pubkey(),
+            &alice_other_ata,
+            event_id,
+            0,
+        )],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    );
+    assert_fails_with_anchor_error(
+        winnings_in_other_token,
+        anchor_lang::error::ErrorCode::ConstraintHasOne,
+    );
+
+    // Nothing moved: Alice's bet is open and both vaults hold what they held.
+    let alice_bet = bet_pda(&outcome_pda(&event, 0), &alice.pubkey());
+    assert!(account_is_open(&market, &alice_bet));
+    assert_eq!(
+        get_token_account_balance(&market.svm, &other_vault).unwrap(),
+        250
+    );
+    assert_eq!(
+        get_token_account_balance(&market.svm, &derive_ata(&event, &mint)).unwrap(),
+        1_000
+    );
+
+    // The refund in the betting token still works.
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![claim_refund_ix(
+            mint,
+            &alice.pubkey(),
+            &alice_ata,
+            event_id,
+            0,
+        )],
+        &[&alice],
+        &alice.pubkey(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        get_token_account_balance(&market.svm, &alice_ata).unwrap(),
+        1_000
     );
 }
 

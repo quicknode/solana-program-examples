@@ -35,6 +35,9 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
         .checked_sub(funding)
         .ok_or(PerpError::MathOverflow)?;
 
+    let entry_funding_weight = (position.size as i128)
+        .checked_mul(position.entry_funding)
+        .ok_or(PerpError::MathOverflow)?;
     match position.side {
         Side::Long => {
             pool.long_size = pool
@@ -45,6 +48,10 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
                 .long_size_scaled
                 .checked_sub(position.size_scaled)
                 .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_sub(entry_funding_weight)
+                .ok_or(PerpError::MathOverflow)?;
         }
         Side::Short => {
             pool.short_size = pool
@@ -54,6 +61,10 @@ pub fn settle_position(pool: &mut Pool, position: &Position, price: u64) -> Resu
             pool.short_size_scaled = pool
                 .short_size_scaled
                 .checked_sub(position.size_scaled)
+                .ok_or(PerpError::MathOverflow)?;
+            pool.net_entry_funding = pool
+                .net_entry_funding
+                .checked_add(entry_funding_weight)
                 .ok_or(PerpError::MathOverflow)?;
         }
     }
@@ -212,10 +223,45 @@ pub fn traders_unrealized_pnl(pool: &Pool, price: u64, rounding: Rounding) -> Re
         .ok_or(PerpError::MathOverflow.into())
 }
 
+/// Net funding the open positions have accrued and not yet settled, in
+/// collateral minor units. Positive means traders owe the pool. A rising index charges longs and credits shorts.
+/// Subtract their signed entry weights to exclude funding before entry.
+/// Round once across the pool, without iterating over individual
+/// positions. `rounding` is the direction of the result.
+pub fn traders_accrued_funding(pool: &Pool, rounding: Rounding) -> Result<i128> {
+    let index = pool.cumulative_funding;
+    let longs = i128::try_from(pool.long_size).map_err(|_| PerpError::MathOverflow)?;
+    let shorts = i128::try_from(pool.short_size).map_err(|_| PerpError::MathOverflow)?;
+    let numerator = longs
+        .checked_sub(shorts)
+        .and_then(|size| size.checked_mul(index))
+        .and_then(|weight| weight.checked_sub(pool.net_entry_funding))
+        .ok_or(PerpError::MathOverflow)?;
+    let floored = numerator
+        .checked_div_euclid(FUNDING_PRECISION)
+        .ok_or(PerpError::MathOverflow)?;
+    let remainder = numerator
+        .checked_rem_euclid(FUNDING_PRECISION)
+        .ok_or(PerpError::MathOverflow)?;
+    if rounding == Rounding::Up && remainder != 0 {
+        return floored.checked_add(1).ok_or(PerpError::MathOverflow.into());
+    }
+    Ok(floored)
+}
+
 /// Liquidity-provider assets-under-management at `price`: pool liquidity minus
-/// what traders are collectively owed. This is what liquidity-provider shares
-/// are priced against, so it marks open positions to the current price and an
-/// exiting provider cannot dodge an in-progress trader profit.
+/// what traders are collectively owed, plus the funding they have accrued and
+/// not yet paid. This is what liquidity-provider shares are priced against, so
+/// it marks open positions to the current price and an exiting provider cannot
+/// dodge an in-progress trader profit.
+///
+/// Funding reaches `liquidity` only when a position settles, so leaving it out
+/// would make the pool's value jump at every close and liquidation, and a
+/// provider who entered just before a settlement and left just after would
+/// take a share of funding accrued before they arrived. As with profit and
+/// loss, funding owed by a position whose equity is below zero cannot all be
+/// collected, so while such a position stays open the mark reads high by the
+/// uncollectable part.
 ///
 /// `rounding` is the direction of the result, and each caller rounds against
 /// the provider: `add_liquidity` values the pool rounding `Up`, so a deposit
@@ -228,15 +274,19 @@ pub fn liquidity_provider_aum(pool: &Pool, price: u64, rounding: Rounding) -> Re
         Rounding::Down => Rounding::Up,
     };
     let traders = traders_unrealized_pnl(pool, price, traders_rounding)?;
+    let funding = traders_accrued_funding(pool, rounding)?;
     (pool.liquidity as i128)
         .checked_sub(traders)
+        .ok_or(PerpError::MathOverflow)?
+        .checked_add(funding)
         .ok_or(PerpError::MathOverflow.into())
 }
 
 /// The haircut ratio `h` at `price`, scaled by `HAIRCUT_PRECISION`: the
-/// fraction of its profit a winning position is paid when it closes.
+/// fraction of its net claim a position is paid when it closes. The claim is
+/// what the pool owes the position on net: `max(0, profit_and_loss - funding)`.
 ///
-/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_profit))`
+/// `h = min(1, (liquidity + insurance_fund) / max(liability, closing_claim))`
 ///
 /// The liability is the traders' aggregate unrealized profit from the per-side
 /// accumulators, floored at zero, so the caller computes `h` before the closing
@@ -246,16 +296,17 @@ pub fn liquidity_provider_aum(pool: &Pool, price: u64, rounding: Rounding) -> Re
 /// liability, floored, and rises again as losing positions settle into
 /// `liquidity`.
 ///
-/// Open losing positions offset winners in the aggregate, so one winner's
-/// `closing_profit` can be larger than the liability. Dividing by the larger of
-/// the two means a winner who closes while open losers still offset them is
+/// Open losing positions offset winners in the aggregate, and the liability
+/// counts profit only, so one position's `closing_claim` can be larger than the
+/// liability. Dividing by the larger of the two means a position that closes
+/// while open losers still offset it, or while the pool owes it funding, is
 /// paid at most the pool's backing, and is never refused; when the liability is
 /// the larger, every other winner's fraction is unchanged.
-pub fn haircut_ratio(pool: &Pool, price: u64, closing_profit: i128) -> Result<u128> {
+pub fn haircut_ratio(pool: &Pool, price: u64, closing_claim: i128) -> Result<u128> {
     // Rounded up, so a fraction of a minor unit counts as owed and can only
     // lower `h`: no winner is paid more than the backing allows.
     let liability: u128 = traders_unrealized_pnl(pool, price, Rounding::Up)?
-        .max(closing_profit)
+        .max(closing_claim)
         .max(0)
         .try_into()
         .map_err(|_| PerpError::MathOverflow)?;
@@ -275,12 +326,13 @@ pub fn haircut_ratio(pool: &Pool, price: u64, closing_profit: i128) -> Result<u1
         .ok_or(PerpError::MathOverflow.into())
 }
 
-/// `profit * haircut / HAIRCUT_PRECISION`, rounded down: the part of a
-/// winning position's profit the pool pays. `profit` is positive; a loss is
-/// never haircut.
-pub fn apply_haircut(profit: i128, haircut: u128) -> Result<i128> {
-    let profit: u128 = profit.try_into().map_err(|_| PerpError::MathOverflow)?;
-    profit
+/// `claim * haircut / HAIRCUT_PRECISION`, rounded down: the part of a closing
+/// position's net claim (`max(0, profit_and_loss - funding)`) that the pool
+/// pays. `claim` is zero or positive; a net charge owed to the pool is never
+/// haircut.
+pub fn apply_haircut(claim: i128, haircut: u128) -> Result<i128> {
+    let claim: u128 = claim.try_into().map_err(|_| PerpError::MathOverflow)?;
+    claim
         .checked_mul(haircut)
         .ok_or(PerpError::MathOverflow)?
         .checked_div(HAIRCUT_PRECISION)
