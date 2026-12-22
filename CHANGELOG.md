@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on 1.100.
 - No example changes: the Anchor v1, Anchor v2 and Quasar examples, the root workspace and the
   Kani proof crates build, lint and pass their tests on 1.100.1 unchanged.
+- Cargo 1.100's new `unused_dependencies` warning reports `spl-token` and
+  `spl-associated-token-account` as unused in the Anchor v2 options, perpetual futures and prop
+  AMM programs. It is a warning, so CI still passes.
 
 ## [2026-12-22] - Quasar examples move to Quasar 0.2.0
 
