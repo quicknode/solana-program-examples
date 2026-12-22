@@ -340,14 +340,40 @@ fn rent_id() -> Pubkey {
         .unwrap()
 }
 
-/// Initialize the router with `USDC_MINT` as its USDC.
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for the router program.
+fn router_program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[router_id().as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Initialize the router with `USDC_MINT` as its USDC. `AUTHORITY` deployed
+/// the router, so it is the router's upgrade authority and the only wallet
+/// that can create the router config. This installs the router's
+/// `ProgramData` account naming it, as a real deploy by that wallet would:
+/// a 4-byte tag, an 8-byte slot, a 1-byte "has authority" flag, then the
+/// authority's address.
 fn initialize_router(test: &mut Test) {
+    let mut program_data = vec![3, 0, 0, 0];
+    program_data.extend_from_slice(&0u64.to_le_bytes());
+    program_data.push(1);
+    program_data.extend_from_slice(AUTHORITY.as_ref());
+    test.set_account(Account::new(
+        router_program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        program_data,
+    ));
     test.send(Instruction {
         program_id: router_id(),
         accounts: vec![
             AccountMeta::new(AUTHORITY, true),
             AccountMeta::new_readonly(USDC_MINT, false),
             AccountMeta::new(router_config_pda(), false),
+            AccountMeta::new_readonly(router_program_data_address(), false),
             AccountMeta::new_readonly(rent_id(), false),
             AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
             AccountMeta::new_readonly(system_program::ID, false),

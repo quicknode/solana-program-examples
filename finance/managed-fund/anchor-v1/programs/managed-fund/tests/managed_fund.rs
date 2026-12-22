@@ -196,6 +196,28 @@ impl TestContext {
     }
 }
 
+/// The `ProgramData` account the loader keeps for a program.
+fn program_data_address(program_id: &Pubkey) -> Pubkey {
+    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Pubkey::find_program_address(&[program_id.as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Pubkey, upgrade_authority: &Pubkey) {
+    let program_data = program_data_address(program_id);
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
 /// Mints, router (config + rates + treasury), Pyth feeds, a registry with TSLAx
 /// and NVDAx approved, and all derived PDAs. Does not create the fund.
 fn setup_full() -> TestContext {
@@ -232,7 +254,10 @@ fn setup_with_tsla_decimals(tsla_decimals: u8) -> TestContext {
         unix_timestamp: PUBLISH_TIME,
     });
 
+    // `payer` deployed the router, so it is the router's upgrade authority
+    // and the only wallet that can create the router config.
     let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &router_program_id, &payer.pubkey());
     let manager = create_wallet(&mut svm, 10_000_000_000).unwrap();
 
     let usdc_mint = create_token_mint(&mut svm, &payer, USDC_DECIMALS, None, None).unwrap();
@@ -297,6 +322,7 @@ fn setup_with_tsla_decimals(tsla_decimals: u8) -> TestContext {
             authority: payer.pubkey(),
             usdc_mint,
             router_config: router_config_pda,
+            program_data: program_data_address(&router_program_id),
             token_program: token_program_id(),
             system_program: system_program::id(),
         }
@@ -940,6 +966,78 @@ fn fund_user(ctx: &mut TestContext, usdc_amount: u64) -> Keypair {
 }
 
 // ----------------------------------------------------------------------------
+
+/// Maria deployed the mock router, so she is its upgrade authority. Before
+/// she has created the router config, Mallory calls `initialize_router`. The
+/// config can only be created once and its authority sets the rate every swap
+/// trades at, so if the first caller could create it Mallory would set the
+/// rates for good. Only the upgrade authority may create it.
+#[test]
+fn test_only_the_upgrade_authority_can_create_the_router() {
+    let router_program_id = mock_swap_router::id();
+    let mut svm = LiteSVM::new();
+    let router_bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/deploy/mock_swap_router.so"
+    ))
+    .expect("mock_swap_router.so not found - run `anchor build` first");
+    svm.add_program(router_program_id, &router_bytes).unwrap();
+
+    let maria = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &router_program_id, &maria.pubkey());
+    let usdc_mint = create_token_mint(&mut svm, &maria, USDC_DECIMALS, None, None).unwrap();
+    let (router_config_pda, _) =
+        Pubkey::find_program_address(&[b"router_config"], &router_program_id);
+
+    let initialize_router_instruction = |authority: &Keypair| {
+        Instruction::new_with_bytes(
+            router_program_id,
+            &mock_swap_router::instruction::InitializeRouter { usdc_mint }.data(),
+            mock_swap_router::accounts::InitializeRouterAccountConstraints {
+                authority: authority.pubkey(),
+                usdc_mint,
+                router_config: router_config_pda,
+                program_data: program_data_address(&router_program_id),
+                token_program: token_program_id(),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        )
+    };
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_router_instruction(&mallory)],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    assert_router_error(
+        result,
+        RouterError::NotUpgradeAuthority,
+        "Mallory is not the router's upgrade authority",
+    );
+    assert!(
+        svm.get_account(&router_config_pda).is_none(),
+        "Mallory created the router config"
+    );
+
+    // Maria creates the router config and is recorded as its authority. The
+    // authority's address follows the 8-byte discriminator.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![initialize_router_instruction(&maria)],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .expect("the upgrade authority creates the router config");
+    let router_config = svm
+        .get_account(&router_config_pda)
+        .expect("router config exists");
+    assert_eq!(&router_config.data[8..40], maria.pubkey().as_ref());
+}
 
 #[test]
 fn test_initialize_and_add_assets() {

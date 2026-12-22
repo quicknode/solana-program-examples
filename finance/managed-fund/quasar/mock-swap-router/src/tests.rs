@@ -5,6 +5,7 @@
 use {
     crate::{
         cpi::{InitializeRouterInstruction, SetRateInstruction, SwapUsdcForAssetInstruction},
+        errors::RouterError,
         state::{AssetRate, RouterConfig, TreasuryPda},
     },
     quasar_test::prelude::*,
@@ -19,6 +20,72 @@ const USDC_MINT: Pubkey = Pubkey::new_from_array([2; 32]);
 const ASSET_MINT: Pubkey = Pubkey::new_from_array([3; 32]);
 const CALLER_USDC: Pubkey = Pubkey::new_from_array([4; 32]);
 const CALLER_ASSET: Pubkey = Pubkey::new_from_array([5; 32]);
+
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// Maria (`AUTHORITY`) deployed the router, so she is its upgrade authority.
+/// Before she has created the router config, Mallory calls
+/// `initialize_router`. The config can only be created once and its authority
+/// sets the rate every swap trades at, so if the first caller could create it
+/// Mallory would set the rates for good. Only the upgrade authority may
+/// create it.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_the_router(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([99; 32]);
+    let router_config = test.derive_pda(RouterConfig::seeds());
+
+    test.add(Wallet::new().at(AUTHORITY));
+    test.add(Wallet::new().at(MALLORY));
+    test.add(Mint::new(AUTHORITY).at(USDC_MINT).decimals(DECIMALS));
+    add_program_data(test, AUTHORITY);
+
+    test.send(InitializeRouterInstruction {
+        authority: MALLORY,
+        usdc_mint: USDC_MINT,
+        program_data: program_data_address(),
+    })
+    .fails_with(RouterError::NotUpgradeAuthority);
+    assert!(
+        test.account(router_config).is_none(),
+        "Mallory created the router config"
+    );
+
+    // Maria creates the router config and is recorded as its authority.
+    test.send(InitializeRouterInstruction {
+        authority: AUTHORITY,
+        usdc_mint: USDC_MINT,
+        program_data: program_data_address(),
+    })
+    .succeeds();
+    assert_eq!(
+        test.read::<RouterConfig>(router_config).authority,
+        AUTHORITY
+    );
+}
 
 #[quasar_test]
 fn initialize_and_swap_usdc_for_asset(test: &mut Test) {
@@ -41,10 +108,14 @@ fn initialize_and_swap_usdc_for_asset(test: &mut Test) {
             .amount(USDC_IN),
     );
     test.add(TokenAccount::new(ASSET_MINT, AUTHORITY).at(CALLER_ASSET));
+    // `AUTHORITY` deployed the router, so it is the upgrade authority and the
+    // only wallet that can create the router config.
+    add_program_data(test, AUTHORITY);
 
     test.send(InitializeRouterInstruction {
         authority: AUTHORITY,
         usdc_mint: USDC_MINT,
+        program_data: program_data_address(),
     })
     .succeeds();
     test.send(SetRateInstruction {
