@@ -18,7 +18,16 @@ A market pays out parimutuel-style: there is no fixed odds and no house taking
 the other side of your bet. Everyone's stake goes into one pool, and when the
 result is known the winners divide the pool.
 
-- The **admin** (whoever ran `initialize_config`) creates an event as a draft
+- Only the program's upgrade authority can run `initialize_config`, which
+  creates the config and records the signer as the admin. Its accounts are
+  `admin`, `token_mint`, `config`, `program_data`, `rent`, `token_program` and
+  `system_program`. `program_data` is the program's `ProgramData` account, where
+  the loader stores the upgrade authority; the handler fails with
+  `NotUpgradeAuthority` unless the signer is that wallet. That wallet already
+  controls the program's code, so this trusts nobody new. If anyone could call
+  it, the first caller would become the admin and fix the stake token and the
+  fee recipient for good.
+- The **admin** creates an event as a draft
   with `initialize_event`, fixing when betting closes, then lists each possible
   result with `add_outcome`, and opens it with `open_betting`, which needs at
   least two outcomes. Outcomes can only be added to a draft and nobody can bet on
@@ -83,6 +92,7 @@ admin's state for the whole deployment.
   fee, and `default_fee_bps` is the fee each new event copies at creation. The
   config is the admin's long-lived state and stays open for the life of the
   deployment; no handler closes it.
+  Only the program's upgrade authority can create it.
 - **Event**, PDA `["event", event_id]`. One market. Holds the running
   `total_pool`, the status (Draft, Open, Settled, Cancelled), the
   `betting_closes_at` timestamp and a fee snapshot both fixed at creation, and the
@@ -163,6 +173,11 @@ authorization of every admin handler
 (`settle_and_cancel_reject_a_non_admin_signer` covers settling and cancelling),
 that the outcome list locks when betting opens, the two-outcome minimum, both
 edges of the betting close time, and that a close time in the past is refused.
+
+`only_the_upgrade_authority_can_create_the_config` checks that Mallory, who is
+not the program's upgrade authority, is refused by `initialize_config` with
+`NotUpgradeAuthority`, and that Maria, who is, then creates the config and is
+recorded as the admin.
 
 `close_event_pays_dust_to_fee_recipient_and_returns_rent` runs a settlement
 whose fee (1% of 250, rounded up to 3) and payouts do not divide evenly, closes

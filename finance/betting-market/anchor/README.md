@@ -34,6 +34,7 @@ cancelling), and closing a finished event's accounts once every bet has been pai
   accepts, the `fee_recipient`, and the `default_fee_bps` each new event copies at creation. The
   config is the admin's long-lived state and stays open for the life of the deployment; no handler
   closes it.
+  Only the program's upgrade authority can create it.
 - **Event** (`seeds = [b"event", event_id]`) - one betting market. Tracks `total_pool`, `status`
   (`Draft` / `Open` / `Settled` / `Cancelled`), `betting_closes_at`, and - once settled - the
   `winning_outcome_index`, `winning_pool`, and `distributable_losing_pool` that the payout formula
@@ -103,8 +104,13 @@ to the fee recipient once every bet is closed.
 
 ### Instruction handlers
 
-- `initialize_config` - anyone (the signer becomes admin). One-time setup: sets admin, stake
-  token, default fee, fee recipient.
+- `initialize_config` - the program's upgrade authority (the signer becomes admin). One-time
+  setup: sets admin, stake token, default fee, fee recipient. Its accounts are `admin`,
+  `token_mint`, `config`, `program_data`, `token_program` and `system_program`. `program_data` is
+  the program's `ProgramData` account, where the loader stores the upgrade authority; the handler
+  fails with `NotUpgradeAuthority` unless the signer is that wallet. That wallet already controls
+  the program's code, so this trusts nobody new. If anyone could call it, the first caller would
+  become the admin and fix the stake token and the fee recipient for good.
 - `initialize_event` - admin. Creates a market as a `Draft`, fixes its `betting_closes_at` (which
   must be in the future), and creates its vault. The vault's address comes from the event id
   and the mint alone, so anyone can create it first; the handler uses `init_if_needed`, so the
@@ -195,6 +201,10 @@ checks that the vault's one minor unit of dust reaches the fee recipient, that e
 is gone, and that each rent returns to the admin. `test_close_event_refused_while_a_bet_is_open`,
 `test_close_event_refused_while_event_is_open` and `test_only_admin_can_close_outcomes_and_event`
 check the three refusals, and `test_cancel_and_refund` closes a cancelled event after its refunds.
+
+`test_only_the_upgrade_authority_can_create_the_config` checks that Mallory, who is not the
+program's upgrade authority, is refused by `initialize_config` with `NotUpgradeAuthority`, and that
+Maria, who is, then creates the config and is recorded as the admin.
 
 ```sh
 anchor test

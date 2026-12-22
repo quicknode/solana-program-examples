@@ -41,20 +41,89 @@ const START_TIME: i64 = 1_750_000_000;
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 const BETTING_CLOSES_AT: i64 = START_TIME + 7 * SECONDS_PER_DAY;
 
-/// Set the clock to `START_TIME`, register the admin, the stake mint, and the
-/// fee recipient's token account, then initialize the config.
-fn base_world(test: &mut Test) {
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// Set the clock to `START_TIME` and register the admin, the stake mint, and
+/// the fee recipient's token account. `ADMIN` deployed the program, so it is
+/// the upgrade authority and the only wallet that can create the config.
+fn world_without_config(test: &mut Test) {
     test.warp_to_timestamp(START_TIME);
     test.add(Wallet::new().at(ADMIN));
+    add_program_data(test, ADMIN);
     test.add(Mint::new(ADMIN).at(TOKEN_MINT).decimals(DECIMALS));
     test.add(TokenAccount::new(TOKEN_MINT, FEE_RECIPIENT).at(FEE_RECIPIENT_TOKEN));
+}
+
+/// Everything in `world_without_config`, then initialize the config.
+fn base_world(test: &mut Test) {
+    world_without_config(test);
     test.send(InitializeConfigInstruction {
         admin: ADMIN,
         token_mint: TOKEN_MINT,
+        program_data: program_data_address(),
         default_fee_bps: FEE_BPS,
         fee_recipient: FEE_RECIPIENT,
     })
     .succeeds();
+}
+
+/// Maria (`ADMIN`) deployed the program, so she is its upgrade authority.
+/// Before she has created the config, Mallory (`ATTACKER`) calls
+/// `initialize_config` with herself as the signer and as the fee recipient.
+/// The config can only be created once and its admin alone settles every
+/// event, so if the first caller could create it Mallory would choose the
+/// winning outcome of every event for good. Only the upgrade authority may
+/// create it.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_the_config(test: &mut Test) {
+    world_without_config(test);
+    test.add(Wallet::new().at(ATTACKER));
+    let config = test.derive_pda(Config::seeds());
+
+    test.send(InitializeConfigInstruction {
+        admin: ATTACKER,
+        token_mint: TOKEN_MINT,
+        program_data: program_data_address(),
+        default_fee_bps: FEE_BPS,
+        fee_recipient: ATTACKER,
+    })
+    .fails_with(BettingError::NotUpgradeAuthority);
+    assert!(test.account(config).is_none(), "Mallory created the config");
+
+    // Maria creates the config and is recorded as the admin.
+    test.send(InitializeConfigInstruction {
+        admin: ADMIN,
+        token_mint: TOKEN_MINT,
+        program_data: program_data_address(),
+        default_fee_bps: FEE_BPS,
+        fee_recipient: FEE_RECIPIENT,
+    })
+    .succeeds();
+    assert_eq!(test.read::<Config>(config).admin, ADMIN);
 }
 
 #[quasar_test]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- `initialize_config` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`). Before, anyone could call it, and the first wallet to call after deployment became the admin for good: Mallory could call it before the deployer, Maria, and then choose the winning outcome of every event. The handler reads the upgrade authority from the program's `ProgramData` account and requires it to be the signer. That wallet already controls the program's code, so this trusts nobody new. Tested by `test_only_the_upgrade_authority_can_create_the_config`. Breaking for clients: the instruction takes one new account, `program_data`, after `config`.
+
 ## 2026-12-18
 
 - `claim_refund` and `claim_winnings` take the `config` account and require `token_mint` to be the config's betting token, as every other instruction does. Before, they accepted any token and paid from the event's token account for it. A bettor who funded that account themselves could close their bet with a payout in another token, leaving their real stake in the vault for the fee recipient to collect at `close_event`. Tested by `test_claims_refuse_a_token_that_is_not_the_betting_token`. Breaking for clients: both instructions take one new account, `config`.

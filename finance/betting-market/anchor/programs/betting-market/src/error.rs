@@ -49,4 +49,8 @@ pub enum BettingError {
     // staked, and a transfer fee would leave its vault holding less than that.
     #[msg("Tokens with a transfer fee are not supported")]
     TransferFeeNotSupported,
+    // Returned by `initialize_config` when the signer is not the program's
+    // upgrade authority.
+    #[msg("Only the program's upgrade authority can create the config")]
+    NotUpgradeAuthority,
 }
