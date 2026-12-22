@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The instructions, discriminators (0 to 5), account order,
   instruction data bytes, seeds, error codes 6000 to 6012, and the `Fundraiser` and
   `Contribution` layouts are unchanged (no strings, so no length prefixes moved). The arguments

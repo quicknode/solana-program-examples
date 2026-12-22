@@ -1,7 +1,7 @@
 # Migrating a Quasar example from 0.1.0 to 0.2.0
 
 The Quasar examples moved from the `0.1.0-release` branch (rev `be60fca`) to the
-`0.2.0-release` branch (rev `5d6adbb`). 0.2.0 is a rewrite of Quasar ("typed core"), so
+`0.2.0-release` branch (rev `1515a67`). 0.2.0 is a rewrite of Quasar ("typed core"), so
 most programs and every test change. Neither version is on crates.io: both are pinned by
 git rev.
 
@@ -11,11 +11,11 @@ fails on 4.x. Its IDL build also links with `-L dependency=<dir>/deps`, which Ru
 new build-dir layout no longer creates. 0.2.0 builds with platform tools v1.57 and
 `--arch v3`, and builds the IDL with `cargo test`.
 
-Toolchain: Solana CLI 4.3.2, Rust 1.100.1 (at least 1.98.1, for the Agave 4.4 crates
-under Mollusk), and `quasar-cli` from the same rev:
+Toolchain: Solana CLI 4.3.2, Rust 1.99.1 or newer (the Agave 4.5 crates under Mollusk need
+at least 1.99.1; 1.100 works too), and `quasar-cli` from the same rev:
 
 ```bash
-cargo install --git https://github.com/blueshift-gg/quasar --rev 5d6adbb quasar-cli --locked
+cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-cli --locked
 ```
 
 Upstream references at that rev: `README.md`, `ARCHITECTURE.md`, `examples/` (vault,
@@ -26,6 +26,12 @@ notes), `spl/src/token.rs`, `lang/src/cpi.rs`, `test/src/lib.rs`.
 ## Project files
 
 ### `Cargo.toml`
+
+Seed a new crate's `Cargo.lock` from upstream's at the same rev, then let cargo trim it:
+`git show 1515a67:Cargo.lock > Cargo.lock && cargo metadata --format-version 1 >/dev/null`
+from a clone of Quasar. A fresh resolve (`cargo generate-lockfile` or `cargo update`) can
+pick a `solana-system-interface` built on another `solana-instruction` than Mollusk's, and
+the test build then fails in `solana-loader-v3-interface` with E0308.
 
 ```toml
 [package]
@@ -41,14 +47,14 @@ no-entrypoint = []
 debug = ["quasar-lang/debug"]
 
 [dependencies]
-quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # only if the program uses SPL Token:
-quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # only if the program uses Metaplex:
-quasar-metadata = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-metadata = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 
 [dev-dependencies]
-quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 ```
 
 - Remove the `zeropod = "=0.3.3"` pin and its comment: 0.2.0 uses zeropod 0.4.
@@ -58,8 +64,11 @@ quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" 
   - token state: `spl-token-interface = "=2.0.0"`, `solana-program-pack = "=3.1.0"`,
     `solana-program-option = "=3.0.0"`
   - Token-2022 and the Associated Token Account program ELFs:
-    `mollusk-svm-programs-token = "0.16.2"` (`token2022::ELF`, `associated_token::ELF`)
-- Delete `Cargo.lock` and run `cargo generate-lockfile`. Commit the new lockfile.
+    `mollusk-svm-programs-token = "=0.17.1-agave-4.5.0-rc.1"` (`token2022::ELF`,
+    `associated_token::ELF`). Pin it exactly: crates.io also has a plain 0.17.1, which
+    cargo would otherwise prefer.
+- Replace `Cargo.lock` with one seeded from upstream's (above), not a fresh
+  `cargo generate-lockfile`, and commit it.
 
 ### `Quasar.toml`
 
@@ -255,8 +264,12 @@ Cpi::new(
 - An `init` field always loads as a `Signer`, even with `idempotent`, and the IDL and
   generated client mark it signer: a client must sign for a token account even when it
   already exists. Note this in the CHANGELOG as a client-visible change.
-- A custom sysvar: implement the public `SysvarData` trait on a `#[derive(ZeroPod)]
-  #[zeropod(crate = quasar_lang::zeropod)]` struct with a `const ID`. No `unsafe` needed.
+- Sysvars: every Solana sysvar is built in, in `quasar_lang::sysvar` (`Clock`, `Rent`,
+  `EpochSchedule`, `EpochRewards`, `LastRestartSlot`, `SlotHashes`, `StakeHistory`,
+  `Instructions`), as a `Sysvar<..>` account or through `get()` (for fixed-size sysvars,
+  from the `FixedSysvar` trait in the prelude). `SysvarData` is sealed, so
+  a program cannot define its own sysvar type. (At rev `5d6adbb`, before the built-ins,
+  some ports here defined `LastRestartSlot` themselves; rev `1515a67` replaced those.)
 - Constraints can read instruction data through `#[data(T)]`, so seeds and addresses can
   use instruction arguments.
 - `quasar-metadata`: `init_metadata` and `init_master_edition` take the `UncheckedAccount`

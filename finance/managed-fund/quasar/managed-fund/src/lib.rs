@@ -5,7 +5,6 @@ use quasar_lang::prelude::*;
 mod basket;
 pub mod errors;
 pub mod instructions;
-pub mod last_restart;
 pub mod oracle;
 mod router;
 pub mod state;

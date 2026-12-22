@@ -2,10 +2,10 @@
 
 ## 2026-12-18
 
-Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds
+Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds
 SBPFv3 with Solana CLI 4.x and Rust 1.100. The instructions, discriminators
 (0 to 5), account order, instruction data bytes, seeds, `Market` layout and
-the program's own error codes (0 to 15) are unchanged. The arguments are now
+the program's own error codes (0 to 16) are unchanged. The arguments are now
 instruction-data structs: `InitializeMarketArgs`, `InventoryArgs` (deposit and
 withdraw), `SetQuoteArgs` and `SwapArgs`.
 
@@ -21,8 +21,10 @@ withdraw), `SetQuoteArgs` and `SwapArgs`.
   creates both vaults at their PDAs with `system::create`. The vaults are no
   longer `init(idempotent)`: the market's own `init` already fails on a second
   `initialize_market`, so a vault that already exists cannot be reached.
-- `LastRestartSlot` implements Quasar's `SysvarData` (a `ZeroPod` layout and
-  the sysvar's address) instead of a hand-written syscall wrapper.
+- The program reads Quasar's built-in `quasar_lang::sysvar::LastRestartSlot`,
+  and `src/last_restart.rs`, which declared the sysvar's layout by hand, is
+  gone. Quasar 0.2.0 seals `SysvarData`, so a program can no longer declare
+  a sysvar of its own.
 - Framework error codes a client sees changed: an imposter operator is now
   `Error::HasOne` (3004, was `HasOneMismatch`, 3005), and a swap against a
   closed market fails with `Error::DataLength` (3002, was the runtime's
@@ -30,7 +32,9 @@ withdraw), `SetQuoteArgs` and `SwapArgs`.
   owner.
 - Tests moved from `src/tests.rs` to `tests/prop_amm.rs` on the 0.2.0
   `quasar-test` harness (Mollusk), with token state packed through
-  `spl-token-interface`. All 31 tests kept.
+  `spl-token-interface`. All 31 tests kept, and
+  `only_the_upgrade_authority_can_create_a_market` added with the
+  `ProgramData` check below.
 
 ## Unreleased, 2026-12-22
 

@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The `go_to_park` instruction, its discriminator (0), its account
   and the logged messages are unchanged.
 - Wire format: instruction data has one size in Quasar 0.2, so the name is now an

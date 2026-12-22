@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The `initialize` and `update` instructions, their
   discriminators (0 and 1), their accounts, the `MessageAccount` discriminator (1) and the
   authority check on `update` are unchanged. The account's length still follows the message, and

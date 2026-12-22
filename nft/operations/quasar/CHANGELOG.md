@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The three instructions, their discriminators (0, 1 and 2), their
   accounts, the `authority` and `collection` seeds, the `Collection` layout and the logged
   messages are unchanged.

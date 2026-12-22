@@ -3,7 +3,7 @@ use quasar_lang::prelude::*;
 /// How many times one token has been transferred. Each mint that uses this
 /// hook has its own counter, so any number of tokens can share one deployed
 /// copy of the program.
-#[account(discriminator = 1, set_inner)]
+#[account(discriminator = 1)]
 #[seeds(b"counter", mint: Address)]
 pub struct Counter {
     /// A `u64` cannot fill up in practice. A count that could would make the

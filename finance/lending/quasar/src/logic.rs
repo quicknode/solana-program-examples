@@ -7,7 +7,6 @@ use quasar_lang::prelude::*;
 use crate::{
     constants::{FIXED_POINT_SCALE, MAX_PRICE_STALENESS_SLOTS},
     error::LendingError,
-    last_restart::LastRestartSlot,
     math::{accrue_factor, current_debt, mul_div_ceil, price_mantissa_to_scaled},
     state::{Obligation, PriceFeed, Reserve, snapshot},
 };

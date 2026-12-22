@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`) and their accounts are unchanged.
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`) and their accounts are unchanged.
 - Both instructions read their `amount: u64` argument from an `Amount` instruction-data struct. The bytes on the wire are the same: the discriminator, then the amount as a little-endian `u64`.
 - The `mint_to` and `transfer_checked` calls are built with `quasar_lang::cpi::Cpi`.
 - The Token-2022 program account is `Program<Token2022>` from `quasar-spl`, which replaces the crate's own `Token2022Program` marker type. The program ID is the same.

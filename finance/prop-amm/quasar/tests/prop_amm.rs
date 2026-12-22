@@ -7,7 +7,7 @@ use {
         Address, ProgramError,
         client::{AccountMeta, Instruction},
         error::Error,
-        sysvar::{Clock, Rent, SysvarData},
+        sysvar::{Clock, LastRestartSlot, Rent, SysvarData},
         wrapper::ProgramId,
     },
     quasar_prop_amm::{
@@ -59,8 +59,6 @@ const WALLET_LAMPORTS: u64 = 10_000_000_000;
 const SYSTEM: Address = Address::new_from_array([0; 32]);
 const SYSVAR_OWNER: Address =
     Address::from_str_const("Sysvar1111111111111111111111111111111111111");
-const LAST_RESTART_SLOT_ID: Address =
-    Address::from_str_const("SysvarLastRestartS1ot1111111111111111111111");
 
 // Deterministic addresses.
 const OPERATOR: Address = Address::new_from_array([1; 32]);
@@ -249,7 +247,7 @@ fn make_price_stale(test: &mut Test) {
 /// publisher posts again. The sysvar's whole data is one little-endian u64.
 fn set_last_restart_slot(test: &mut Test, slot: u64) {
     test.set(
-        LAST_RESTART_SLOT_ID,
+        LastRestartSlot::ID,
         SYSVAR_OWNER,
         1_169_280,
         slot.to_le_bytes().to_vec(),
@@ -260,7 +258,40 @@ fn market_address() -> Address {
     Address::find_program_address(&[b"market", BASE_MINT.as_ref(), QUOTE_MINT.as_ref()], &ID).0
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
+/// `OPERATOR` deployed the program, so it is the upgrade authority and the
+/// only wallet that can create a market.
 fn init_market(test: &mut Test, spread_bps: u16) -> Outcome {
+    add_program_data(test, OPERATOR);
+    init_market_as(test, OPERATOR, spread_bps)
+}
+
+fn init_market_as(test: &mut Test, operator: Address, spread_bps: u16) -> Outcome {
     let market = market_address();
     let base_vault = Address::find_program_address(&[b"base_vault", market.as_ref()], &ID).0;
     let quote_vault = Address::find_program_address(&[b"quote_vault", market.as_ref()], &ID).0;
@@ -268,7 +299,8 @@ fn init_market(test: &mut Test, spread_bps: u16) -> Outcome {
         add_empty(test, key);
     }
     let accounts = (
-        OPERATOR,
+        operator,
+        program_data_address(),
         market,
         BASE_MINT,
         QUOTE_MINT,
@@ -1335,6 +1367,37 @@ fn swap_rejects_insufficient_inventory() {
         0,
     )
     .fails(ProgramError::Custom(error::INSUFFICIENT_INVENTORY));
+}
+
+/// Maria (`OPERATOR`) deployed the program, so she is its upgrade authority.
+/// Before she has created the NVDAx/USDC market, Mallory calls
+/// `initialize_market` for the pair with a 99.99% spread. There is one market
+/// per pair and its creator becomes the operator, so if the first caller
+/// could create it Mallory would hold the pair's only market for as long as
+/// she liked. Only the upgrade authority may create a market.
+#[test]
+fn only_the_upgrade_authority_can_create_a_market() {
+    let test = &mut new_test();
+    add_wallet(test, OPERATOR);
+    add_wallet(test, MALLORY);
+    add_mint(test, BASE_MINT, NVDAX_DECIMALS);
+    add_mint(test, QUOTE_MINT, USDC_DECIMALS);
+    set_feed(test, dollars(165), 0);
+    set_clock(test);
+    add_program_data(test, OPERATOR);
+    let market = market_address();
+
+    init_market_as(test, MALLORY, 9_999).fails(ProgramError::Custom(error::NOT_UPGRADE_AUTHORITY));
+    assert!(
+        test.lamports(&market) == 0 && test.data(&market).is_empty(),
+        "Mallory created the market"
+    );
+
+    // Maria creates the market and is recorded as its operator.
+    init_market_as(test, OPERATOR, SPREAD_BPS).succeeds();
+    let state = test.read::<Market>(&market);
+    assert_eq!(state.operator, OPERATOR);
+    assert_eq!(state.spread_bps, SPREAD_BPS);
 }
 
 #[test]

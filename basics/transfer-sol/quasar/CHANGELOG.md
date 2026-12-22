@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (0 and 1), their
   accounts, the `amount: u64` argument and the error codes (`PayerNotOwnedByProgram` 6000,
   `InsufficientFunds` 6001, `AmountOverflow` 6002) are unchanged.

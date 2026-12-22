@@ -6,12 +6,27 @@ use {
         state::Pool,
         token_calls::{MINT_LEN, TOKEN_ACCOUNT_LEN, initialize_account3, initialize_mint2},
     },
-    quasar_lang::{prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
+    quasar_lang::{pda::Seeds, prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
     quasar_spl::prelude::*,
 };
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
 #[derive(Accounts)]
 pub struct InitializePool {
+    /// Pays the rent, becomes the pool's authority, and must be the
+    /// program's upgrade authority.
     #[account(mut)]
     pub authority: Signer,
     #[account(init(payer = authority), seeds(collateral_mint, oracle_feed))]
@@ -30,6 +45,10 @@ pub struct InitializePool {
     /// the handler at its PDA for the same reason as `lp_mint`.
     #[account(mut, seeds(pool))]
     pub custody_vault: Pda<UncheckedAccount, VaultPda>,
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    pub program_data: UncheckedAccount,
     pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
     pub clock: Sysvar<Clock>,
@@ -52,6 +71,31 @@ pub fn handle_initialize_pool(
     insurance_fee_bps: u16,
     profit_warmup_slots: u64,
 ) -> Result<()> {
+    // A pool's address comes from its collateral token and oracle feed, so
+    // there is one pool per pair, and its fees, margins and authority are
+    // fixed when it is created. Only the wallet that can upgrade the program
+    // may create a pool: that wallet already controls the program's code, so
+    // this trusts nobody new. Without this check the first wallet to call
+    // would choose those parameters for the pair.
+    let (program_data_pda, _) =
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    if accounts.program_data.address() != &program_data_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let program_data = accounts.program_data.data();
+    let authority_address = accounts.authority.address();
+    if program_data.len() < UPGRADE_AUTHORITY_END
+        || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
+        || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
+        || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
+            != authority_address.as_ref()
+    {
+        return Err(err(error::NOT_UPGRADE_AUTHORITY));
+    }
+
     let denominator = BASIS_POINTS_DENOMINATOR as u16;
     // The rate never changes after this, so bounding it here bounds it for the
     // life of the pool.
@@ -129,6 +173,7 @@ pub fn handle_initialize_pool(
         short_size: 0,
         long_size_scaled: 0,
         short_size_scaled: 0,
+        net_entry_funding: 0,
         cumulative_funding: 0,
         last_funding_timestamp: unix_timestamp,
         average_price: initial_price,

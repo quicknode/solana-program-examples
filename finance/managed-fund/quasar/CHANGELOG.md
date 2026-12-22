@@ -25,7 +25,7 @@
 
 ### Changed
 
-- Ported both programs to Quasar 0.2.0 (rev `5d6adbb`). Instructions,
+- Ported both programs to Quasar 0.2.0 (rev `1515a67`). Instructions,
   discriminators, account order, account layouts, seeds, custom error codes
   and program IDs are unchanged, and each instruction's data has the same
   bytes. The tests moved to `managed-fund/tests/managed_fund.rs` and
@@ -52,8 +52,10 @@
 - Mints and token accounts are declared as `InterfaceAccount`s: the 0.2.0 IDL
   cannot describe the classic layout's `COption` fields. `Program<Token>`
   still limits every call to classic SPL Token.
-- The `LastRestartSlot` sysvar is declared with quasar-lang's `SysvarData`, so
-  the program no longer depends on `solana-address`, `solana-program-error`
+- The program reads quasar-lang's built-in `LastRestartSlot` sysvar and no
+  longer declares its own (`src/last_restart.rs` is gone): Quasar seals
+  `SysvarData`, so a program cannot implement it for its own type. The
+  program no longer depends on `solana-address`, `solana-program-error`
   or `solana-define-syscall`, and the oracle reads accounts without `unsafe`.
 
 ### Fixed

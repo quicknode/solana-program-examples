@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (0 and 1), their
   accounts and the Bubblegum and Account Compression calls are unchanged.
 - Wire format: `mint`'s `uri` is a `MintArgs` struct holding an `ArrayString<256>`. Instruction

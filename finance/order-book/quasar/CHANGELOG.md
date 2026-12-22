@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with Solana CLI
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with Solana CLI
   4.x and Rust 1.100. Instructions, discriminators, account order, account layouts, seeds, error codes and
   the program ID are unchanged; each instruction's arguments are now an instruction-data struct
   (`InitializeMarketArgs`, `PlaceOrderArgs`) with the same bytes on the wire.

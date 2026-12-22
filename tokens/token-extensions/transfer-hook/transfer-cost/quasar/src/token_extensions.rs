@@ -41,21 +41,21 @@ fn find_extension(account_data: &[u8], wanted_type: u16) -> Option<&[u8]> {
 }
 
 /// Fail unless the Token Extensions Program is moving tokens out of or into
-/// `token_account` right now.
+/// the token account whose data is `token_account_data` right now.
 ///
 /// Anyone can send this program a transfer hook instruction. Without this
 /// check a direct call would charge the owner for a transfer that never
 /// happened.
-pub fn check_is_transferring(token_account: &AccountView) -> Result<(), ProgramError> {
-    let account_data = token_account.try_borrow()?;
-    let is_transferring = find_extension(&account_data, TRANSFER_HOOK_ACCOUNT_EXTENSION)
+pub fn check_is_transferring(token_account_data: &[u8]) -> Result<()> {
+    let is_transferring = find_extension(token_account_data, TRANSFER_HOOK_ACCOUNT_EXTENSION)
         .and_then(|extension_data| extension_data.first())
         .is_some_and(|flag| *flag == 1);
     require!(is_transferring, TransferError::IsNotCurrentlyTransferring);
     Ok(())
 }
 
-/// Fail unless the transfer hook of `mint` is this program.
+/// Fail unless the transfer hook of the mint whose data is `mint_data` is
+/// this program.
 ///
 /// The transferring flag on a token account says the Token Extensions
 /// Program is calling a transfer hook, but not which one. The mint names its
@@ -64,9 +64,8 @@ pub fn check_is_transferring(token_account: &AccountView) -> Result<(), ProgramE
 /// this check, the hook program of any other mint could call this one while
 /// its own transfer is running and charge a wallet that never sent this
 /// token.
-pub fn check_mint_uses_this_hook(mint: &AccountView) -> Result<(), ProgramError> {
-    let account_data = mint.try_borrow()?;
-    let uses_this_hook = find_extension(&account_data, TRANSFER_HOOK_EXTENSION)
+pub fn check_mint_uses_this_hook(mint_data: &[u8]) -> Result<()> {
+    let uses_this_hook = find_extension(mint_data, TRANSFER_HOOK_EXTENSION)
         .and_then(|extension_data| {
             extension_data.get(HOOK_PROGRAM_ADDRESS_START..HOOK_PROGRAM_ADDRESS_END)
         })

@@ -155,10 +155,38 @@ fn market_user_address(market: &Address, owner: &Address) -> Address {
     pda(&[b"market_user", market.as_ref(), owner.as_ref()])
 }
 
-/// Register the authority, both mints, the pre-created order-book account, and
-/// initialize the market. Returns the Market PDA.
-fn init_market(test: &mut Test) -> Address {
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
+/// Register the authority, both mints and the pre-created order-book account:
+/// everything `initialize_market` needs. `AUTHORITY` deployed the program, so
+/// it is the upgrade authority and the only wallet that can create a market.
+fn add_market_prerequisites(test: &mut Test) {
     add_wallet(test, AUTHORITY);
+    add_program_data(test, AUTHORITY);
     add_mint(test, BASE_MINT, 1_000_000_000_000, BASE_DECIMALS);
     add_mint(test, QUOTE_MINT, 1_000_000_000_000, QUOTE_DECIMALS);
     // The ~180 KB order book cannot be created via inner CPI (10 KB cap), so
@@ -170,14 +198,18 @@ fn init_market(test: &mut Test) -> Address {
         5_000_000_000,
         vec![0u8; ORDER_BOOK_ACCOUNT_SIZE],
     );
+}
 
+/// Send `initialize_market` for the test pair, signed by `authority`, with
+/// the test lot sizes and `fee_basis_points`.
+fn send_initialize_market(test: &mut Test, authority: Address, fee_basis_points: u16) -> Outcome {
     let market = market_address();
     let vaults = vaults(market);
     for key in [market, vaults.base, vaults.quote, vaults.fee] {
         add_empty(test, key);
     }
     let accounts = (
-        AUTHORITY,
+        authority,
         market,
         ORDER_BOOK,
         BASE_MINT,
@@ -185,6 +217,7 @@ fn init_market(test: &mut Test) -> Address {
         vaults.base,
         vaults.quote,
         vaults.fee,
+        program_data_address(),
         Rent::ID,
         Token::ID,
         SYSTEM,
@@ -192,16 +225,20 @@ fn init_market(test: &mut Test) -> Address {
     test.run(quasar_order_book::initialize_market::instruction(
         accounts,
         InitializeMarketArgs {
-            fee_basis_points: FEE_BASIS_POINTS,
+            fee_basis_points,
             tick_size: TICK_SIZE,
             base_lot_size: BASE_LOT_SIZE,
             quote_lot_size: QUOTE_LOT_SIZE,
             min_order_size: MIN_ORDER_SIZE,
         },
     ))
-    .succeeds();
+}
 
-    market
+/// Set up the prerequisites and initialize the market. Returns the Market PDA.
+fn init_market(test: &mut Test) -> Address {
+    add_market_prerequisites(test);
+    send_initialize_market(test, AUTHORITY, FEE_BASIS_POINTS).succeeds();
+    market_address()
 }
 
 /// The market's three vaults. They are PDAs of the market, so a client derives
@@ -437,6 +474,32 @@ fn initialize_market_stamps_market_and_order_book() {
     let mut id_bytes = [0u8; 8];
     id_bytes.copy_from_slice(&order_book[next_order_id_offset..next_order_id_offset + 8]);
     assert_eq!(u64::from_le_bytes(id_bytes), 1, "next_order_id starts at 1");
+}
+
+/// The market for a pair of tokens can be created once, and whoever creates
+/// it becomes its authority and fixes its fee. Mallory (`ATTACKER`), who is
+/// not the program's upgrade authority, tries to create the market first with
+/// a 100% taker fee that she would collect. She is refused with
+/// `NotUpgradeAuthority` and nothing is created. Maria (`AUTHORITY`), the
+/// upgrade authority, then creates the market and is recorded as its
+/// authority.
+#[test]
+fn only_the_upgrade_authority_can_create_a_market() {
+    let test = &mut new_test();
+    add_market_prerequisites(test);
+    add_wallet(test, ATTACKER);
+    let market = market_address();
+
+    let mallory_fee_basis_points: u16 = 10_000;
+    send_initialize_market(test, ATTACKER, mallory_fee_basis_points)
+        .fails(OrderBookError::NotUpgradeAuthority);
+    assert!(
+        test.lamports(&market) == 0 && test.data(&market).is_empty(),
+        "Mallory created the market"
+    );
+
+    send_initialize_market(test, AUTHORITY, FEE_BASIS_POINTS).succeeds();
+    assert_eq!(test.read::<Market>(&market).authority, AUTHORITY);
 }
 
 #[test]

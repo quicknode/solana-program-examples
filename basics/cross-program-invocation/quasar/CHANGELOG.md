@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated both programs to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds
+- Migrated both programs to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds
   SBPFv3 with Solana CLI 4.x and Rust 1.100. The instructions, discriminators, accounts, program
   IDs, the lever's `power` PDA seeds and the `PowerStatus` layout (`[disc = 1][is_on: u8]`) are
   unchanged.

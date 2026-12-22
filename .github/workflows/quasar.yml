@@ -301,11 +301,11 @@ jobs:
       - name: Install Quasar CLI
         # Pinned to the 0.2.0-release branch head. The 0.2.0 crates are not
         # on crates.io yet (it hosts 0.0.0 placeholders), so the CLI installs
-        # from git. Keep this rev in lockstep with the `rev = "5d6adbb"` pins
+        # from git. Keep this rev in lockstep with the `rev = "1515a67"` pins
         # in every quasar Cargo.toml. Switch to
         # `cargo install quasar-cli --version 0.2.0 --locked` once the 0.2.0
         # crates are published.
-        run: cargo install --git https://github.com/blueshift-gg/quasar --rev 5d6adbb quasar-cli --locked
+        run: cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-cli --locked
       - name: Build and Test with Stable
         run: |
           source build_and_test.sh

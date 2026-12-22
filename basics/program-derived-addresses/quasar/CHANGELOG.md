@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The instructions, discriminators, accounts, `PageVisits` layout,
   seeds and the `MathOverflow` error code (6000) are unchanged.
 - Tests moved to `tests/program_derived_addresses.rs` on the 0.2.0 `quasar-test` harness

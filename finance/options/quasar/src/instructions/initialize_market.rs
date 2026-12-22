@@ -4,7 +4,7 @@ use {
         errors::OptionsError,
         state::{Market, QuoteVaultPda, UnderlyingVaultPda},
     },
-    quasar_lang::{prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
+    quasar_lang::{pda::Seeds, prelude::*, system, sysvar::RentSource, wrapper::ProgramId},
     quasar_spl::prelude::*,
 };
 
@@ -14,12 +14,27 @@ const TOKEN_ACCOUNT_LEN: usize = 165;
 /// SPL Token's `InitializeAccount3` instruction index.
 const INITIALIZE_ACCOUNT_3: u8 = 18;
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
 // The mints and vaults are `InterfaceAccount`s, not `Account`s: Quasar
 // 0.2.0's IDL build cannot describe the classic layout's `COption` fields, so
 // `Account<Mint>` fails `quasar build`. `Program<Token>` still limits every
 // call to classic SPL Token, which refuses Token-2022 accounts.
 #[derive(Accounts)]
 pub struct InitializeMarketAccountConstraints {
+    /// Pays the rent, becomes the market's admin and must be the program's
+    /// upgrade authority.
     #[account(mut)]
     pub admin: Signer,
     // One venue per pair, so every option on NVDAx settled in USDC shares the
@@ -36,6 +51,10 @@ pub struct InitializeMarketAccountConstraints {
     pub underlying_vault: Pda<UncheckedAccount, UnderlyingVaultPda>,
     #[account(mut, seeds(market))]
     pub quote_vault: Pda<UncheckedAccount, QuoteVaultPda>,
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    pub program_data: UncheckedAccount,
     pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
     pub rent: Sysvar<Rent>,
@@ -46,6 +65,30 @@ pub fn handle_initialize_market(
     accounts: &mut InitializeMarketAccountConstraints,
     fee_bps: u16,
 ) -> Result<()> {
+    // There is one market per pair of tokens, and it can only be created
+    // once. It names the admin, who collects the fees, and fixes the fee
+    // taken from every premium. Only the wallet that can upgrade the program
+    // may create it: that wallet already controls the program's code, so
+    // this trusts nobody new. Without this check the first wallet to call
+    // would choose the admin and the fee for the pair.
+    let (program_data_pda, _) =
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    if accounts.program_data.address() != &program_data_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let program_data = accounts.program_data.data();
+    let admin_address = accounts.admin.address();
+    if program_data.len() < UPGRADE_AUTHORITY_END
+        || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
+        || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
+        || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END] != admin_address.as_ref()
+    {
+        return Err(OptionsError::NotUpgradeAuthority.into());
+    }
+
     // Options on a token settled in the same token are meaningless.
     require!(
         accounts.underlying_mint.address() != accounts.quote_mint.address(),

@@ -2,10 +2,10 @@
 
 ## 2026-12-18
 
-Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds
+Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds
 SBPFv3 with Solana CLI 4.x and Rust 1.100. The instructions, discriminators
 (0 to 7), account order, instruction data bytes, seeds, `Pool` and `Position`
-layouts and the program's own error codes (0 to 23) are unchanged. The
+layouts and the program's own error codes (0 to 24) are unchanged. The
 arguments are now instruction-data structs: `InitializePoolArgs`,
 `AddLiquidityArgs`, `RemoveLiquidityArgs`, `OpenPositionArgs` and
 `ClosePositionArgs`.
@@ -36,10 +36,13 @@ arguments are now instruction-data structs: `InitializePoolArgs`,
 - A `trader_collateral` that is not the owner's token account for the
   collateral mint now fails with `quasar-spl`'s `Authority` (3101) or `Mint`
   (3100) error instead of `InvalidAccountData`.
-- `LastRestartSlot` implements Quasar's `SysvarData` (a `ZeroPod` layout and
-  the sysvar's address) instead of a hand-written syscall wrapper.
+- The program reads Quasar's built-in `quasar_lang::sysvar::LastRestartSlot`,
+  and `src/last_restart.rs`, which declared the sysvar's layout by hand, is
+  gone. Quasar 0.2.0 seals `SysvarData`, so a program can no longer declare
+  a sysvar of its own.
 - The tests moved from `src/tests.rs` to `tests/perpetual_futures.rs` and run
-  on `quasar-test` (Mollusk). All 47 are kept with the same scenarios and
+  on `quasar-test` (Mollusk). All 56 (the 47 of the 0.1.0 suite and the 9
+  added with the fixes below) are kept with the same scenarios and
   assertions.
 
 ## [Unreleased]

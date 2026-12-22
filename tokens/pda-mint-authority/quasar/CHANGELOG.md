@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`), the `["mint"]` seeds and the canonical bump are unchanged.
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`), the `["mint"]` seeds and the canonical bump are unchanged.
 - Breaking: the mint authority is now a separate PDA, `["mint_authority"]`, instead of the mint itself. `create_mint` and `mint_tokens` take a new `mint_authority` account after `mint`, and new mints name that PDA as their mint authority. A mint created by the 0.1.0 program is its own authority and cannot be minted by this version. Quasar 0.2.0 has no safe way to pass one account as both the mint and the signer of `MintTo`; the README's "Why a separate mint authority" explains it and what Quasar would need.
 - Instruction arguments are read from instruction-data structs, `Decimals` (`decimals: u8`) and `Amount` (`amount: u64`). The bytes on the wire are the same.
 - The mint is a `Pda<UncheckedAccount, MintPda>` in `create_mint` and a `Pda<InterfaceAccount<Mint>, MintPda>` in `mint_tokens`, checked with `seeds()`. It is created with `quasar_lang::system::create`, which still tops up an address that already holds lamports. `initialize_mint2` is built by hand with `quasar_lang::cpi::Cpi`, because quasar-spl 0.2.0 has no public `initialize_mint2`. `mint_tokens` calls `token::mint_to`, signed by the authority PDA.

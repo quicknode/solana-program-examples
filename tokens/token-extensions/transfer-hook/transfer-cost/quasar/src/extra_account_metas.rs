@@ -3,14 +3,25 @@
 //! during a transfer, works out each account's address from its entry and
 //! passes the accounts to the hook in the list's order.
 
-use {quasar_lang::prelude::*, quasar_spl::prelude::*};
+use {
+    quasar_lang::{prelude::*, wrapper::ProgramId},
+    quasar_spl::prelude::*,
+};
 
 /// sha256("spl-transfer-hook-interface:execute")[:8], the type the Token
 /// Extensions Program looks for in the account.
 const EXECUTE_DISCRIMINATOR: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
 
 /// Wrapped SOL, the token the fee is charged in.
-pub const WSOL_MINT: Address = address!("So11111111111111111111111111111111111111112");
+pub const WSOL_MINT: Address =
+    Address::from_str_const("So11111111111111111111111111111111111111112");
+
+/// The associated token program. Quasar 0.2.0 has no type for it.
+pub struct AssociatedTokenProgram;
+
+impl ProgramId for AssociatedTokenProgram {
+    const ID: Address = Address::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+}
 
 const EXTRA_ACCOUNT_COUNT: usize = 7;
 
@@ -106,7 +117,7 @@ pub fn write_extra_account_metas(data: &mut [u8]) {
         // 5: the wrapped SOL mint
         (KIND_FIXED_ADDRESS, WSOL_MINT.to_bytes(), false),
         // 6: the Classic Token Program, which wrapped SOL belongs to
-        (KIND_FIXED_ADDRESS, TokenProgram::ID.to_bytes(), false),
+        (KIND_FIXED_ADDRESS, Token::ID.to_bytes(), false),
         // 7: the associated token program
         (
             KIND_FIXED_ADDRESS,

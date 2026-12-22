@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The `check_accounts` instruction, its discriminator (0) and its
   accounts are unchanged.
 - Tests moved to `tests/checking_accounts.rs` on the 0.2.0 `quasar-test` harness (Mollusk).

@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Ported to Quasar 0.2.0 (rev `5d6adbb`), built with Rust 1.100.1. Instruction
+- Ported to Quasar 0.2.0 (rev `1515a67`), built with Rust 1.99.1. Instruction
   arguments are `#[derive(InstructionData)]` structs, PDAs are `Pda<..>` with
   `seeds(..)` constraints and stored bumps, and accounts are read with getters
   and written with setters. The program, its instructions, discriminators,

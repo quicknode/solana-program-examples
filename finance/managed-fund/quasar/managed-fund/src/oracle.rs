@@ -1,6 +1,6 @@
 use quasar_lang::prelude::*;
 
-use crate::{errors::FundError, last_restart::LastRestartSlot};
+use crate::errors::FundError;
 
 /// Byte offset of the `verification_level` enum tag inside a Pyth
 /// PriceUpdateV2 account: 8 discriminator + 32 write_authority = 40.

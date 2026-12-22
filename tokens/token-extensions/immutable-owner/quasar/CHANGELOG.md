@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. The instruction, its discriminator (`0`), its accounts and the token account it creates are unchanged.
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. The instruction, its discriminator (`0`), its accounts and the token account it creates are unchanged.
 - The Token-2022 calls are built with `quasar_lang::cpi::Cpi` and the token account is created with `quasar_lang::system::create`.
 - The Token-2022 program account is `Program<Token2022>` from `quasar-spl`, which replaces the crate's own `Token2022Program` marker type. The program ID is the same.
 - `quasar_lang::system::create` also succeeds when the new account's address already holds lamports: it tops the balance up to the rent minimum, then allocates and assigns the account. The 0.1.0 program's raw `CreateAccount` failed in that case.

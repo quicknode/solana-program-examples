@@ -48,11 +48,9 @@ fixed-size accounts, so this port follows that idiom:
   the Anchor version's rule that an update may only raise the liquidation
   threshold holds here trivially.
 
-- **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
-  Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself and implements `SysvarData` for it, which reads it with the
-  `sol_get_sysvar` syscall. `price_scaled`
-  uses it to reject prices published before a cluster restart, which slot-based
+- **The `LastRestartSlot` sysvar, read through quasar-lang.** `price_scaled`
+  reads quasar-lang's built-in `LastRestartSlot` with `FixedSysvar::get`, which
+  copies it with the `sol_get_sysvar` syscall, and uses it to reject prices published before a cluster restart, which slot-based
   staleness alone cannot catch (a halt passes hours of wall-clock time in zero
   slots).
 

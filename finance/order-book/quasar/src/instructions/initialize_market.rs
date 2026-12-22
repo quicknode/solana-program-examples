@@ -1,4 +1,4 @@
-use quasar_lang::{prelude::*, system, sysvar::RentSource, wrapper::ProgramId};
+use quasar_lang::{pda::Seeds, prelude::*, system, sysvar::RentSource, wrapper::ProgramId};
 use quasar_spl::prelude::*;
 
 use crate::errors::OrderBookError;
@@ -9,8 +9,23 @@ use crate::token_calls::{TOKEN_ACCOUNT_LEN, initialize_account3};
 // would be nonsensical, so we cap here.
 const MAX_FEE_BASIS_POINTS: u16 = 10_000;
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
+/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
+/// then the authority's 32-byte address.
+const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
+const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
+const UPGRADE_AUTHORITY_OFFSET: usize = 13;
+const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
+
 #[derive(Accounts)]
 pub struct InitializeMarketAccountConstraints {
+    /// Pays the rent, becomes the market's authority, and must be the
+    /// program's upgrade authority.
     #[account(mut)]
     pub authority: Signer,
 
@@ -54,6 +69,11 @@ pub struct InitializeMarketAccountConstraints {
     #[account(mut, seeds(market))]
     pub fee_vault: Pda<UncheckedAccount, FeeVaultPda>,
 
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    pub program_data: UncheckedAccount,
+
     pub rent: Sysvar<Rent>,
     pub token_program: Program<Token>,
     pub system_program: Program<SystemProgram>,
@@ -68,6 +88,31 @@ pub fn handle_initialize_market(
     quote_lot_size: u64,
     min_order_size: u64,
 ) -> Result<()> {
+    // A market's address comes from its two tokens, so there is one market
+    // per pair, and its fee, lot sizes and authority are fixed when it is
+    // created. Only the wallet that can upgrade the program may create one:
+    // that wallet already controls the program's code, so this trusts nobody
+    // new. Without this check the first wallet to call would choose those
+    // parameters for the pair and collect its fees.
+    let (program_data_pda, _) =
+        Seeds::new([crate::ID.as_ref()]).canonical(&UPGRADEABLE_LOADER_ID)?;
+    if accounts.program_data.address() != &program_data_pda {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if accounts.program_data.owner() != &UPGRADEABLE_LOADER_ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let program_data = accounts.program_data.data();
+    let authority_address = accounts.authority.address();
+    if program_data.len() < UPGRADE_AUTHORITY_END
+        || program_data[..PROGRAM_DATA_TAG.len()] != PROGRAM_DATA_TAG
+        || program_data[HAS_UPGRADE_AUTHORITY_OFFSET] != 1
+        || &program_data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
+            != authority_address.as_ref()
+    {
+        return Err(OrderBookError::NotUpgradeAuthority.into());
+    }
+
     require!(tick_size > 0, OrderBookError::InvalidTickSize);
     require!(base_lot_size > 0, OrderBookError::InvalidBaseLotSize);
     require!(quote_lot_size > 0, OrderBookError::InvalidQuoteLotSize);

@@ -150,7 +150,7 @@ Requires the [Solana toolchain](https://docs.anza.xyz/cli/install) (for `cargo b
 [Quasar CLI](https://github.com/blueshift-gg/quasar):
 
 ```sh
-cargo install --git https://github.com/blueshift-gg/quasar --rev 5d6adbb quasar-cli --locked
+cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-cli --locked
 quasar build          # compiles the program to target/deploy/quasar_order_book.so
 cargo test            # quasar-test integration tests (they load the compiled .so)
 ```

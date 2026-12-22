@@ -2,7 +2,7 @@
 
 ## 2026-12-18
 
-Ported to Quasar 0.2.0 (rev `5d6adbb`), built with Rust 1.100.1. The program,
+Ported to Quasar 0.2.0 (rev `1515a67`), built with Rust 1.99.1. The program,
 its instructions and discriminators, accounts and their order, account
 layouts, seeds and `declare_id` are unchanged, and it still takes Classic
 Token Program tokens only.
@@ -38,8 +38,15 @@ Token Program tokens only.
   from 6000.
 - The tests moved from `src/tests.rs` to `tests/options.rs` on the 0.2.0
   `quasar-test` harness, which loads the Associated Token Account program
-  from `mollusk-svm-programs-token`. All 34 keep their scenarios and
+  from `mollusk-svm-programs-token`. All 35 (the 34 of the 0.1.0 suite and
+  `only_the_upgrade_authority_can_create_a_market`) keep their scenarios and
   assertions; the four that check framework errors assert the new codes.
+- `NotUpgradeAuthority` keeps code 6012, but Quasar 0.2.0's `#[error_code]`
+  numbers errors by position and refuses an explicit code such as the
+  0.1.0 build's `NotUpgradeAuthority = 6012`. `OptionsError` therefore gains
+  `TransferFeeNotSupported` at 6011, the Anchor versions' code for it, to
+  hold the place. This build never returns it: it takes Classic Token
+  Program tokens only, which cannot carry a transfer fee.
 
 ## 2026-12-22
 

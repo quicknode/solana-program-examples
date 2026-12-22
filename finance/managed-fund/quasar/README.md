@@ -181,11 +181,9 @@ differences follow from Quasar's model:
   token accounts, matching the other Quasar finance examples.
 - **The share mint carries no freeze authority** (it is never used); the Anchor
   build sets it to the fund PDA.
-- **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
-  Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  itself, and quasar-lang's `SysvarData::get` reads it with the same
-  `sol_get_sysvar` syscall. `load_price` uses
-  it to reject prices posted before a cluster restart.
+- **The `LastRestartSlot` sysvar, read through quasar-lang.** `load_price`
+  reads quasar-lang's built-in `LastRestartSlot` with `FixedSysvar::get`, which
+  copies it with the `sol_get_sysvar` syscall, and uses it to reject prices posted before a cluster restart.
 
 ## Building and testing
 
@@ -194,7 +192,7 @@ Requires the [Solana toolchain](https://docs.anza.xyz/cli/install) and the
 testing, because the deposit test loads the router's compiled `.so`:
 
 ```sh
-cargo install --git https://github.com/blueshift-gg/quasar --rev 5d6adbb quasar-cli --locked
+cargo install --git https://github.com/blueshift-gg/quasar --rev 1515a67 quasar-cli --locked
 (cd mock-swap-router && quasar build)
 (cd managed-fund && quasar build)
 (cd mock-swap-router && cargo test)

@@ -4,10 +4,9 @@
 //! favoring the market. Errors are `ProgramError::Custom(code)`; the codes are
 //! listed here.
 
-use quasar_lang::prelude::*;
+use quasar_lang::{prelude::*, sysvar::LastRestartSlot};
 
 use crate::constants::{BASIS_POINTS_DENOMINATOR, MAX_PRICE_STALENESS_SLOTS};
-use crate::last_restart::LastRestartSlot;
 
 pub mod error {
     pub const ZERO_AMOUNT: u32 = 0;
@@ -115,7 +114,9 @@ pub fn read_oracle_price(
     // price is hours old. For a market maker that is a free option for
     // whoever trades first, so reject any price stamped at or before the
     // restart slot; the market refuses to quote until the publisher posts
-    // again. Zero means the cluster has never restarted.
+    // again. Zero means the cluster has never restarted. Quasar's built-in
+    // `LastRestartSlot` reads the sysvar (SIMD-0047) with the
+    // `sol_get_sysvar` syscall.
     let last_restart = LastRestartSlot::get()?.last_restart_slot;
     if last_restart != 0 && last_update_slot <= last_restart {
         return Err(err(error::PRICE_PREDATES_RESTART));

@@ -18,7 +18,6 @@ use quasar_lang::prelude::*;
 pub mod constants;
 pub mod error;
 pub mod instructions;
-mod last_restart;
 mod logic;
 pub mod math;
 pub mod state;

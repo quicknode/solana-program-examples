@@ -9,7 +9,6 @@ use quasar_lang::prelude::*;
 
 mod constants;
 pub mod instructions;
-mod last_restart;
 pub mod state;
 mod token_calls;
 

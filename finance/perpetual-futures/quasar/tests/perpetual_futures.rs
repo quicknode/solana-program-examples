@@ -7,7 +7,7 @@ use {
     quasar_lang::{
         Address, ProgramError,
         client::Instruction,
-        sysvar::{Clock, Rent, SysvarData},
+        sysvar::{Clock, LastRestartSlot, Rent, SysvarData},
         wrapper::ProgramId,
     },
     quasar_perpetual_futures::{
@@ -41,8 +41,6 @@ const WALLET_LAMPORTS: u64 = 10_000_000_000;
 const SYSTEM: Address = Address::new_from_array([0; 32]);
 const SYSVAR_OWNER: Address =
     Address::from_str_const("Sysvar1111111111111111111111111111111111111");
-const LAST_RESTART_SLOT_ID: Address =
-    Address::from_str_const("SysvarLastRestartS1ot1111111111111111111111");
 
 // Deterministic addresses.
 const ADMIN: Address = Address::new_from_array([1; 32]);
@@ -293,7 +291,7 @@ fn pass_warmup(test: &mut Test) {
 /// publisher posts again. The sysvar's whole data is one little-endian u64.
 fn set_last_restart_slot(test: &mut Test, slot: u64) {
     test.set(
-        LAST_RESTART_SLOT_ID,
+        LastRestartSlot::ID,
         SYSVAR_OWNER,
         1_169_280,
         slot.to_le_bytes().to_vec(),
@@ -311,6 +309,7 @@ struct InitializePoolInstruction {
     authority: Address,
     collateral_mint: Address,
     oracle_feed: Address,
+    program_data: Address,
     oracle_scale: u32,
     funding_rate_per_second: u64,
     open_fee_bps: u16,
@@ -348,6 +347,7 @@ impl Ix for InitializePoolInstruction {
                 self.oracle_feed,
                 lp_mint,
                 custody_vault,
+                self.program_data,
                 Token::ID,
                 SYSTEM,
                 Clock::ID,
@@ -627,6 +627,7 @@ fn default_initialize_pool() -> InitializePoolInstruction {
         authority: ADMIN,
         collateral_mint: COLLATERAL_MINT,
         oracle_feed: FEED,
+        program_data: program_data_address(),
         oracle_scale: ORACLE_SCALE,
         funding_rate_per_second: 0,
         open_fee_bps: 10,
@@ -641,10 +642,38 @@ fn default_initialize_pool() -> InitializePoolInstruction {
     }
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Address =
+    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Address {
+    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Address) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    );
+}
+
 /// The world `initialize_pool` needs: the admin, the collateral mint, and a
-/// feed at $100.
+/// feed at $100. `ADMIN` deployed the program, so it is the upgrade authority
+/// and the only wallet that can create a pool.
 fn add_pool_prerequisites(test: &mut Test) {
     add_wallet(test, ADMIN);
+    add_program_data(test, ADMIN);
     add_mint(test, COLLATERAL_MINT, ADMIN, 6);
     set_feed(test, dollars(100), 0);
 }
@@ -846,6 +875,33 @@ fn initialize_pool_creates_pool_vault_and_lp_mint() {
     assert_eq!(vault_owner, env.pool);
     let mint_authority = Address::new_from_array(lp_mint.data[4..36].try_into().unwrap());
     assert_eq!(mint_authority, env.pool);
+}
+
+/// Maria (`ADMIN`) deployed the program, so she is its upgrade authority.
+/// Before she has created the pool for this collateral token and oracle feed,
+/// Mallory (`MALLORY`) calls `initialize_pool` with a 99.99% open fee. There
+/// is one pool per token and feed, and its parameters and authority never
+/// change, so if the first caller could create it Mallory would set its fees
+/// and collect them for good. Only the upgrade authority may create a pool.
+#[test]
+fn only_the_upgrade_authority_can_create_a_pool() {
+    const MALLORY: Address = Address::new_from_array([99; 32]);
+    let test = &mut new_test();
+    add_pool_prerequisites(test);
+    add_wallet(test, MALLORY);
+    let pool = pool_address();
+
+    test.send(InitializePoolInstruction {
+        authority: MALLORY,
+        open_fee_bps: 9_999,
+        ..default_initialize_pool()
+    })
+    .fails(ProgramError::Custom(error::NOT_UPGRADE_AUTHORITY));
+    assert!(test.find(pool).is_none(), "Mallory created the pool");
+
+    // Maria creates the pool and is recorded as its authority.
+    test.send(default_initialize_pool()).succeeds();
+    assert_eq!(test.read::<Pool>(&pool).authority, ADMIN);
 }
 
 #[test]
@@ -1112,6 +1168,53 @@ fn liquidate_underwater_long_pays_the_liquidator_and_closes() {
     );
 }
 
+/// A liquidation charges the close fee before it pays anyone.
+///
+/// Mallory (`TRADER`) opens a 10,000 USDC long with 1,100 USDC, of which 10 is the open
+/// fee. The price falls 9%, the position loses 900 USDC, and 190 USDC of
+/// equity is left: below the 500 USDC maintenance margin, so anyone can
+/// liquidate it. Closing it herself would cost Mallory the 10 USDC close
+/// fee. If a liquidation charged no close fee she would liquidate it from a
+/// second wallet of hers (`LIQUIDATOR`), collect the 100 USDC reward there and the other 90
+/// as her refund, and the pool would earn nothing from the position ending.
+///
+/// The 190 USDC is split close fee first: 10 to the pool's fees, 100 to the
+/// liquidator, 80 back to the trader. Her two wallets together receive 180.
+#[test]
+fn liquidation_charges_the_close_fee_first() {
+    let test = &mut new_test();
+    let env = setup(test);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+
+    fund(test, TRADER, TRADER_COLLATERAL, 1_100 * ONE_USDC);
+    open_position(test, &env, 0, 1_100 * ONE_USDC, 10_000 * ONE_USDC).succeeds();
+    set_feed(test, dollars(91), 0);
+    add_wallet(test, LIQUIDATOR);
+
+    let pool_before = test.read::<Pool>(&env.pool);
+    let fees_before = pool_before.insurance_fund + pool_before.program_fees;
+    liquidate(test, &env).succeeds();
+
+    let pool_after = test.read::<Pool>(&env.pool);
+    let fees_after = pool_after.insurance_fund + pool_after.program_fees;
+    assert_eq!(
+        fees_after - fees_before,
+        10 * ONE_USDC,
+        "the pool collects the close fee"
+    );
+    assert_eq!(
+        test.tokens(LIQUIDATOR_COLLATERAL),
+        100 * ONE_USDC,
+        "the liquidator's reward"
+    );
+    assert_eq!(
+        test.tokens(TRADER_COLLATERAL),
+        80 * ONE_USDC,
+        "the trader's refund"
+    );
+}
+
 /// What is left of a liquidated position after the liquidator's fee belongs to
 /// the trader. The liquidator names the account it is paid into, so the
 /// program has to check that account is the trader's: a liquidator who names
@@ -1131,11 +1234,11 @@ fn liquidation_refund_must_go_to_the_position_owner() {
 
     // Price falls 9%: the long loses $900 of its $1,090 net collateral, which
     // leaves $190 of equity, below the $455 maintenance requirement. The
-    // liquidator's fee is 1% of the $10,000 size, and the other $90 is the
-    // trader's.
+    // close fee takes $10 (0.1% of the $10,000 size), the liquidator's fee
+    // is 1% of the size, and the other $80 is the trader's.
     set_feed(test, dollars(91), 0);
     let fee = 100 * ONE_USDC;
-    let refund = 90 * ONE_USDC;
+    let refund = 80 * ONE_USDC;
     let position = position_address(&env.pool, &TRADER);
 
     // The liquidator names a second token account of their own as the
@@ -1398,6 +1501,40 @@ fn profit_runs_uncapped_when_backed() {
     assert_vault_matches_ledger(test, &env);
 }
 
+#[test]
+fn haircut_applies_to_profit_net_of_funding_charge() {
+    let test = &mut new_test();
+    let env = setup_with(
+        test,
+        InitializePoolInstruction {
+            funding_rate_per_second: 200,
+            insurance_fee_bps: 0,
+            ..default_initialize_pool()
+        },
+    );
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 250 * ONE_USDC);
+    add_liquidity(test, &env, 250 * ONE_USDC).succeeds();
+    let collateral = 1_000 * ONE_USDC;
+    let size = 5_000 * ONE_USDC;
+    fund(test, TRADER, TRADER_COLLATERAL, collateral);
+    open_position(test, &env, SIDE_LONG, collateral, size).succeeds();
+    let slot = 1_000 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, 1_000);
+    set_feed_at_slot(test, dollars(110), slot, 0);
+
+    // The long earns 500 USDC and owes 1 USDC in funding. The 250 USDC
+    // backing covers half the aggregate price profit. Pay half of 499.
+    let paid = 249_500_000;
+    let payout = collateral - 2 * (size / 1_000) + paid;
+    close_position(test, &env).succeeds();
+    expect(test).has_tokens(TRADER_COLLATERAL, payout);
+    assert_eq!(
+        test.read::<Pool>(&env.pool).liquidity,
+        250 * ONE_USDC - paid
+    );
+    assert_vault_matches_ledger(test, &env);
+}
+
 /// Two longs are owed $1,800 of profit between them, and the pool holds only
 /// $900 to pay it with, so each is paid half of their profit: the first to
 /// close is paid half of theirs, and the second, closing against what is left,
@@ -1537,6 +1674,215 @@ fn winner_offset_by_open_loser_is_paid_not_refused() {
     assert_eq!(pool.liquidity, bob_loss);
     assert_eq!(pool.insurance_fund, (alice_fee + bob_fee) / 2);
     assert_eq!(pool.total_collateral, 0);
+    assert_vault_matches_ledger(test, &env);
+}
+
+// The book the funding-owed tests trade: Alice's (`TRADER`) 100,000 long on
+// 20,000 of collateral and Bob's (`SECOND_TRADER`) 150,000 short on 50,000.
+// Shorts are the heavier side, so Bob pays funding and the pool owes Alice
+// funding for every second the book is open.
+const ALICE_COLLATERAL: u64 = 20_000 * ONE_USDC;
+const ALICE_SIZE: u64 = 100_000 * ONE_USDC;
+const BOB_COLLATERAL: u64 = 50_000 * ONE_USDC;
+const BOB_SIZE: u64 = 150_000 * ONE_USDC;
+// How long the book is open at the maximum funding rate.
+const FUNDING_OWED_SECONDS: i64 = 60;
+
+/// Open the book against `liquidity`, let `FUNDING_OWED_SECONDS` pass, which
+/// also passes the warm-up, and move the price to $112, inside the band:
+/// Alice is up $12,000 and Bob down $18,000, far above maintenance.
+fn open_book_owing_alice_funding(test: &mut Test, liquidity: u64) -> Env {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, liquidity);
+    add_liquidity(test, &env, liquidity).succeeds();
+    fund(test, TRADER, TRADER_COLLATERAL, ALICE_COLLATERAL);
+    open_position(test, &env, SIDE_LONG, ALICE_COLLATERAL, ALICE_SIZE).succeeds();
+    fund(
+        test,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        BOB_COLLATERAL,
+    );
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        BOB_COLLATERAL,
+        BOB_SIZE,
+    )
+    .succeeds();
+    assert_eq!(test.read::<Pool>(&env.pool).cumulative_funding, 0);
+
+    let slot = FUNDING_OWED_SECONDS as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, FUNDING_OWED_SECONDS);
+    set_feed_at_slot(test, dollars(112), slot, 0);
+    env
+}
+
+/// The funding index once the book has been open `FUNDING_OWED_SECONDS`: it
+/// falls, because shorts are the heavier side.
+fn funding_index_after_book_opens() -> i128 {
+    -(MAX_FUNDING_RATE_PER_SECOND as i128) * FUNDING_OWED_SECONDS as i128
+}
+
+/// Alice is up $12,000 and the pool also owes her $1.662 of funding, against
+/// $10,125 of backing, while Bob's open loss offsets her in the aggregate.
+/// Funding owed to her is junior, like her profit, so the haircut is sized
+/// against her whole claim of $12,001.662 and she is paid that fraction of
+/// it: within the backing, so the close goes through and her collateral comes
+/// back. Bob's later close settles his loss and the funding he owes in full.
+#[test]
+fn winner_owed_funding_in_stressed_pool_is_paid_not_refused() {
+    let test = &mut new_test();
+    let env = open_book_owing_alice_funding(test, 10_000 * ONE_USDC);
+    let pool = test.read::<Pool>(&env.pool);
+    // $10,000 of liquidity plus half of the $100 and $150 open fees.
+    let backing = pool.liquidity + pool.insurance_fund;
+    assert_eq!(backing, 10_125 * ONE_USDC);
+
+    let index = funding_index_after_book_opens();
+    let alice_funding = position_funding(SIDE_LONG, ALICE_SIZE, 0, index).unwrap();
+    assert_eq!(alice_funding, -1_662_000, "the pool owes Alice $1.662");
+    let alice_claim = (12_000 * ONE_USDC) as u128 + alice_funding.unsigned_abs();
+    let haircut = backing as u128 * HAIRCUT_PRECISION as u128 / alice_claim;
+    let alice_paid = (alice_claim * haircut / HAIRCUT_PRECISION as u128) as u64;
+    assert!(alice_paid <= backing);
+    assert_eq!(alice_paid, 10_124_999_990);
+
+    let alice_fee = ALICE_SIZE / 1_000;
+    close_position(test, &env).succeeds();
+    expect(test).has_tokens(
+        TRADER_COLLATERAL,
+        ALICE_COLLATERAL - alice_fee + alice_paid - alice_fee,
+    );
+    // The payment emptied `liquidity` and took the rest from the insurance
+    // fund, which then took half of Alice's close fee.
+    let pool = test.read::<Pool>(&env.pool);
+    assert_eq!(pool.cumulative_funding, index);
+    assert_eq!(pool.liquidity, 0);
+    assert_eq!(pool.insurance_fund, backing - alice_paid + alice_fee / 2);
+    assert_vault_matches_ledger(test, &env);
+
+    // Bob closes at the same price and pays his loss and funding in full.
+    let bob_fee = BOB_SIZE / 1_000;
+    let bob_loss = 18_000 * ONE_USDC;
+    let bob_funding = position_funding(SIDE_SHORT, BOB_SIZE, 0, index).unwrap() as u64;
+    assert_eq!(bob_funding, 2_493_000);
+    close_position_for(test, &env, SECOND_TRADER, SECOND_TRADER_COLLATERAL).succeeds();
+    expect(test).has_tokens(
+        SECOND_TRADER_COLLATERAL,
+        BOB_COLLATERAL - bob_fee - bob_loss - bob_funding - bob_fee,
+    );
+    let pool = test.read::<Pool>(&env.pool);
+    assert_eq!(pool.liquidity, bob_loss + bob_funding);
+    assert_eq!(pool.total_collateral, 0);
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// The same book against a pool that backs it: the haircut is one, and Alice
+/// is paid her profit and the funding owed to her in full, out of
+/// `liquidity`.
+#[test]
+fn winner_owed_funding_in_backed_pool_is_paid_in_full() {
+    let test = &mut new_test();
+    let env = open_book_owing_alice_funding(test, 100_000 * ONE_USDC);
+    let index = funding_index_after_book_opens();
+    let alice_funding_received = position_funding(SIDE_LONG, ALICE_SIZE, 0, index)
+        .unwrap()
+        .unsigned_abs() as u64;
+    let alice_profit = 12_000 * ONE_USDC;
+
+    let alice_fee = ALICE_SIZE / 1_000;
+    close_position(test, &env).succeeds();
+    expect(test).has_tokens(
+        TRADER_COLLATERAL,
+        ALICE_COLLATERAL - alice_fee + alice_profit + alice_funding_received - alice_fee,
+    );
+    assert_eq!(
+        test.read::<Pool>(&env.pool).liquidity,
+        100_000 * ONE_USDC - alice_profit - alice_funding_received
+    );
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// A position that loses on price while owed funding nets the two before any
+/// haircut. Here Alice's $10,000 long on $1,000 of net collateral loses $1,000
+/// at $90 while owed $599.705 of funding from Eve's $1,000,000 short. Eve's
+/// $100,000 profit stresses the $1,505 backing to h ~ 1.52%. Without netting,
+/// Alice's funding would be haircut to ~$9.12 while her $1,000 loss settled in
+/// full, failing close_position with POSITION_NOT_HEALTHY even though her
+/// unhaircut equity ($599.705) is above maintenance ($500) so liquidate_position
+/// rejects with POSITION_HEALTHY. Netting makes her a net payer of $400.295: she
+/// closes for $589.705 and adds $400.295 to pool.liquidity.
+#[test]
+fn loser_owed_funding_in_stressed_pool_is_not_deadlocked() {
+    let test = &mut new_test();
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 1_000 * ONE_USDC);
+    add_liquidity(test, &env, 1_000 * ONE_USDC).succeeds();
+
+    let eve_collateral = 200_000 * ONE_USDC;
+    let eve_size = 1_000_000 * ONE_USDC;
+    fund(
+        test,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        eve_collateral,
+    );
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        eve_collateral,
+        eve_size,
+    )
+    .succeeds();
+
+    let alice_collateral = 1_010 * ONE_USDC;
+    let alice_size = 10_000 * ONE_USDC;
+    fund(test, TRADER, TRADER_COLLATERAL, alice_collateral);
+    open_position(test, &env, SIDE_LONG, alice_collateral, alice_size).succeeds();
+
+    let elapsed: i64 = 216_500;
+    let slot = elapsed as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, slot, elapsed);
+    set_feed_at_slot(test, dollars(90), slot, 0);
+
+    let index = -(MAX_FUNDING_RATE_PER_SECOND as i128) * elapsed as i128;
+    let alice_funding = position_funding(SIDE_LONG, alice_size, 0, index).unwrap();
+    assert_eq!(alice_funding, -599_705_000);
+
+    // Alice's unhaircut equity ($599.705) exceeds maintenance ($500), so she
+    // cannot be liquidated.
+    add_wallet(test, LIQUIDATOR);
+    test.send(LiquidatePositionInstruction {
+        liquidator: LIQUIDATOR,
+        owner: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        trader_collateral: TRADER_COLLATERAL,
+        liquidator_collateral: LIQUIDATOR_COLLATERAL,
+    })
+    .fails(ProgramError::Custom(error::POSITION_HEALTHY));
+
+    // Voluntary close must succeed: net loss is $400.295, close fee is $10,
+    // so Alice receives $589.705 and pool.liquidity grows by $400.295.
+    let alice_fee = alice_size / 1_000;
+    let alice_net_loss: u64 = 1_000 * ONE_USDC - alice_funding.unsigned_abs() as u64;
+    assert_eq!(alice_net_loss, 400_295_000);
+    close_position(test, &env).succeeds();
+    expect(test).has_tokens(
+        TRADER_COLLATERAL,
+        alice_collateral - alice_fee - alice_net_loss - alice_fee,
+    );
+    let pool = test.read::<Pool>(&env.pool);
+    assert_eq!(pool.liquidity, 1_000 * ONE_USDC + alice_net_loss);
+    assert_eq!(pool.insurance_fund, 510 * ONE_USDC);
     assert_vault_matches_ledger(test, &env);
 }
 
@@ -1845,7 +2191,8 @@ fn liquidation_of_bankrupt_position_charges_insurance_before_liquidity() {
 /// position is liquidatable at an equity of 250,000,001 minor units, the
 /// maintenance requirement 250,000,000.05 rounded up, where a requirement
 /// rounded down would have left it one minor unit too healthy, and the
-/// liquidation fee is 50,000,001.
+/// liquidation fee is 50,000,001. The liquidation also charges the 5,000,001
+/// close fee.
 #[test]
 fn fees_and_maintenance_requirement_round_up() {
     let test = &mut new_test();
@@ -1881,10 +2228,11 @@ fn fees_and_maintenance_requirement_round_up() {
     liquidate(test, &env).succeeds();
     expect(test)
         .has_tokens(LIQUIDATOR_COLLATERAL, 50_000_001)
-        // The trader is refunded the equity less the liquidation fee.
+        // The trader is refunded the equity less the close fee and the
+        // liquidation fee.
         .has_tokens(
             TRADER_COLLATERAL,
-            collateral - fee - fee + (250_000_001 - 50_000_001),
+            collateral - fee - fee + (250_000_001 - fee - 50_000_001),
         );
     assert_vault_matches_ledger(test, &env);
 }
@@ -2254,4 +2602,179 @@ fn one_manipulated_read_after_idle_does_not_move_average() {
     set_feed_at_slot(test, dollars(160), last_fold as u64 * SLOTS_PER_SECOND, 0);
     open_position(test, &env, SIDE_LONG, collateral, 5_000 * ONE_USDC)
         .fails(ProgramError::Custom(error::PRICE_OUTSIDE_BAND));
+}
+
+/// The trader's own liquidity-provider share account, for the funding round
+/// trip.
+const TRADER_LP: Address = Address::new_from_array([23; 32]);
+/// A week, in seconds.
+const WEEK: i64 = 604_800;
+
+/// A $10,000 long with $5,000 of collateral, open for a week at the maximum
+/// funding rate against 100,000 USDC of liquidity, with the price back at
+/// $100. It owes 1,675.296 USDC of funding, which reaches `liquidity` only
+/// when it closes.
+fn long_owing_a_week_of_funding(test: &mut Test, trader_extra: u64) -> Env {
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+    fund(
+        test,
+        TRADER,
+        TRADER_COLLATERAL,
+        5_000 * ONE_USDC + trader_extra,
+    );
+    open_position(test, &env, SIDE_LONG, 5_000 * ONE_USDC, 10_000 * ONE_USDC).succeeds();
+    let week_slots = WEEK as u64 * SLOTS_PER_SECOND;
+    set_clock_at(test, week_slots, WEEK);
+    set_feed_at_slot(test, dollars(100), week_slots, 0);
+    env
+}
+
+/// Accrued funding is part of the liquidity providers' value. A lone long owes
+/// a week of funding, which reaches `liquidity` only when the position closes.
+/// The trader adds 900,000 USDC of liquidity just before closing and removes
+/// it just after. Priced without the accrued funding, that deposit bought in
+/// below value and took back about 90% of the trader's own funding payment;
+/// priced with it, the trader's liquidity comes back with no gain and the
+/// honest provider earns the funding.
+#[test]
+fn liquidity_round_trip_around_a_close_does_not_recapture_funding() {
+    let test = &mut new_test();
+    let round_trip = 900_000 * ONE_USDC;
+    let env = long_owing_a_week_of_funding(test, round_trip);
+    let honest_shares = test.tokens(PROVIDER_LP);
+    let funding = 10_000 * ONE_USDC * MAX_FUNDING_RATE_PER_SECOND * WEEK as u64 / FUNDING_PRECISION;
+    assert_eq!(funding, 1_675_296_000);
+
+    test.send(AddLiquidityInstruction {
+        provider: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        provider_collateral: TRADER_COLLATERAL,
+        provider_lp: TRADER_LP,
+        amount: round_trip,
+        minimum_shares_out: 0,
+    })
+    .succeeds();
+    // Priced with the accrued funding, the deposit buys fewer shares than its
+    // USDC minor units.
+    let trader_shares = test.tokens(TRADER_LP);
+    assert_eq!(trader_shares, 885_170_769_505);
+    let before_close = test.tokens(TRADER_COLLATERAL);
+    close_position(test, &env).succeeds();
+    let close_payout = test.tokens(TRADER_COLLATERAL) - before_close;
+    test.send(RemoveLiquidityInstruction {
+        provider: TRADER,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        provider_collateral: TRADER_COLLATERAL,
+        provider_lp: TRADER_LP,
+        shares: trader_shares,
+        minimum_amount_out: 0,
+    })
+    .succeeds();
+    let withdrawn = test.tokens(TRADER_COLLATERAL) - before_close - close_payout;
+
+    let honest_before = test.tokens(PROVIDER_COLLATERAL);
+    remove_liquidity(test, &env, honest_shares).succeeds();
+    let honest_gain =
+        (test.tokens(PROVIDER_COLLATERAL) - honest_before) as i128 - honest_shares as i128;
+    // The round trip returns its deposit less a minor unit of rounding, and
+    // the honest provider earns the funding less 16 minor units: the withheld
+    // minimum's slice, and rounding.
+    assert_eq!(withdrawn, round_trip - 1);
+    assert_eq!(honest_gain, 1_675_295_984);
+    assert_vault_matches_ledger(test, &env);
+}
+
+/// Accrued funding counts toward the providers' value, but like traders'
+/// unrealized losses it is not in `liquidity` until the position settles, so a
+/// withdrawal is still capped at `liquidity` (`remove_liquidity_capped_at_liquidity`).
+/// A sole provider cannot take out its whole value while a long owes a week of
+/// funding; once the long closes and pays it, it can.
+#[test]
+fn withdrawal_capped_at_liquidity_while_funding_is_owed() {
+    let test = &mut new_test();
+    let env = long_owing_a_week_of_funding(test, 0);
+    let shares = test.tokens(PROVIDER_LP);
+    // The provider's shares are worth the 100,000 USDC of liquidity plus most
+    // of the 1,675.296 USDC of funding owed, more than `liquidity` holds.
+    assert_eq!(test.read::<Pool>(&env.pool).liquidity, 100_000 * ONE_USDC);
+    remove_liquidity(test, &env, shares).fails(ProgramError::Custom(error::INSUFFICIENT_LIQUIDITY));
+
+    close_position(test, &env).succeeds();
+    let before = test.tokens(PROVIDER_COLLATERAL);
+    remove_liquidity(test, &env, shares).succeeds();
+    // The close paid the funding into `liquidity`, so the same withdrawal now
+    // pays out, leaving only the withheld minimum's slice.
+    assert_eq!(test.tokens(PROVIDER_COLLATERAL) - before, 101_675_294_983);
+    assert_eq!(test.read::<Pool>(&env.pool).liquidity, 1_017);
+    assert_vault_matches_ledger(test, &env);
+}
+
+#[test]
+fn net_entry_funding_reverses_on_close_and_liquidation() {
+    let test = &mut new_test();
+    let env = setup_with_funding(test, MAX_FUNDING_RATE_PER_SECOND);
+    let collateral = 1_100 * ONE_USDC;
+    let size = 10_000 * ONE_USDC;
+    let liquidity = 100_000 * ONE_USDC;
+    fund(
+        test,
+        PROVIDER,
+        PROVIDER_COLLATERAL,
+        liquidity + collateral + liquidity + 83_100,
+    );
+    add_liquidity(test, &env, liquidity).succeeds();
+    open_position_for(
+        test,
+        &env,
+        PROVIDER,
+        PROVIDER_COLLATERAL,
+        SIDE_SHORT,
+        collateral,
+        size / 2,
+    )
+    .succeeds();
+
+    // The first short drives the index below zero. Both later entries use it.
+    update_average_after(test, &env, 60, dollars(100)).succeeds();
+    fund(test, TRADER, TRADER_COLLATERAL, collateral);
+    open_position(test, &env, SIDE_LONG, collateral, size).succeeds();
+    let index = test.read::<Pool>(&env.pool).cumulative_funding;
+    assert!(index < 0);
+    let weight = i128::from(size) * index;
+    let total = |test: &Test| test.read::<Pool>(&env.pool).net_entry_funding;
+    assert_eq!(total(test), weight);
+    fund(test, SECOND_TRADER, SECOND_TRADER_COLLATERAL, collateral);
+    open_position_for(
+        test,
+        &env,
+        SECOND_TRADER,
+        SECOND_TRADER_COLLATERAL,
+        SIDE_SHORT,
+        collateral,
+        size / 2,
+    )
+    .succeeds();
+    assert_eq!(total(test), weight / 2);
+
+    // Equal open sizes cancel at the current index, but the first short
+    // already owes 5,000 USDC × 277 × 60 / 1e9 = 83,100 minor units.
+    // A deposit equal to the marked value must double the effective supply.
+    let shares = test.tokens(PROVIDER_LP);
+    add_liquidity(test, &env, liquidity + 83_100).succeeds();
+    assert_eq!(test.tokens(PROVIDER_LP) - shares, liquidity);
+
+    close_position_for(test, &env, SECOND_TRADER, SECOND_TRADER_COLLATERAL).succeeds();
+    assert_eq!(total(test), weight);
+    // Liquidation must remove the original weight even after the index moves.
+    update_average_after(test, &env, 10, dollars(91)).succeeds();
+    liquidate(test, &env).succeeds();
+    assert_ne!(test.read::<Pool>(&env.pool).cumulative_funding, index);
+    assert_eq!(total(test), 0);
+    assert_vault_matches_ledger(test, &env);
 }

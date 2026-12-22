@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Ported to Quasar 0.2.0 (rev `5d6adbb`). Instruction numbers, account order, account layouts, seeds and program ID are unchanged.
+- Ported to Quasar 0.2.0 (rev `1515a67`). Instruction numbers, account order, account layouts, seeds and program ID are unchanged.
   - Instruction arguments are `#[derive(InstructionData)]` structs read through `ctx.data`, and handlers return `Result<()>`.
   - PDAs are checked with `seeds(..)` and sign with the bump the check found, so handlers no longer take bumps.
   - SPL accounts are `InterfaceAccount<Mint>` and `InterfaceAccount<TokenAccount>`, because the 0.2.0 IDL cannot encode `COption<Address>`.

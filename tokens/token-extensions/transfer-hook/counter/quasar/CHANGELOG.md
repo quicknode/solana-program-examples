@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds with Solana
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds with Solana
   CLI 4.x (SBPFv3) and Rust 1.100. The tests moved from `src/tests.rs` to `tests/` and run the
   built program under Mollusk, with the source token account written as Token-2022 state.
 - Instruction data, accounts, the ExtraAccountMetaList bytes and the error code (`IsNotCurrentlyTransferring`, 6001) are unchanged. The error enum now lists `AmountTooBig` (6000) first, unused, because Quasar 0.2.0 numbers error variants from 6000 and takes no explicit codes.

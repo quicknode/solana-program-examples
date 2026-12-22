@@ -5,7 +5,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The `mint_nft` instruction, its discriminator (0), its accounts
   and the logged messages are unchanged.
 - `quasar-metadata` is the upstream crate again (`quasar-metadata` from the same Quasar rev):

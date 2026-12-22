@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`) and their accounts are unchanged.
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. Both instructions, their discriminators (`0` and `1`) and their accounts are unchanged.
 - Instruction arguments are read from instruction-data structs, `Decimals` (`decimals: u8`) and `Amount` (`amount: u64`). The bytes on the wire are the same.
 - `initialize_mint2` is now built by hand with `quasar_lang::cpi::Cpi`: quasar-spl 0.2.0 has no public helper for it. The mint is created with `quasar_lang::system::create`, and `mint_tokens` calls `token::mint_to`.
 - The mint and token account in `mint_tokens` are `InterfaceAccount<Mint>` and `InterfaceAccount<TokenAccount>`, with `Program<Token>` limiting the call to classic SPL Token.

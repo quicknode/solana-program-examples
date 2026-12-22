@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. All four instructions, their discriminators (`0` to `3`), their accounts and the mint `initialize` creates are unchanged.
+- Moved to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 programs with Solana CLI 4.x and Rust 1.100. All four instructions, their discriminators (`0` to `3`), their accounts and the mint `initialize` creates are unchanged.
 - Instruction arguments are read from instruction-data structs: `FeeConfig` (`transfer_fee_basis_points: u16`, `maximum_fee: u64`) for `initialize` and `update_fee`, and `TransferArgs` (`amount: u64`, `fee: u64`) for `transfer`. The bytes on the wire are the same: the discriminator, then the fields packed little-endian in that order.
 - The Token-2022 calls are built with `quasar_lang::cpi::Cpi` and the mint is created with `quasar_lang::system::create`.
 - The Token-2022 program account is `Program<Token2022>` from `quasar-spl`, which replaces the crate's own `Token2022Program` marker type. The program ID is the same.

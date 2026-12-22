@@ -2,9 +2,7 @@
 //! All integer, all `checked_*`, multiply-before-divide, rounding toward the
 //! program. Errors are `ProgramError::Custom(code)`; the codes are listed here.
 
-use quasar_lang::prelude::*;
-
-use crate::last_restart::LastRestartSlot;
+use quasar_lang::{prelude::*, sysvar::LastRestartSlot};
 
 use crate::constants::{
     BASIS_POINTS_DENOMINATOR, FUNDING_PRECISION, HAIRCUT_PRECISION, MAX_PRICE_STALENESS_SLOTS,
@@ -121,7 +119,9 @@ pub fn read_oracle_price(
     // price is hours old. With leverage a stale price is amplified into a
     // market-wide equity error, so reject any price stamped at or before the
     // restart slot; the pool pauses valuation until the publisher posts
-    // again. Zero means the cluster has never restarted.
+    // again. Zero means the cluster has never restarted. Quasar's built-in
+    // `LastRestartSlot` reads the sysvar (SIMD-0047) with the
+    // `sol_get_sysvar` syscall.
     let last_restart = LastRestartSlot::get()?.last_restart_slot;
     if last_restart != 0 && last_update_slot <= last_restart {
         return Err(err(error::PRICE_PREDATES_RESTART));
@@ -438,13 +438,13 @@ pub fn traders_accrued_funding(
     pool: &Account<Pool>,
     rounding: Rounding,
 ) -> Result<i128, ProgramError> {
-    let index = pool.cumulative_funding.get();
-    let longs = i128::try_from(pool.long_size.get()).map_err(|_| overflow())?;
-    let shorts = i128::try_from(pool.short_size.get()).map_err(|_| overflow())?;
+    let index = pool.cumulative_funding();
+    let longs = i128::try_from(pool.long_size()).map_err(|_| overflow())?;
+    let shorts = i128::try_from(pool.short_size()).map_err(|_| overflow())?;
     let numerator = longs
         .checked_sub(shorts)
         .and_then(|size| size.checked_mul(index))
-        .and_then(|weight| weight.checked_sub(pool.net_entry_funding.get()))
+        .and_then(|weight| weight.checked_sub(pool.net_entry_funding()))
         .ok_or_else(overflow)?;
     let floored = numerator
         .checked_div_euclid(FUNDING_PRECISION)

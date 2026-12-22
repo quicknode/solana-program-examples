@@ -26,10 +26,15 @@ pub enum OptionsError {
     CustodyInvariantViolated,
     /// Option terms differ from the terms the buyer agreed to.
     OptionTermsChanged,
+    // Never returned: this build takes Classic Token Program tokens only, so
+    // no token can carry a transfer fee. `#[error_code]` numbers variants by
+    // position and takes no explicit codes, so this variant holds 6011, the
+    // code the Anchor builds give it, and `NotUpgradeAuthority` keeps 6012
+    // in every build.
+    /// Tokens with a transfer fee are not supported.
+    TransferFeeNotSupported,
     // Returned by `initialize_market` when `admin` is not the program's
-    // upgrade authority. The Anchor builds use 6011 for an error this build
-    // does not have, so the code is set to keep this one the same number in
-    // every build.
+    // upgrade authority.
     /// Only the program's upgrade authority can create a market.
-    NotUpgradeAuthority = 6012,
+    NotUpgradeAuthority,
 }

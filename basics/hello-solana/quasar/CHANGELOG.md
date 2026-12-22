@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `5d6adbb`), which builds SBPFv3 with
+- Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds SBPFv3 with
   Solana CLI 4.x and Rust 1.100. The `hello` instruction, its discriminator (0), its accounts and
   the logged messages are unchanged.
 - Quasar 0.2.0 has no public logging function, so the program logs through `solana-msg`'s

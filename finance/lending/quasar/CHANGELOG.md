@@ -4,12 +4,17 @@
 
 ### Changed
 
-- Ported the program to Quasar 0.2.0 (rev `5d6adbb`). Instructions,
+- Ported the program to Quasar 0.2.0 (rev `1515a67`). Instructions,
   discriminators, account order, account layouts, seeds, custom error codes
   and the program ID are unchanged, and each instruction's data has the same
   bytes. The tests moved to `tests/lending.rs` and run on `quasar-test`. The
   clock-warp scenarios that used `quasar-svm` now set `quasar-test`'s
   runtime sysvars directly.
+- The program reads quasar-lang's built-in `LastRestartSlot` sysvar and no
+  longer declares its own (`src/last_restart.rs` is gone): Quasar seals
+  `SysvarData`, so a program cannot implement it for its own type. The
+  sysvar's address and 8-byte layout are the same, so restart handling is
+  unchanged.
 - Clients now pass every account, PDAs included, in field order: the 0.2.0
   generated client derives none of them.
 - `LendingMarket` and `Obligation` store an `owner` field, which Quasar

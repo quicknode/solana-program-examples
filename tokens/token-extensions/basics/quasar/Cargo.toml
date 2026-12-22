@@ -26,12 +26,12 @@ debug = ["quasar-lang/debug"]
 # Quasar 0.2.0-release, pinned by rev: the 0.2.0 crates are not on crates.io
 # yet. Keep this rev in lockstep with the CLI rev installed by
 # .github/workflows/quasar.yml.
-quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
-quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
+quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 
 [dev-dependencies]
-quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
-mollusk-svm-programs-token = "0.16.2"
+quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
+mollusk-svm-programs-token = "=0.17.1-agave-4.5.0-rc.1"
 solana-program-option = "=3.0.0"
 solana-program-pack = "=3.1.0"
 spl-token-interface = "=2.0.0"

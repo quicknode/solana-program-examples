@@ -4,14 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [2026-12-18] - Quasar examples move to Quasar 0.2.0
+## [2026-12-22] - Quasar examples move to Quasar 0.2.0
 
-- Every Quasar example now builds on Quasar 0.2.0 (`0.2.0-release`, rev `5d6adbb`) instead of
+- Every Quasar example now builds on Quasar 0.2.0 (`0.2.0-release`, rev `1515a67`) instead of
   0.1.0 (rev `be60fca`). 0.1.0 could not build with Solana CLI 4.x, which builds SBPFv3, or with
   Rust 1.100 (issue #239). 0.2.0 is a rewrite, so the program code, `Quasar.toml` and every test
   changed. Tests now run the built program under Mollusk through `quasar-test`.
 - The Quasar workflow now installs Solana CLI 4.3.2, the same version as the Anchor workflows, and
-  the root `rust-toolchain.toml` moves from Rust 1.99.0 to 1.100.1.
+  the root `rust-toolchain.toml` moves from Rust 1.99.0 to 1.99.1, the oldest Rust the 0.2.0 test
+  dependencies build with. Rust 1.100 no longer breaks Quasar and comes in a separate change.
 - Breaking for clients: 0.2.0 changes some wire formats and error codes. Each example's CHANGELOG
   lists the changes that affect it.
 - `docs/quasar-0.2-migration.md` explains how to port a 0.1.0 program.

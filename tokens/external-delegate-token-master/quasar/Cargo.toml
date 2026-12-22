@@ -26,8 +26,8 @@ debug = ["quasar-lang/debug"]
 # Quasar 0.2.0-release, pinned by rev: the 0.2.0 crates are not on crates.io
 # yet. Keep this rev in lockstep with the CLI rev installed by
 # .github/workflows/quasar.yml.
-quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
-quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-lang = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
+quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # Keccak-256 and secp256k1 public key recovery: on SBF they call the runtime's
 # `sol_keccak256` and `sol_secp256k1_recover` syscalls, which Quasar 0.2.0
 # does not expose.
@@ -35,7 +35,7 @@ solana-keccak-hasher = "3.1"
 solana-secp256k1-recover = "3.3"
 
 [dev-dependencies]
-quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "5d6adbb" }
+quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # Signs test transfer authorizations with a fixed secp256k1 key so tests can
 # exercise the Ethereum-signature path end to end.
 libsecp256k1 = "0.7.2"

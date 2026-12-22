@@ -25,13 +25,10 @@ other signer with `NOT_UPGRADE_AUTHORITY` (24).
   and a short at once. Here the position PDA is `[b"position", pool, owner]`
   and the side is stored in the account. A trader therefore holds a single
   open position per pool here.
-- **A hand-declared `LastRestartSlot` sysvar.** quasar-lang ships only the
-  Clock and Rent sysvars, so `src/last_restart.rs` declares the 8-byte layout
-  and implements Quasar's `SysvarData` for it, which reads it with the same
-  `sol_get_sysvar` syscall.
-  `read_oracle_price` uses it to reject prices published before a cluster
-  restart, which slot-based staleness alone cannot catch (a halt passes hours
-  of wall-clock time in zero slots).
+- **Restart handling reads Quasar's `LastRestartSlot` sysvar.**
+  `read_oracle_price` reads `quasar_lang::sysvar::LastRestartSlot` to reject
+  prices published before a cluster restart, which slot-based staleness
+  alone cannot catch (a halt passes hours of wall-clock time in zero slots).
 - **Oracle feed in tests.** Rather than a separate mock-oracle program, the
   tests write the feed account's bytes directly (price, scale, last-update
   slot, confidence) as a system-owned account, and the program reads them the
