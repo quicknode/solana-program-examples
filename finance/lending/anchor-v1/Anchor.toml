@@ -3,7 +3,7 @@
 package_manager = "pnpm"
 # Pinned to match the rest of solana-program-examples (see tokens/token-swap).
 # Unpin when the repo-wide Solana version is bumped.
-solana_version = "3.1.8"
+solana_version = "4.3.2"
 
 [features]
 resolution = true

@@ -311,7 +311,7 @@ on its own.
 
 ## Setup
 
-- Rust and the Solana toolchain (`cargo-build-sbf`), Anchor 1.2.1, Solana 3.1.8.
+- Rust and the Solana toolchain (`cargo-build-sbf`), Anchor 1.2.1, Solana 4.3.2.
 - This program has no client/JavaScript code; tests are Rust + LiteSVM.
 
 ## Testing

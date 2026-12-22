@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Toolchain versions line up
+
+- Every `Anchor.toml` named Solana 3.1.8 in `solana_version`, while CI installs the Solana CLI
+  4.3.2 and the LiteSVM tests run the 4.3.2 runtime. They name 4.3.2.
+- The Biome workflow ran on Node 20.20.2 and the Anchor workflows on Node 26.13.1. Both use
+  26.13.1.
+
 ## [2026-12-22] - Frontend apps removed
 
 - Removed the three TypeScript frontend apps: `finance/managed-fund/anchor/app` and
