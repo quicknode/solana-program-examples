@@ -1,7 +1,9 @@
 // In this example the same PDA is used as both the address of the mint account and the mint authority
 // This is to demonstrate that the same PDA can be used for both the address of an account and CPI signing
 use {
+    crate::errors::TokenMinterError,
     anchor_lang::prelude::*,
+    anchor_lang::solana_program::bpf_loader_upgradeable,
     anchor_spl::{
         metadata::{
             create_metadata_accounts_v3, mpl_token_metadata::types::DataV2,
@@ -13,8 +15,19 @@ use {
 
 #[derive(Accounts)]
 pub struct CreateTokenAccountConstraints<'info> {
+    /// Pays the rent and must be the program's upgrade authority
     #[account(mut)]
     pub payer: Signer<'info>,
+
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+    )]
+    pub program_data: Account<'info, ProgramData>,
 
     // Create mint account
     // Same PDA as address of the account and mint/freeze authority
@@ -51,6 +64,17 @@ pub fn handle_create_token(
     token_symbol: String,
     token_uri: String,
 ) -> Result<()> {
+    // The token's name, symbol and URI are set once and the program has no
+    // instruction to change them. Only the wallet that can upgrade the
+    // program may create the token: that wallet already controls the
+    // program's code, so this trusts nobody new. Without this check the first
+    // wallet to call would choose the name, symbol and URI.
+    require!(
+        context.accounts.program_data.upgrade_authority_address
+            == Some(context.accounts.payer.key()),
+        TokenMinterError::NotUpgradeAuthority
+    );
+
     msg!("Creating metadata account");
 
     // PDA signer seeds

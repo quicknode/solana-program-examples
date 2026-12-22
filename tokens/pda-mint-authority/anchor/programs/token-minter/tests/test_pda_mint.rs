@@ -5,6 +5,7 @@ use {
     },
     anchor_v2_testing::{litesvm::LiteSVM, Keypair, Signer},
     solana_kite::{create_wallet, get_token_account_balance, send_transaction_from_instructions},
+    token_minter::errors::TokenMinterError,
 };
 
 /// Decimals configured by the program's `mint::decimals` constraint in
@@ -69,8 +70,33 @@ fn setup() -> (LiteSVM, Address, Keypair) {
     svm.add_program(metadata_program_id(), metadata_bytes)
         .unwrap();
 
+    // `payer` deployed the program, so it is the upgrade authority and the
+    // only wallet that can create the token.
     let payer = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &program_id, &payer.pubkey());
     (svm, program_id, payer)
+}
+
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address(program_id: &Address) -> Address {
+    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Address::find_program_address(&[program_id.as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Address, upgrade_authority: &Address) {
+    let program_data = program_data_address(program_id);
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
 }
 
 #[test]
@@ -92,6 +118,7 @@ fn test_create_token_and_mint() {
         .data(),
         token_minter::accounts::CreateTokenAccountConstraints {
             payer: payer.pubkey(),
+            program_data: program_data_address(&program_id),
             mint_account: mint_pda,
             metadata_account,
             token_program: token_program_id(),
@@ -168,6 +195,7 @@ fn test_create_token_succeeds_when_the_mint_address_already_holds_lamports() {
         .data(),
         token_minter::accounts::CreateTokenAccountConstraints {
             payer: payer.pubkey(),
+            program_data: program_data_address(&program_id),
             mint_account: mint_pda,
             metadata_account,
             token_program: token_program_id(),
@@ -188,4 +216,87 @@ fn test_create_token_succeeds_when_the_mint_address_already_holds_lamports() {
         svm.minimum_balance_for_rent_exemption(82),
         "the payer tops the mint up to the rent minimum and no further"
     );
+}
+
+/// Maria (`payer`) deployed the program, so she is its upgrade authority.
+/// Before she has created the token, Mallory calls `create_token` with a
+/// name, symbol and URI of her own. The token can only be created once and
+/// its metadata cannot be changed, so if the first caller were accepted,
+/// Mallory would name the token for good.
+#[test]
+fn test_only_the_upgrade_authority_can_create_the_token() {
+    let (mut svm, program_id, maria) = setup();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let (mint_pda, _bump) = Address::find_program_address(&[b"mint"], &program_id);
+    let metadata_account = derive_metadata_pda(&mint_pda);
+
+    let create_token_instruction = |payer: &Keypair, name: &str, symbol: &str, uri: &str| {
+        Instruction::new_with_bytes(
+            program_id,
+            &token_minter::instruction::CreateToken {
+                token_name: name.to_string(),
+                token_symbol: symbol.to_string(),
+                token_uri: uri.to_string(),
+            }
+            .data(),
+            token_minter::accounts::CreateTokenAccountConstraints {
+                payer: payer.pubkey(),
+                program_data: program_data_address(&program_id),
+                mint_account: mint_pda,
+                metadata_account,
+                token_program: token_program_id(),
+                token_metadata_program: metadata_program_id(),
+                system_program: system_program::ID,
+                rent: rent_sysvar_id(),
+            }
+            .to_account_metas(None),
+        )
+    };
+
+    let result = send_transaction_from_instructions(
+        &mut svm,
+        vec![create_token_instruction(
+            &mallory,
+            "Mallory Coin",
+            "MALLORY",
+            "https://mallory.example/token.json",
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    // v2's `#[error_code]` does not log the variant name, so the failure
+    // carries only the custom code: the enum discriminant plus Anchor's 6000
+    // offset.
+    let not_upgrade_authority = 6000 + TokenMinterError::NotUpgradeAuthority as u32;
+    let error = format!("{:?}", result.err().expect("Mallory must be refused"));
+    assert!(
+        error.contains(&format!("Custom({not_upgrade_authority})")),
+        "expected NotUpgradeAuthority, got: {error}"
+    );
+    assert!(
+        svm.get_account(&mint_pda).is_none(),
+        "Mallory created the token"
+    );
+
+    // Maria creates the token with the name she chose.
+    send_transaction_from_instructions(
+        &mut svm,
+        vec![create_token_instruction(
+            &maria,
+            "Solana Gold",
+            "GOLDSOL",
+            "https://example.com/token.json",
+        )],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .unwrap();
+    let metadata = svm
+        .get_account(&metadata_account)
+        .expect("metadata should exist");
+    let contains = |needle: &[u8]| metadata.data.windows(needle.len()).any(|w| w == needle);
+    assert!(contains(b"Solana Gold"));
+    assert!(!contains(b"Mallory Coin"));
 }
