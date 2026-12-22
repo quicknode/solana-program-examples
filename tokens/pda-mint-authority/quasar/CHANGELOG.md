@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026-12-22]
+
+### Fixed
+
+- Only the program's upgrade authority can call `create_mint`. Any wallet could call it, so the
+  first caller after deployment chose the token's decimals for good. The instruction now takes
+  the program's `ProgramData` account as its second account, after `payer`, and fails with the
+  new `NotUpgradeAuthority` error (6000) unless `payer` is the upgrade authority. Any wallet can
+  still mint.
+
 ## [2026-12-17]
 
 ### Fixed

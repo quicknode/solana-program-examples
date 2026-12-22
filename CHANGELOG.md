@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - PDA mint authority: only the upgrade authority creates the token
+
+- The create instruction could be called by any wallet, in all three versions. It creates the
+  program's one token with the name, symbol and URI the caller passes (in the Quasar version, the
+  decimals), and nothing can change them afterwards, so the first wallet to call it after
+  deployment fixed them for good.
+- The signer must be the program's upgrade authority, read from the program's `ProgramData`
+  account. Any other wallet is refused with `NotUpgradeAuthority`. Any wallet can still mint.
+- Breaking for clients: one new read-only account, `program_data`, after `payer`.
+
 ## [2026-12-22] - PDA rent payer: only the upgrade authority sets up the rent vault
 
 - `init_rent_vault` could be called by any wallet, in all three versions. It creates the one rent

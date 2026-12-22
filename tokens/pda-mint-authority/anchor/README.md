@@ -8,12 +8,15 @@
 
 Mint tokens with a PDA as mint authority, so only the program can mint. The program lets any wallet mint any amount: see [Who can mint](../README.md#who-can-mint).
 
+Only the program's upgrade authority can create the token, because the creator chooses its name, symbol and URI for good: see [Who can create the token](../README.md#who-can-create-the-token). `create_token` takes the program's `ProgramData` account as its second account, after `payer`, and fails with `NotUpgradeAuthority` for any other payer.
+
 See also: [Pda Mint Authority overview](../README.md) and the [repository catalog](../../../README.md).
 
 ## Major concepts
 
 - PDA mint authority
 - CPI mint_to
+- Reading the upgrade authority from the program's `ProgramData` account
 - Amounts: `mint_token` takes `amount` in **minor units**, the raw integer the token program operates on. Clients convert from major units offchain: 1 token with 9 decimals is `1 * 10^9` minor units. The program never scales amounts onchain.
 
 ## Setup
