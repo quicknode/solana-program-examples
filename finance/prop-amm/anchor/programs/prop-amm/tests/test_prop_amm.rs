@@ -94,6 +94,71 @@ fn assert_fails_with_anchor_error<T>(result: Result<T, String>, expected: Anchor
     assert_fails_with_code(result, code);
 }
 
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address() -> Address {
+    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Address::find_program_address(&[prop_amm::id().as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Address) {
+    let program_data = program_data_address();
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
+}
+
+/// The market address for a token pair.
+fn market_address(base_mint: &Address, quote_mint: &Address) -> Address {
+    Address::find_program_address(
+        &[b"market", base_mint.as_ref(), quote_mint.as_ref()],
+        &prop_amm::id(),
+    )
+    .0
+}
+
+/// An `initialize_market` instruction signed by `operator` for the given
+/// token pair and oracle feed.
+fn initialize_market_instruction(
+    operator: &Address,
+    base_mint: &Address,
+    quote_mint: &Address,
+    feed: &Address,
+    parameters: MarketParameters,
+) -> Instruction {
+    let market = market_address(base_mint, quote_mint);
+    let base_vault =
+        Address::find_program_address(&[b"base_vault", market.as_ref()], &prop_amm::id()).0;
+    let quote_vault =
+        Address::find_program_address(&[b"quote_vault", market.as_ref()], &prop_amm::id()).0;
+    Instruction::new_with_bytes(
+        prop_amm::id(),
+        &prop_amm::instruction::InitializeMarket { parameters }.data(),
+        prop_amm::accounts::InitializeMarketAccountConstraints {
+            operator: *operator,
+            program_data: program_data_address(),
+            market,
+            base_mint: *base_mint,
+            quote_mint: *quote_mint,
+            oracle_feed: *feed,
+            base_vault,
+            quote_vault,
+            token_program: token_program_id(),
+            associated_token_program: ata_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
 /// One deployed market plus the keys needed to drive it.
 struct Market {
     svm: LiteSVM,
@@ -144,7 +209,10 @@ impl Market {
             .unwrap();
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
+        // `operator` deployed the program, so it is the upgrade authority and
+        // the only wallet that can create a market.
         let operator = create_wallet(&mut svm, 100_000_000_000).unwrap();
+        set_upgrade_authority(&mut svm, &operator.pubkey());
         let base_mint = create_token_mint(&mut svm, &operator, NVDAX_DECIMALS, None, None).unwrap();
         let quote_mint = create_token_mint(&mut svm, &operator, USDC_DECIMALS, None, None).unwrap();
 
@@ -176,32 +244,18 @@ impl Market {
         .unwrap();
         let feed = feed_keypair.pubkey();
 
-        let market = Address::find_program_address(
-            &[b"market", base_mint.as_ref(), quote_mint.as_ref()],
-            &prop_amm::id(),
-        )
-        .0;
+        let market = market_address(&base_mint, &quote_mint);
         let base_vault =
             Address::find_program_address(&[b"base_vault", market.as_ref()], &prop_amm::id()).0;
         let quote_vault =
             Address::find_program_address(&[b"quote_vault", market.as_ref()], &prop_amm::id()).0;
 
-        let initialize_market = Instruction::new_with_bytes(
-            prop_amm::id(),
-            &prop_amm::instruction::InitializeMarket { parameters }.data(),
-            prop_amm::accounts::InitializeMarketAccountConstraints {
-                operator: operator.pubkey(),
-                market,
-                base_mint,
-                quote_mint,
-                oracle_feed: feed,
-                base_vault,
-                quote_vault,
-                token_program: token_program_id(),
-                associated_token_program: ata_program_id(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
+        let initialize_market = initialize_market_instruction(
+            &operator.pubkey(),
+            &base_mint,
+            &quote_mint,
+            &feed,
+            parameters,
         );
         send_transaction_from_instructions(
             &mut svm,
@@ -1186,6 +1240,75 @@ fn test_market_owns_both_vaults() {
         market.token_account_owner(&market.quote_vault),
         market.market
     );
+}
+
+/// Maria (the operator) deployed the program, so she is its upgrade
+/// authority. Mallory calls `initialize_market` for a token pair that has no
+/// market yet, with a 99.99% spread. There is one market per pair and its
+/// creator becomes the operator, so if the first caller could create it
+/// Mallory would hold the pair's only market for as long as she liked. Only
+/// the upgrade authority may create a market.
+#[test]
+fn test_only_the_upgrade_authority_can_create_a_market() {
+    let mut market = Market::new(dollars(165));
+    let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let base_mint =
+        create_token_mint(&mut market.svm, &mallory, NVDAX_DECIMALS, None, None).unwrap();
+    let quote_mint =
+        create_token_mint(&mut market.svm, &mallory, USDC_DECIMALS, None, None).unwrap();
+    let new_market = market_address(&base_mint, &quote_mint);
+
+    let mallory_parameters = MarketParameters {
+        oracle_scale: ORACLE_SCALE,
+        spread_bps: 9_999,
+        max_confidence_bps: MAX_CONFIDENCE_BPS,
+    };
+    let result = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![initialize_market_instruction(
+            &mallory.pubkey(),
+            &base_mint,
+            &quote_mint,
+            &market.feed,
+            mallory_parameters,
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"));
+    assert_fails_with(result, PropAmmError::NotUpgradeAuthority);
+    assert!(
+        market.svm.get_account(&new_market).is_none(),
+        "Mallory created the market"
+    );
+
+    // Maria creates the market for the same pair and is recorded as its
+    // operator.
+    let maria_parameters = MarketParameters {
+        oracle_scale: ORACLE_SCALE,
+        spread_bps: SPREAD_BPS,
+        max_confidence_bps: MAX_CONFIDENCE_BPS,
+    };
+    let maria = market.operator.insecure_clone();
+    send_transaction_from_instructions(
+        &mut market.svm,
+        vec![initialize_market_instruction(
+            &maria.pubkey(),
+            &base_mint,
+            &quote_mint,
+            &market.feed,
+            maria_parameters,
+        )],
+        &[&maria],
+        &maria.pubkey(),
+        None,
+    )
+    .expect("the upgrade authority creates the market");
+    let account = market.svm.get_account(&new_market).expect("market exists");
+    let state = MarketState::try_deserialize(&mut account.data.as_slice()).unwrap();
+    assert_eq!(state.operator, maria.pubkey());
+    assert_eq!(state.spread_bps, SPREAD_BPS);
 }
 
 #[test]

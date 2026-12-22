@@ -8,6 +8,16 @@ math. This page only covers what differs in the Quasar version.
 
 **Pool upgrades.** New pools initialize `net_entry_funding` to zero. For an existing pool, update the account layout and reconstruct this signed total from all open positions at one snapshot before resuming operations. Resizing alone cannot reconstruct historical funding.
 
+**Who can create a pool.** Only the program's upgrade authority can call
+`initialize_pool`. A pool's address comes from its collateral token and oracle
+feed, so there is one pool per pair, and its fees, margins and authority are
+fixed when it is created. If anyone could call it, the first caller would
+choose those parameters for the pair. The upgrade authority already controls
+the program's code, so this trusts nobody new. `initialize_pool` takes the
+program's `ProgramData` account as `program_data`, after `custody_vault` and
+before `token_program`, reads the upgrade authority from it, and refuses any
+other signer with `NOT_UPGRADE_AUTHORITY` (24).
+
 ## Differences from the Anchor version
 
 - **One position per trader per pool.** The Anchor version seeds the position
@@ -40,6 +50,8 @@ Tests run in-process with [`quasar-svm`](https://github.com/blueshift-gg/quasar-
 They build the program, set up a collateral mint, oracle feed, and funded
 wallets, then exercise:
 
+- pool creation refused to anyone but the program's upgrade authority
+  (`only_the_upgrade_authority_can_create_a_pool`)
 - pool initialization, including its checks on the initial margin (above the
   maintenance margin, at most 10,000 basis points), the close fee (below the
   maintenance margin) and the price band (above zero, below 10,000 basis
@@ -114,8 +126,8 @@ Program errors are `ProgramError::Custom` codes listed in
 `instructions/shared.rs`, with the same names as the Anchor version's
 `PerpError` variants in upper snake case: `INITIAL_MARGIN_NOT_MET` (2),
 `INITIAL_MARGIN_NOT_ABOVE_MAINTENANCE` (19), `INVALID_PRICE_DEVIATION` (20),
-`PRICE_OUTSIDE_BAND` (21), `PROFIT_NOT_MATURED` (22) and
-`PRICE_FEED_NOT_FROM_ORACLE` (23) among them.
+`PRICE_OUTSIDE_BAND` (21), `PROFIT_NOT_MATURED` (22),
+`PRICE_FEED_NOT_FROM_ORACLE` (23) and `NOT_UPGRADE_AUTHORITY` (24) among them.
 `update_price_average` is discriminator 7. `initialize_pool` takes the Anchor
 version's `PoolParameters` fields as separate arguments, ending with
 `insurance_fee_bps` and `profit_warmup_slots`.

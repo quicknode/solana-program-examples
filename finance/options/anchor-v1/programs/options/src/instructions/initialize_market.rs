@@ -1,4 +1,5 @@
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::constants::{
@@ -12,6 +13,18 @@ pub fn handle_initialize_market(
     context: Context<InitializeMarketAccountConstraints>,
     fee_bps: u16,
 ) -> Result<()> {
+    // There is one market per pair of tokens, and it can only be created
+    // once. It names the admin, who collects the fees, and fixes the fee
+    // taken from every premium. Only the wallet that can upgrade the program
+    // may create it: that wallet already controls the program's code, so
+    // this trusts nobody new. Without this check the first wallet to call
+    // would choose the admin and the fee for the pair.
+    require!(
+        context.accounts.program_data.upgrade_authority_address
+            == Some(context.accounts.admin.key()),
+        OptionsError::NotUpgradeAuthority
+    );
+
     // The market records the amounts sent to its vaults, so a token that
     // keeps a fee from every transfer cannot be either of its two tokens.
     require_no_transfer_fee(&context.accounts.underlying_mint.to_account_info())?;
@@ -47,6 +60,8 @@ pub fn handle_initialize_market(
 
 #[derive(Accounts)]
 pub struct InitializeMarketAccountConstraints<'info> {
+    /// Pays the rent, becomes the market's admin and must be the program's
+    /// upgrade authority.
     #[account(mut)]
     pub admin: Signer<'info>,
 
@@ -88,6 +103,16 @@ pub struct InitializeMarketAccountConstraints<'info> {
         token::token_program = token_program,
     )]
     pub quote_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    /// This program's `ProgramData` account, which the loader keeps at the
+    /// address derived from the program's address. It stores the program's
+    /// upgrade authority.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+    )]
+    pub program_data: Account<'info, ProgramData>,
 
     pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,

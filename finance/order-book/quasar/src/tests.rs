@@ -51,10 +51,38 @@ const AUTHORITY_QUOTE: Pubkey = Pubkey::new_from_array([14; 32]);
 const ATTACKER: Pubkey = Pubkey::new_from_array([15; 32]);
 const ATTACKER_QUOTE: Pubkey = Pubkey::new_from_array([16; 32]);
 
-/// Register the authority, both mints, the pre-created order-book account, and
-/// initialize the market. Returns the Market PDA.
-fn init_market(test: &mut Test) -> Pubkey {
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
+/// Register the authority, both mints and the pre-created order-book account:
+/// everything `initialize_market` needs. `AUTHORITY` deployed the program, so
+/// it is the upgrade authority and the only wallet that can create a market.
+fn add_market_prerequisites(test: &mut Test) {
     test.add(Wallet::new().at(AUTHORITY));
+    add_program_data(test, AUTHORITY);
     test.add(
         Mint::new(AUTHORITY)
             .at(BASE_MINT)
@@ -77,10 +105,16 @@ fn init_market(test: &mut Test) -> Pubkey {
         5_000_000_000,
         vec![0u8; ORDER_BOOK_ACCOUNT_SIZE],
     ));
+}
+
+/// Set up the prerequisites and initialize the market. Returns the Market PDA.
+fn init_market(test: &mut Test) -> Pubkey {
+    add_market_prerequisites(test);
 
     test.send(InitializeMarketInstruction {
         authority: AUTHORITY,
         order_book: ORDER_BOOK,
+        program_data: program_data_address(),
         base_mint: BASE_MINT,
         quote_mint: QUOTE_MINT,
         fee_basis_points: FEE_BASIS_POINTS,
@@ -207,6 +241,51 @@ fn initialize_market_stamps_market_and_order_book(test: &mut Test) {
     let mut id_bytes = [0u8; 8];
     id_bytes.copy_from_slice(&order_book.data[next_order_id_offset..next_order_id_offset + 8]);
     assert_eq!(u64::from_le_bytes(id_bytes), 1, "next_order_id starts at 1");
+}
+
+/// The market for a pair of tokens can be created once, and whoever creates
+/// it becomes its authority and fixes its fee. Mallory (`ATTACKER`), who is
+/// not the program's upgrade authority, tries to create the market first with
+/// a 100% taker fee that she would collect. She is refused with
+/// `NotUpgradeAuthority` and nothing is created. Maria (`AUTHORITY`), the
+/// upgrade authority, then creates the market and is recorded as its
+/// authority.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_a_market(test: &mut Test) {
+    add_market_prerequisites(test);
+    test.add(Wallet::new().at(ATTACKER));
+    let market = test.derive_pda(Market::seeds(&BASE_MINT, &QUOTE_MINT));
+
+    let mallory_fee_basis_points: u16 = 10_000;
+    test.send(InitializeMarketInstruction {
+        authority: ATTACKER,
+        order_book: ORDER_BOOK,
+        program_data: program_data_address(),
+        base_mint: BASE_MINT,
+        quote_mint: QUOTE_MINT,
+        fee_basis_points: mallory_fee_basis_points,
+        tick_size: TICK_SIZE,
+        base_lot_size: BASE_LOT_SIZE,
+        quote_lot_size: QUOTE_LOT_SIZE,
+        min_order_size: MIN_ORDER_SIZE,
+    })
+    .fails_with(OrderBookError::NotUpgradeAuthority);
+    assert!(test.account(market).is_none(), "Mallory created the market");
+
+    test.send(InitializeMarketInstruction {
+        authority: AUTHORITY,
+        order_book: ORDER_BOOK,
+        program_data: program_data_address(),
+        base_mint: BASE_MINT,
+        quote_mint: QUOTE_MINT,
+        fee_basis_points: FEE_BASIS_POINTS,
+        tick_size: TICK_SIZE,
+        base_lot_size: BASE_LOT_SIZE,
+        quote_lot_size: QUOTE_LOT_SIZE,
+        min_order_size: MIN_ORDER_SIZE,
+    })
+    .succeeds();
+    assert_eq!(test.read::<Market>(market).authority, AUTHORITY);
 }
 
 #[quasar_test]

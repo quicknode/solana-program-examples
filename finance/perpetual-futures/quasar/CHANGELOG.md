@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- `initialize_pool` can only be called by the program's upgrade authority.
+  Anyone could call it before. A pool's address comes from its collateral
+  token and oracle feed, so there is one pool per pair, and the first caller
+  fixed its fees, margins and authority for good. Any other caller now fails
+  with `NOT_UPGRADE_AUTHORITY` (24). Tested by
+  `only_the_upgrade_authority_can_create_a_pool`.
 - `liquidate_position` charges the close fee, and takes it from the remaining
   equity before the liquidator's fee and the trader's refund. A liquidation
   used to charge no close fee, so a trader could avoid it by liquidating
@@ -16,6 +22,10 @@
 
 ### Changed
 
+- `initialize_pool` takes a new `program_data` account, the program's
+  `ProgramData` account, after `custody_vault` and before `token_program`.
+  Clients must pass it, and `authority` must be the program's upgrade
+  authority.
 - `Pool` adds `net_entry_funding`, the signed total of entry funding weights.
   Update decoders and reconstruct the total from open positions when
   migrating existing pools.

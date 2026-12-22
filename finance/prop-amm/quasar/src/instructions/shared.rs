@@ -26,6 +26,7 @@ pub mod error {
     pub const PRICE_PREDATES_RESTART: u32 = 13;
     pub const PRICE_FEED_NOT_FROM_ORACLE: u32 = 14;
     pub const INVENTORY_NOT_EMPTY: u32 = 15;
+    pub const NOT_UPGRADE_AUTHORITY: u32 = 16;
 }
 
 #[inline(always)]

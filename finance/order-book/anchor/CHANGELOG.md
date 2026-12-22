@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- `initialize_market` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`, appended to the error enum so existing codes keep their numbers). Any wallet could call it before. A market's address comes from its two tokens, so the first caller chose the fee, the lot sizes and the market authority for that pair for good. The instruction takes a new read-only account, `program_data`, after `authority` and before `token_program`; clients must pass the program's `ProgramData` address. New test: `only_the_upgrade_authority_can_create_a_market`.
+
 ## 2026-12-18
 
 - `initialize_market` refuses a token with the Token Extensions transfer fee extension (new error `TransferFeeNotSupported`). The program accepted any Token Extensions token, and with a transfer fee a vault receives less than the amount the program records, so its records would exceed what it holds. `initialize_market` now fails when the base or the quote token has the extension. Tested by `test_initialize_market_refuses_a_token_with_a_transfer_fee`; a Token Extensions token without the extension is still accepted.

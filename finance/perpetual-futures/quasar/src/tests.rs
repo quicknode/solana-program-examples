@@ -187,6 +187,7 @@ fn default_initialize_pool() -> InitializePoolInstruction {
         authority: ADMIN,
         collateral_mint: COLLATERAL_MINT,
         oracle_feed: FEED,
+        program_data: program_data_address(),
         oracle_scale: ORACLE_SCALE,
         funding_rate_per_second: 0,
         open_fee_bps: 10,
@@ -201,10 +202,38 @@ fn default_initialize_pool() -> InitializePoolInstruction {
     }
 }
 
+/// The loader that owns every upgradeable program and its `ProgramData`
+/// account.
+const UPGRADEABLE_LOADER_ID: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// The `ProgramData` account the loader keeps for this program.
+fn program_data_address() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+}
+
+/// Install this program's `ProgramData` account naming `upgrade_authority`,
+/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
+/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
+fn add_program_data(test: &mut Test, upgrade_authority: Pubkey) {
+    let mut data = vec![3, 0, 0, 0];
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(upgrade_authority.as_ref());
+    test.set_account(Account::new(
+        program_data_address(),
+        UPGRADEABLE_LOADER_ID,
+        1_000_000_000,
+        data,
+    ));
+}
+
 /// The world `initialize_pool` needs: the admin, the collateral mint, and a
-/// feed at $100.
+/// feed at $100. `ADMIN` deployed the program, so it is the upgrade authority
+/// and the only wallet that can create a pool.
 fn add_pool_prerequisites(test: &mut Test) {
     test.add(Wallet::new().at(ADMIN));
+    add_program_data(test, ADMIN);
     test.add(Mint::new(ADMIN).at(COLLATERAL_MINT).decimals(6));
     set_feed(test, dollars(100), 0);
 }
@@ -409,6 +438,32 @@ fn initialize_pool_creates_pool_vault_and_lp_mint(test: &mut Test) {
     assert_eq!(vault_owner, env.pool);
     let mint_authority = Pubkey::new_from_array(lp_mint.data[4..36].try_into().unwrap());
     assert_eq!(mint_authority, env.pool);
+}
+
+/// Maria (`ADMIN`) deployed the program, so she is its upgrade authority.
+/// Before she has created the pool for this collateral token and oracle feed,
+/// Mallory (`MALLORY`) calls `initialize_pool` with a 99.99% open fee. There
+/// is one pool per token and feed, and its parameters and authority never
+/// change, so if the first caller could create it Mallory would set its fees
+/// and collect them for good. Only the upgrade authority may create a pool.
+#[quasar_test]
+fn only_the_upgrade_authority_can_create_a_pool(test: &mut Test) {
+    const MALLORY: Pubkey = Pubkey::new_from_array([99; 32]);
+    add_pool_prerequisites(test);
+    test.add(Wallet::new().at(MALLORY));
+    let pool = test.derive_pda(Pool::seeds(&COLLATERAL_MINT, &FEED));
+
+    test.send(InitializePoolInstruction {
+        authority: MALLORY,
+        open_fee_bps: 9_999,
+        ..default_initialize_pool()
+    })
+    .fails_with(error::NOT_UPGRADE_AUTHORITY);
+    assert!(test.account(pool).is_none(), "Mallory created the pool");
+
+    // Maria creates the pool and is recorded as its authority.
+    test.send(default_initialize_pool()).succeeds();
+    assert_eq!(test.read::<Pool>(pool).authority, ADMIN);
 }
 
 #[quasar_test]

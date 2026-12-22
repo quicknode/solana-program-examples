@@ -115,7 +115,7 @@ Open and close fees are charged in [basis points](https://www.investopedia.com/t
 
 ### Participants
 
-- **Admin** (Pool operator): Operate the market and collect the program's slice of trading fees.
+- **Maria** (Admin, the pool operator): She deployed the program, so she is its upgrade authority. She operates the market and collects the program's slice of trading fees.
 - **Carol** (Liquidity provider): Earn fees by funding the pool and being the counterparty to traders.
 - **Alice** (Long trader): She has a thesis that NVDA will rise and wants leveraged upside without buying the stock.
 - **Bob** (Short trader): He thinks NVDA will fall and wants to profit from the downside.
@@ -125,9 +125,13 @@ Amounts below are shown in whole USDC; onchain they are minor units (× 10⁶). 
 
 ---
 
-### Step 1: Admin opens the market
+### Step 1: Maria opens the market
 
 **Instruction:** `initialize_pool(parameters)`
+
+Only the program's upgrade authority can create a pool. A pool's address comes from its collateral token and oracle feed, so there is one pool per pair, and its fees, margins and authority are fixed when it is created. If anyone could call `initialize_pool`, the first caller would choose those parameters for the pair. The upgrade authority already controls the program's code, so this trusts nobody new. The handler reads the upgrade authority from the program's `ProgramData` account and refuses any other signer with `NotUpgradeAuthority`.
+
+**Accounts passed:** `authority` (Maria, who signs, pays the rent and becomes `Pool.authority`), `pool`, `collateral_mint`, `oracle_feed`, `lp_mint`, `custody_vault`, `program_data` (the program's `ProgramData` account, at the address the upgradeable loader derives from the program's address), `token_program`, `associated_token_program`, `system_program`.
 
 The handler validates the parameters, records the program that owns the oracle feed account as `price_feed_program`, then reads the oracle once to seed the pool's average price at $100.
 
@@ -222,7 +226,7 @@ Bob's equity was still positive, so the $5 close fee and the $50 liquidation fee
 
 ---
 
-### Step 7: Admin collects the program's fees
+### Step 7: Maria collects the program's fees
 
 **Instruction:** `collect_fees()`
 
@@ -279,6 +283,7 @@ The tests run in-process with [LiteSVM](https://www.anchor-lang.com/docs/testing
 - withdrawals capped at `liquidity` while traders are down (`test_remove_liquidity_capped_at_liquidity`)
 - withdrawals capped at `liquidity` while funding is owed, and paid in full once the position closes (`test_withdrawal_capped_at_liquidity_while_funding_is_owed`)
 - the pool valued rounding up for a deposit and down for a withdrawal, each a minor unit in the pool's favour against the old valuation (`test_add_liquidity_values_the_pool_rounding_up`, `test_remove_liquidity_values_the_pool_rounding_down`)
+- pool creation refused to anyone but the program's upgrade authority (`test_only_the_upgrade_authority_can_create_a_pool`, which asserts `NotUpgradeAuthority`)
 - `initialize_pool`'s parameter checks, including an initial margin at or below the maintenance margin, a close fee at or above it (`test_initialize_pool_rejects_close_fee_at_or_above_maintenance_margin`), a price band outside its range, and an insurance fee of 10,000 basis points or more
 - every fee and the maintenance requirement rounding up (`test_fees_and_maintenance_requirement_round_up`), and `basis_points_of` at its boundaries
 - fee collection, and its refusal to anyone but the pool's authority (`test_collect_fees_requires_authority`, which asserts the constraint's own error code)

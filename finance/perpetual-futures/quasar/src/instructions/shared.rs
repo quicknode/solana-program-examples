@@ -36,6 +36,7 @@ pub mod error {
     pub const PRICE_OUTSIDE_BAND: u32 = 21;
     pub const PROFIT_NOT_MATURED: u32 = 22;
     pub const PRICE_FEED_NOT_FROM_ORACLE: u32 = 23;
+    pub const NOT_UPGRADE_AUTHORITY: u32 = 24;
 }
 
 #[inline(always)]
