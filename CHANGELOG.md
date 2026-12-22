@@ -4,6 +4,18 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Rust 1.100.1
+
+- `rust-toolchain.toml` moves from Rust 1.99.1 to 1.100.1, for every workflow. The repository
+  was held below 1.100 because Quasar 0.1.0's IDL build could not find its dependencies under
+  1.100's Cargo build-dir layout (issue #239). The examples now use Quasar 0.2.0, which builds
+  on 1.100.
+- No example changes: the Anchor v1, Anchor v2 and Quasar examples, the root workspace and the
+  Kani proof crates build, lint and pass their tests on 1.100.1 unchanged.
+- Cargo 1.100's new `unused_dependencies` warning reports `spl-token` and
+  `spl-associated-token-account` as unused in the Anchor v2 options, perpetual futures and prop
+  AMM programs. It is a warning, so CI still passes.
+
 ## [2026-12-22] - Quasar examples move to Quasar 0.2.0
 
 - Every Quasar example now builds on Quasar 0.2.0 (`0.2.0-release`, rev `1515a67`) instead of
