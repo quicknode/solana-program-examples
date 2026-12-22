@@ -2148,8 +2148,6 @@ dependencies = [
  "solana-kite",
  "solana-signer",
  "solana-sysvar 3.1.1",
- "spl-associated-token-account",
- "spl-token",
 ]
 
 [[package]]

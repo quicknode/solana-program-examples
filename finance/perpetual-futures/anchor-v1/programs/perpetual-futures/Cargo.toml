@@ -25,12 +25,6 @@ custom-panic = []
 # not let one party fund another's rent.
 anchor-lang = { version = "1.2.1", features = ["init-if-needed"] }
 anchor-spl = "1.2.1"
-# Not used directly. Declared so Cargo feature unification turns on
-# `no-entrypoint` for the spl-token that anchor-spl pulls in; without it the
-# integration-test binary links two `entrypoint` symbols (this program's and
-# spl-token's) and fails.
-spl-token = { version = "9.0.0", features = ["no-entrypoint"] }
-spl-associated-token-account = { version = "8.0.0", features = ["no-entrypoint"] }
 # For the LastRestartSlot sysvar (not re-exported by anchor-lang): the oracle
 # reader rejects prices from before a cluster restart. Same major as the
 # solana-sysvar anchor-lang itself uses, so only one copy is compiled in.

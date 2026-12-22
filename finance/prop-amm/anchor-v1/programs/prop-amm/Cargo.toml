@@ -28,10 +28,6 @@ anchor-spl = "1.2.1"
 # reader rejects prices from before a cluster restart. Same major as the
 # solana-sysvar anchor-lang itself uses, so only one copy is compiled in.
 solana-sysvar = "3"
-# Declared only so Cargo feature-unification turns on `no-entrypoint`; without
-# these the test binary links two `entrypoint` symbols and fails to build.
-spl-token = { version = "9.0.0", features = ["no-entrypoint"] }
-spl-associated-token-account = { version = "8.0.0", features = ["no-entrypoint"] }
 
 [dev-dependencies]
 litesvm = "=0.18.2"

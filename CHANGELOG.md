@@ -14,7 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   build, lint and pass their tests on 1.100.1.
 - Cargo 1.100's new `unused_dependencies` warning reported `spl-token` and
   `spl-associated-token-account` as unused in the Anchor v2 options, perpetual futures and prop
-  AMM programs. Nothing used them, so they are removed. These are the only example changes.
+  AMM programs. Nothing used them, so they are removed, from the Anchor v1 copies too: the root
+  clippy run does not cover those, but they had the same two unused lines. These are the only
+  example changes.
 
 ## [2026-12-22] - Quasar examples move to Quasar 0.2.0
 
