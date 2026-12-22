@@ -87,7 +87,10 @@ fn setup() -> Market {
     svm.add_program(betting_market::id(), program_bytes)
         .unwrap();
 
+    // `admin` deployed the program, so it is the upgrade authority and the
+    // only wallet that can create the config.
     let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
+    set_upgrade_authority(&mut svm, &admin.pubkey());
     let mint = create_token_mint(&mut svm, &admin, DECIMALS, None, None).unwrap();
 
     let fee_recipient = create_wallet(&mut svm, 10_000_000_000).unwrap();
@@ -102,6 +105,28 @@ fn setup() -> Market {
         fee_recipient,
         fee_recipient_ata,
     }
+}
+
+/// The `ProgramData` account the loader keeps for the program.
+fn program_data_address() -> Pubkey {
+    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
+        .parse()
+        .unwrap();
+    Pubkey::find_program_address(&[betting_market::id().as_ref()], &loader).0
+}
+
+/// LiteSVM deploys programs with no upgrade authority. This writes
+/// `upgrade_authority` into the program's `ProgramData` account, as a real
+/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
+/// 1-byte "has authority" flag, then the authority's address.
+fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Pubkey) {
+    let program_data = program_data_address();
+    let mut account = svm
+        .get_account(&program_data)
+        .expect("LiteSVM creates the ProgramData account");
+    account.data[12] = 1;
+    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
+    svm.set_account(program_data, account).unwrap();
 }
 
 // Move the clock to `unix_timestamp`. Also expires the blockhash, so a retried
@@ -173,6 +198,7 @@ fn initialize_config_ix(admin: Pubkey, mint: Pubkey, fee_recipient: Pubkey) -> I
             admin,
             token_mint: mint,
             config: config_pda(),
+            program_data: program_data_address(),
             token_program: token_program_id(),
             system_program: system_program::id(),
         }
@@ -663,6 +689,45 @@ fn initialize_config_with_token_extensions_token(
         None,
     );
     (market, result)
+}
+
+/// Maria (`market.admin`) deployed the program, so she is its upgrade
+/// authority. Before she has created the config, Mallory calls
+/// `initialize_config` with herself as the signer and as the fee recipient.
+/// The config can only be created once and its admin alone settles every
+/// event, so if the first caller could create it Mallory would choose the
+/// winning outcome of every event for good. Only the upgrade authority may
+/// create it.
+#[test]
+fn test_only_the_upgrade_authority_can_create_the_config() {
+    let mut market = setup();
+    let mallory = create_wallet(&mut market.svm, 10_000_000_000).unwrap();
+
+    let result = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![initialize_config_ix(
+            mallory.pubkey(),
+            market.mint,
+            mallory.pubkey(),
+        )],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+    assert_fails_with(result, BettingError::NotUpgradeAuthority);
+    assert!(
+        market.svm.get_account(&config_pda()).is_none(),
+        "Mallory created the config"
+    );
+
+    // Maria creates the config and is recorded as the admin.
+    init_config(&mut market);
+    let config = market
+        .svm
+        .get_account(&config_pda())
+        .expect("config exists");
+    // The admin follows the 8-byte discriminator.
+    assert_eq!(&config.data[8..40], market.admin.pubkey().as_ref());
 }
 
 /// A token that charges a transfer fee cannot be the stake token. Every bet

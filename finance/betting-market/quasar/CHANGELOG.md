@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- `initialize_config` can only be called by the program's upgrade authority (new error `NotUpgradeAuthority`). Before, anyone could call it, and the first wallet to call after deployment became the admin for good: Mallory could call it before the deployer, Maria, and then choose the winning outcome of every event. The handler reads the upgrade authority from the program's `ProgramData` account and requires it to be the signer. That wallet already controls the program's code, so this trusts nobody new. Tested by `only_the_upgrade_authority_can_create_the_config`. Breaking for clients: the instruction takes one new account, `program_data`, after `config`.
+
 ## [Unreleased] - 2026-10-05
 
 ### Changed

@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-22] - Betting market: only the upgrade authority creates the config
+
+- `initialize_config` could be called by any wallet, in all three versions. It creates the one
+  config account for the deployed program and records its caller as the admin, so the first wallet
+  to call it after deployment became the admin for good, and chose the betting token, the fee and
+  the fee recipient.
+- The signer must be the program's upgrade authority, read from the program's `ProgramData`
+  account. Any other wallet is refused with `NotUpgradeAuthority`.
+- Breaking for clients: one new read-only account, `program_data`, after `config`.
+
 ## [2026-12-22] - Order book, options, perpetual futures and prop AMM: only the upgrade authority creates a market
 
 - `initialize_market` (order book, options, prop AMM) and `initialize_pool` (perpetual futures)
