@@ -58,7 +58,7 @@ Install [elan](https://github.com/leanprover/elan), then run:
 lake build
 ```
 
-This builds the model, the proofs and the tests. The toolchain is pinned in `lean-toolchain` (Lean 4.36.0). The project uses core Lean only, without Mathlib, so a clean build takes under a minute.
+This builds the model, the proofs and the tests. The toolchain is pinned in `lean-toolchain` (Lean 4.37.1). The project uses core Lean only, without Mathlib, so a clean build takes under a minute.
 
 To check every declaration's axioms:
 

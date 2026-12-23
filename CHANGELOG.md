@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Tool and test library updates
+
+- Kani 0.69.0, up from 0.68.0.
+- Lean 4.37.1, up from 4.36.0.
+- Biome, husky, lint-staged, `package.json`, `pnpm-lock.yaml` and the TypeScript workflow are removed.
+  They checked 13 JSON and script files in a Rust repo. The Anchor workflows no longer install
+  Node or pnpm, and each `Anchor.toml` drops its `package_manager` line.
+- The 54 `.prettierignore` files are removed. Nothing in the repo runs Prettier.
+- Dependabot watches GitHub Actions only. Its Cargo entry covered the root workspace and none of
+  the per-project lockfiles.
+
 ## [2026-12-23] - Leftover files removed
 
 - Twelve `prepare.mjs` scripts are removed. Nothing referenced them, they needed a package the repo
