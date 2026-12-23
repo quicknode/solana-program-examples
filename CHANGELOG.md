@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - LiteSVM 0.18.5
+
+- Every Anchor v2 and Anchor v1 project tests on LiteSVM 0.18.5, up from 0.18.2. It runs the same
+  Agave 4.3.2 runtime, so the Solana CLI in CI stays at 4.3.2.
+- From 0.18.3, LiteSVM rejects a write to an account the running program does not own.
+- The root `Cargo.lock` drops entries for crates no project uses.
+
 ## [2026-12-23] - cross-program-invocation: hand does not write to the lever's account
 
 - The Anchor v2 hand program loaded the lever's `power` account as a writable `BorshAccount`, which
