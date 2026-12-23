@@ -15,15 +15,13 @@
       "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true"
     ]
   },
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.30.1",
   "keywords": [],
   "author": "Quicknode",
   "license": "MIT",
   "devDependencies": {
     "@biomejs/biome": "2.4.12",
-    "@types/node": "^20.9.0",
     "husky": "^9.0.11",
-    "lint-staged": "^15.4.3",
-    "typescript": "^5.2.2"
+    "lint-staged": "^15.4.3"
   }
 }
