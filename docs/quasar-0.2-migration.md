@@ -11,7 +11,7 @@ fails on 4.x. Its IDL build also links with `-L dependency=<dir>/deps`, which Ru
 new build-dir layout no longer creates. 0.2.0 builds with platform tools v1.57 and
 `--arch v3`, and builds the IDL with `cargo test`.
 
-Toolchain: Solana CLI 4.3.2, Rust 1.99.1 or newer (the Agave 4.5 crates under Mollusk need
+Toolchain: Solana CLI 4.5.2, Rust 1.99.1 or newer (the Agave 4.5 crates under Mollusk need
 at least 1.99.1; 1.100 works too), and `quasar-cli` from the same rev:
 
 ```bash

@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Solana CLI 4.5.2
+
+- CI builds every Anchor v2, Anchor v1 and Quasar program with Solana CLI 4.5.2, up from 4.3.2, and
+  each `Anchor.toml` names 4.5.2.
+- LiteSVM 0.18.5 still runs the Agave 4.3.2 runtime, so Anchor tests run programs built by a newer
+  CLI than the runtime that executes them. The Quasar tests already run the Agave 4.5 runtime.
+
 ## [2026-12-23] - LiteSVM 0.18.5
 
 - Every Anchor v2 and Anchor v1 project tests on LiteSVM 0.18.5, up from 0.18.2. It runs the same

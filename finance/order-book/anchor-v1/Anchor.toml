@@ -1,7 +1,7 @@
 [toolchain]
 # Pin Solana to the version used across the repo's Anchor 1.0 examples so the
 # bundled test validator and BPF toolchain stay in lock-step.
-solana_version = "4.3.2"
+solana_version = "4.5.2"
 
 [features]
 resolution = true

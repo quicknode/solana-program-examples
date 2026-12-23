@@ -288,13 +288,12 @@ jobs:
           chmod +x build_and_test.sh
       # Fetched from the GitHub release, as the Anchor workflows do, rather
       # than through heyAyushh/setup-solana (no release since December 2024).
-      # The same 4.3.2 as the Anchor workflows: Quasar 0.2.0 builds SBPFv3
-      # with platform tools v1.57, the version this CLI's cargo-build-sbf
-      # bundles.
+      # The same 4.5.2 as the Anchor workflows. Quasar 0.2.0 builds SBPFv3 with
+      # the platform tools this CLI's cargo-build-sbf bundles.
       - name: Install Solana CLI
         run: |
           curl -sSfL -o /tmp/solana-release.tar.bz2 \
-            https://github.com/anza-xyz/agave/releases/download/v4.3.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+            https://github.com/anza-xyz/agave/releases/download/v4.5.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
           mkdir -p "$HOME/.local/share/solana-release"
           tar -xjf /tmp/solana-release.tar.bz2 -C "$HOME/.local/share/solana-release" --strip-components=1
           echo "$HOME/.local/share/solana-release/bin" >> "$GITHUB_PATH"

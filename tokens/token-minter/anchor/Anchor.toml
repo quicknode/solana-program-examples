@@ -1,5 +1,5 @@
 [toolchain]
-solana_version = "4.3.2"
+solana_version = "4.5.2"
 
 [features]
 resolution = true

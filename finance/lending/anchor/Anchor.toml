@@ -1,7 +1,7 @@
 [toolchain]
 # Pinned to match the rest of solana-program-examples (see tokens/token-swap).
 # Unpin when the repo-wide Solana version is bumped.
-solana_version = "4.3.2"
+solana_version = "4.5.2"
 
 [features]
 resolution = true
