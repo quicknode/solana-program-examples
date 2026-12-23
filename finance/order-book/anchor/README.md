@@ -1636,6 +1636,9 @@ test close_order_refuses_a_partially_filled_order ... ok
 test close_order_refuses_a_resting_order ... ok
 test close_order_returns_a_cancelled_orders_rent ... ok
 test close_order_returns_a_filled_orders_rent ... ok
+test creating_the_same_market_twice_fails ... ok
+test creator_of_one_market_is_not_the_authority_of_another ... ok
+test each_creator_gets_their_own_market_for_a_pair ... ok
 test doubling_prices_build_the_deepest_path_prices_allow ... ok
 test deepest_path_adds_little_compute_to_insert_fill_and_cancel ... ok
 test better_order_evicts_the_worst_and_rests ... ok
@@ -1646,15 +1649,12 @@ test evicted_order_and_its_owners_market_user_close_after_settling ... ok
 test initialize_market_rejects_oversized_fee ... ok
 test initialize_market_rejects_zero_base_lot_size ... ok
 test initialize_market_rejects_zero_quote_lot_size ... ok
-test eviction_rejects_missing_or_wrong_evicted_accounts ... ok
 test initialize_market_rejects_zero_tick_size ... ok
 test initialize_market_sets_market_and_order_book ... ok
 test initialize_market_user_tracks_market_and_owner ... ok
-test only_the_market_authority_can_pause_or_resume ... ok
 test one_creator_can_create_two_markets_for_a_pair ... ok
-test each_creator_gets_their_own_market_for_a_pair ... ok
-test creating_the_same_market_twice_fails ... ok
-test creator_of_one_market_is_not_the_authority_of_another ... ok
+test eviction_rejects_missing_or_wrong_evicted_accounts ... ok
+test only_the_market_authority_can_pause_or_resume ... ok
 test pause_market_refuses_new_orders_with_market_paused ... ok
 test paused_market_still_cancels_and_settles_a_resting_order ... ok
 test paused_market_still_pays_out_fills_and_withdraws_fees ... ok
@@ -1663,8 +1663,8 @@ test place_bid_moves_quote_into_vault ... ok
 test place_order_rejects_below_min_order_size ... ok
 test place_order_rejects_unaligned_tick ... ok
 test place_order_rejects_zero_price ... ok
-test resting_orders_at_same_price_fill_by_time_priority ... ok
 test resume_market_accepts_orders_again ... ok
+test resting_orders_at_same_price_fill_by_time_priority ... ok
 test settle_funds_after_match_pays_out_both_unsettled_balances ... ok
 test settle_funds_moves_unsettled_base_to_user ... ok
 test settle_funds_rejects_fee_vault_substituted_for_quote_vault ... ok
