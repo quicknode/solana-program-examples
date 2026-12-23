@@ -13,10 +13,13 @@ use {
         },
         transfer_hook::get_hook_accounts_address,
     },
+    transfer_hook::WSOL_MINT,
 };
 
 /// `TransferError::MintDoesNotUseThisHook`: Anchor numbers custom errors from 6000.
 const MINT_DOES_NOT_USE_THIS_HOOK: u32 = 6002;
+/// `TransferError::FeeTokenIsNotWrappedSol`.
+const FEE_TOKEN_IS_NOT_WRAPPED_SOL: u32 = 6004;
 
 /// The counter for one token: seeds "counter" and the mint address.
 fn counter_address(mint: &Address, program_id: &Address) -> Address {
@@ -100,8 +103,16 @@ fn test_initialize_extra_account_meta_list() {
 // its transfer hook.
 // ---------------------------------------------------------------------------
 
-/// What Bob allowed the hook's delegate to take from his fee token account.
+/// What Bob allowed the hook's delegate to take from his wrapped SOL token
+/// account.
 const BOB_FEE_ALLOWANCE: u64 = 1_000_000;
+/// The wrapped SOL Bob holds, in lamports.
+const BOB_WSOL: u64 = 5_000_000;
+
+/// Where the fee token accounts sit in the hook's account list.
+const WSOL_MINT_INDEX: usize = 5;
+const DELEGATE_WSOL_TOKEN_ACCOUNT_INDEX: usize = 9;
+const SENDER_WSOL_TOKEN_ACCOUNT_INDEX: usize = 10;
 
 /// Offset of the first extension in a Token Extensions token account: the 165
 /// byte base account, then one account-type byte.
@@ -132,53 +143,88 @@ struct FeeScenario {
     svm: LiteSVM,
     program_id: Address,
     mallory: Keypair,
-    bob: Address,
-    fee_mint: Address,
-    bob_fee_token_account: Address,
+    bob: Keypair,
+    bob_wsol_token_account: Address,
     delegate: Address,
-    delegate_fee_token_account: Address,
+    delegate_wsol_token_account: Address,
 }
 
-/// Bob holds 5_000_000 of the fee token (the token the hook charges in, wSOL in
-/// production) and has approved the hook's delegate for `BOB_FEE_ALLOWANCE`, as
-/// every holder of a token that uses this hook must.
+/// Token program `Approve`: `owner` lets `delegate` take up to `amount` from
+/// `token_account`.
+fn approve_instruction(
+    token_account: Address,
+    delegate: Address,
+    owner: Address,
+    amount: u64,
+) -> Instruction {
+    // Instruction 4, then the amount.
+    let mut data = vec![4u8];
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction::new_with_bytes(
+        anchor_spl::token::ID,
+        &data,
+        vec![
+            AccountMeta::new(token_account, false),
+            AccountMeta::new_readonly(delegate, false),
+            AccountMeta::new_readonly(owner, true),
+        ],
+    )
+}
+
+/// Put the wrapped SOL mint at its real address. LiteSVM starts without it, so
+/// this creates a mint with the same 9 decimals and copies it there.
+fn add_wsol_mint(svm: &mut LiteSVM, payer: &Keypair) {
+    let template_mint = create_token_mint(svm, payer, 9, None, None).unwrap();
+    let wsol_mint_account = svm.get_account(&template_mint).unwrap();
+    svm.set_account(WSOL_MINT, wsol_mint_account).unwrap();
+}
+
+/// Bob holds `BOB_WSOL` of wrapped SOL, the token the hook charges in, and has
+/// approved the hook's delegate for `BOB_FEE_ALLOWANCE`, as every holder of a
+/// token that uses this hook must.
 fn fee_scenario() -> FeeScenario {
     let (mut svm, program_id, payer) = setup();
     let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
     let bob = create_wallet(&mut svm, 10_000_000_000).unwrap();
 
-    let fee_mint = create_token_mint(&mut svm, &payer, 9, None, None).unwrap();
-    let bob_fee_token_account =
-        create_associated_token_account(&mut svm, &bob.pubkey(), &fee_mint, &payer, None).unwrap();
-    mint_tokens_to_token_account(
-        &mut svm,
-        &fee_mint,
-        &bob_fee_token_account,
-        5_000_000,
-        &payer,
-        None,
-    )
-    .unwrap();
-
+    add_wsol_mint(&mut svm, &payer);
+    let bob_wsol_token_account =
+        create_associated_token_account(&mut svm, &bob.pubkey(), &WSOL_MINT, &payer, None).unwrap();
     let (delegate, _) = Address::find_program_address(&[b"delegate"], &program_id);
-    let delegate_fee_token_account =
-        create_associated_token_account(&mut svm, &delegate, &fee_mint, &payer, None).unwrap();
+    let delegate_wsol_token_account =
+        create_associated_token_account(&mut svm, &delegate, &WSOL_MINT, &payer, None).unwrap();
 
-    // Token program `Approve`: instruction 4, then the amount.
-    let mut approve_data = vec![4u8];
-    approve_data.extend_from_slice(&BOB_FEE_ALLOWANCE.to_le_bytes());
-    let approve_instruction = Instruction::new_with_bytes(
-        anchor_spl::token::ID,
-        &approve_data,
+    // Bob wraps SOL the way every wallet does: he sends lamports to his wrapped
+    // SOL token account, then asks the token program to count them.
+    // System program `Transfer`: instruction 2, then the lamports.
+    let mut transfer_data = 2u32.to_le_bytes().to_vec();
+    transfer_data.extend_from_slice(&BOB_WSOL.to_le_bytes());
+    let transfer_instruction = Instruction::new_with_bytes(
+        system_program::ID,
+        &transfer_data,
         vec![
-            AccountMeta::new(bob_fee_token_account, false),
-            AccountMeta::new_readonly(delegate, false),
-            AccountMeta::new_readonly(bob.pubkey(), true),
+            AccountMeta::new(bob.pubkey(), true),
+            AccountMeta::new(bob_wsol_token_account, false),
         ],
+    );
+    // Token program `SyncNative`: instruction 17.
+    let sync_native_instruction = Instruction::new_with_bytes(
+        anchor_spl::token::ID,
+        &[17u8],
+        vec![AccountMeta::new(bob_wsol_token_account, false)],
     );
     send_transaction_from_instructions(
         &mut svm,
-        vec![approve_instruction],
+        vec![
+            transfer_instruction,
+            sync_native_instruction,
+            approve_instruction(
+                bob_wsol_token_account,
+                delegate,
+                bob.pubkey(),
+                BOB_FEE_ALLOWANCE,
+            ),
+        ],
         &[&bob],
         &bob.pubkey(),
         None,
@@ -189,11 +235,10 @@ fn fee_scenario() -> FeeScenario {
         svm,
         program_id,
         mallory,
-        bob: bob.pubkey(),
-        fee_mint,
-        bob_fee_token_account,
+        bob,
+        bob_wsol_token_account,
         delegate,
-        delegate_fee_token_account,
+        delegate_wsol_token_account,
     }
 }
 
@@ -220,7 +265,7 @@ fn hook_call_naming_bob_as_sender(
     .unwrap();
     let bob_token_account = create_token_extensions_account(
         &mut scenario.svm,
-        &scenario.bob,
+        &scenario.bob.pubkey(),
         &mint,
         &scenario.mallory,
         None,
@@ -269,14 +314,14 @@ fn hook_call_naming_bob_as_sender(
             source_token: bob_token_account,
             mint,
             destination_token: mallory_token_account,
-            owner: scenario.bob,
+            owner: scenario.bob.pubkey(),
             extra_account_meta_list: get_hook_accounts_address(&mint, &scenario.program_id),
-            wsol_mint: scenario.fee_mint,
+            wsol_mint: WSOL_MINT,
             token_program: anchor_spl::token::ID,
             associated_token_program: anchor_spl::associated_token::ID,
             delegate: scenario.delegate,
-            delegate_wsol_token_account: scenario.delegate_fee_token_account,
-            sender_wsol_token_account: scenario.bob_fee_token_account,
+            delegate_wsol_token_account: scenario.delegate_wsol_token_account,
+            sender_wsol_token_account: scenario.bob_wsol_token_account,
             counter_account,
         }
         .to_account_metas(None),
@@ -315,8 +360,8 @@ fn test_hook_refuses_a_mint_that_uses_another_hook_program() {
         "unexpected error: {error}"
     );
     assert_eq!(
-        get_token_account_balance(&scenario.svm, &scenario.bob_fee_token_account).unwrap(),
-        5_000_000,
+        get_token_account_balance(&scenario.svm, &scenario.bob_wsol_token_account).unwrap(),
+        BOB_WSOL,
         "Bob paid a fee for a transfer he never made"
     );
 }
@@ -340,12 +385,105 @@ fn test_hook_charges_the_sender_of_a_mint_that_uses_this_hook() {
     .unwrap();
 
     assert_eq!(
-        get_token_account_balance(&scenario.svm, &scenario.bob_fee_token_account).unwrap(),
-        5_000_000 - 40
+        get_token_account_balance(&scenario.svm, &scenario.bob_wsol_token_account).unwrap(),
+        BOB_WSOL - 40
     );
     assert_eq!(
-        get_token_account_balance(&scenario.svm, &scenario.delegate_fee_token_account).unwrap(),
+        get_token_account_balance(&scenario.svm, &scenario.delegate_wsol_token_account).unwrap(),
         40
+    );
+}
+
+/// The hook charges in wrapped SOL and refuses any other fee token. Mallory
+/// creates a token of her own, worth nothing, and mints plenty of it to an
+/// account of Bob's. Bob has approved the delegate to spend that token too.
+/// The hook is then called for a transfer of a token that does use this hook,
+/// with Mallory's token in the place of wrapped SOL and the matching fee token
+/// accounts. The hook must refuse, or the fee would be paid in a token that is
+/// worth nothing.
+#[test]
+fn test_hook_refuses_a_fee_token_that_is_not_wrapped_sol() {
+    const BOB_WORTHLESS_TOKENS: u64 = 1_000_000_000;
+    let mut scenario = fee_scenario();
+    let mallory = scenario.mallory.insecure_clone();
+    let bob = scenario.bob.insecure_clone();
+
+    let worthless_mint = create_token_mint(&mut scenario.svm, &mallory, 9, None, None).unwrap();
+    let bob_worthless_token_account = create_associated_token_account(
+        &mut scenario.svm,
+        &bob.pubkey(),
+        &worthless_mint,
+        &mallory,
+        None,
+    )
+    .unwrap();
+    mint_tokens_to_token_account(
+        &mut scenario.svm,
+        &worthless_mint,
+        &bob_worthless_token_account,
+        BOB_WORTHLESS_TOKENS,
+        &mallory,
+        None,
+    )
+    .unwrap();
+    let delegate_worthless_token_account = create_associated_token_account(
+        &mut scenario.svm,
+        &scenario.delegate,
+        &worthless_mint,
+        &mallory,
+        None,
+    )
+    .unwrap();
+    send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![approve_instruction(
+            bob_worthless_token_account,
+            scenario.delegate,
+            bob.pubkey(),
+            BOB_WORTHLESS_TOKENS,
+        )],
+        &[&bob],
+        &bob.pubkey(),
+        None,
+    )
+    .unwrap();
+
+    let this_program = scenario.program_id;
+    let mut instruction = hook_call_naming_bob_as_sender(&mut scenario, this_program, 40);
+    instruction.accounts[WSOL_MINT_INDEX].pubkey = worthless_mint;
+    instruction.accounts[DELEGATE_WSOL_TOKEN_ACCOUNT_INDEX].pubkey =
+        delegate_worthless_token_account;
+    instruction.accounts[SENDER_WSOL_TOKEN_ACCOUNT_INDEX].pubkey = bob_worthless_token_account;
+
+    let result = send_transaction_from_instructions(
+        &mut scenario.svm,
+        vec![instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    );
+
+    let error = format!(
+        "{:?}",
+        result.expect_err("the fee token is not wrapped SOL")
+    );
+    let expected = FEE_TOKEN_IS_NOT_WRAPPED_SOL;
+    assert!(
+        error.contains(&format!("Custom({expected})")),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &bob_worthless_token_account).unwrap(),
+        BOB_WORTHLESS_TOKENS,
+        "the fee was paid in a token that is not wrapped SOL"
+    );
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &scenario.bob_wsol_token_account).unwrap(),
+        BOB_WSOL
+    );
+    assert_eq!(
+        get_token_account_balance(&scenario.svm, &scenario.delegate_wsol_token_account).unwrap(),
+        0
     );
 }
 

@@ -11,7 +11,6 @@ use anchor_spl::{
     },
 };
 use spl_tlv_account_resolution::{account::ExtraAccountMeta, seeds::Seed};
-use std::str::FromStr;
 
 // transfer-hook program that charges a SOL fee on token transfer
 // use a delegate and wrapped SOL because signers from initial transfer are not accessible
@@ -20,6 +19,9 @@ mod instructions;
 use instructions::*;
 
 declare_id!("FjcHckEgXcBhFmSGai3FRpDLiT6hbpV893n8iTxVd81g");
+
+/// Wrapped SOL, the token the fee is charged in.
+pub const WSOL_MINT: Address = pubkey!("So11111111111111111111111111111111111111112");
 
 #[error_code]
 pub enum TransferError {
@@ -31,6 +33,8 @@ pub enum TransferError {
     MintDoesNotUseThisHook,
     #[msg("The transfer counter would overflow")]
     CounterOverflow,
+    #[msg("The fee token is not wrapped SOL")]
+    FeeTokenIsNotWrappedSol,
 }
 
 pub mod entrypoint;
@@ -105,13 +109,12 @@ pub fn handle_extra_account_metas() -> Result<Vec<ExtraAccountMeta>> {
     // index 0-3 are the accounts required for token transfer (source, mint, destination, owner)
     // index 4 is address of ExtraAccountMetaList account
 
-    let wsol_mint = Address::from_str("So11111111111111111111111111111111111111112").unwrap();
     let token_program_id = Token::id();
     let ata_program_id = AssociatedToken::id();
 
     Ok(vec![
         // index 5, wrapped SOL mint
-        ExtraAccountMeta::new_with_pubkey(&wsol_mint, false, false)
+        ExtraAccountMeta::new_with_pubkey(&WSOL_MINT, false, false)
             .map_err(|_| ProgramError::InvalidArgument)?,
         // index 6, token program (for wsol token transfer)
         ExtraAccountMeta::new_with_pubkey(&token_program_id, false, false)
