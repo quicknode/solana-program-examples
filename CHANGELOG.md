@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Biome, husky, lint-staged, `package.json`, `pnpm-lock.yaml` and the TypeScript workflow are removed.
   They checked 13 JSON and script files in a Rust repo. The Anchor workflows no longer install
   Node or pnpm, and each `Anchor.toml` drops its `package_manager` line.
+- The 54 `.prettierignore` files are removed. Nothing in the repo runs Prettier.
 
 ## [2026-12-23] - Leftover files removed
 
