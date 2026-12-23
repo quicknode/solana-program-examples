@@ -26,8 +26,8 @@ See [CHANGELOG.md](./CHANGELOG.md) for release history. This file had no changel
 
 ## Tooling
 
-- **Package manager:** `pnpm`. Commit `pnpm-lock.yaml`. Do not use yarn or npm here. `pnpm` is used for repo-wide tooling (formatting, linting, git hooks) and for examples with JavaScript clients, not for running an example's tests.
-- **Formatter / linter:** [Biome](https://biomejs.dev/). Run `pnpm fix` from the repo root before submitting a PR.
+- **Formatter / linter:** `cargo fmt` and Clippy. Run `cargo fmt --all` from the repo root before submitting a PR.
+- The repo has no Node packages. `scripts/generate-quasar-readmes.mjs` runs with plain Node.
 
 ## Testing
 

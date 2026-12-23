@@ -10,10 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   4.3.2 runtime, so the Solana CLI in CI stays at 4.3.2.
 - Kani 0.69.0, up from 0.68.0.
 - Lean 4.37.1, up from 4.36.0.
-- Node 26.15.1 in CI, up from 26.13.1.
 - The root `Cargo.lock` drops entries for crates no project uses.
-- The Anchor workflows no longer run `pnpm install` inside each project. No project has a
-  `package.json`, and pnpm 12 fails in a directory without one.
+- Biome, husky, lint-staged, `package.json`, `pnpm-lock.yaml` and the TypeScript workflow are removed.
+  They checked 13 JSON and script files in a Rust repo. The Anchor workflows no longer install
+  Node or pnpm, and each `Anchor.toml` drops its `package_manager` line.
 
 ## [2026-12-23] - Leftover files removed
 
