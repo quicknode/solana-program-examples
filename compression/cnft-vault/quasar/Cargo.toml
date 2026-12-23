@@ -35,5 +35,5 @@ solana-msg = { version = "3.1.0", default-features = false }
 quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # Tests mirror Bubblegum's borsh metadata layout and keccak leaf hashing to
 # recompute data_hash / creator_hash, same as the Anchor twin's suite.
-borsh = { version = "1", features = ["derive"] }
+borsh = { version = "1.6.1", features = ["derive"] }
 solana-keccak-hasher = { version = "3.1", features = ["sha3"] }

@@ -37,7 +37,7 @@ wincode = { version = "0.6", features = ["derive"] }
 anchor-spl = "2.0.0-rc.4"
 # SPL crates v3.x-compatible - uses solana-program-error 3.x matching anchor-lang v2
 spl-discriminator = "0.5.2"
-spl-tlv-account-resolution = "0.11.1"
+spl-tlv-account-resolution = "0.11.4"
 spl-transfer-hook-interface = "2.1.0"
 
 [dev-dependencies]

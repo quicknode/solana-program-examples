@@ -32,9 +32,9 @@ anchor-spl = { version = "1.2.2", features = [
 # against spl-pod 0.7.2's `PodLength` and stopped compiling once spl-pod 0.7.3
 # relaxed that trait's error type. Upstream fixed it in 0.11.3 the same day, but a
 # lockfile made in that window still holds the broken pair; this floor forces it past.
-spl-tlv-account-resolution = "0.11.3"
+spl-tlv-account-resolution = "0.11.4"
 spl-transfer-hook-interface = { version = "2.1.0" }
-spl-discriminator = "0.5.1"
+spl-discriminator = "0.5.2"
 
 [dev-dependencies]
 litesvm = "=0.18.2"

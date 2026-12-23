@@ -1041,7 +1041,7 @@ dependencies = [
  "solana-keypair",
  "solana-kite",
  "solana-native-token",
- "solana-pubkey 3.0.0",
+ "solana-pubkey 4.3.0",
  "solana-signer",
 ]
 

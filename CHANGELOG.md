@@ -4,6 +4,15 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Crate versions are written the same way across projects
+
+- Four Anchor v1 projects (cnft-burn, cnft-vault, cutils, metadata-pointer) used `solana-pubkey`
+  3.0.0 in their tests where the Anchor v2 versions use 4.3. They use 4.3.
+- `solana-account`, `solana-clock`, `solana-native-token`, `borsh`, `sha3`,
+  `spl-tlv-account-resolution` and `spl-discriminator` were written with different precision in
+  different projects while resolving to the same version. Each is written one way. The lockfiles
+  for these are unchanged.
+
 ## [2026-12-23] - Anchor v1 projects and CI are on Anchor 1.2.2
 
 - Anchor v1 projects asked for `anchor-lang` and `anchor-spl` 1.2.1 and CI installed anchor-cli

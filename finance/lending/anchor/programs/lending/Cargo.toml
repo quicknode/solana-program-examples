@@ -53,7 +53,7 @@ borsh = "1.6.1"
 # Test-side only: LiteSVM's get_sysvar/set_sysvar want the host-side sysvar
 # types, not the pinocchio ones anchor-lang exposes on-chain.
 solana-sysvar = "3"
-solana-clock = "3"
+solana-clock = "3.0.1"
 solana-pubkey = "4.3"
 
 [lints.rust]
