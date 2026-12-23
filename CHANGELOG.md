@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Tool and test library updates
+
+- LiteSVM 0.18.5, up from 0.18.2, in every Anchor v2 and Anchor v1 project. It runs the same Agave
+  4.3.2 runtime, so the Solana CLI in CI stays at 4.3.2.
+- Kani 0.69.0, up from 0.68.0.
+- Lean 4.37.1, up from 4.36.0.
+- Node 26.15.1 in CI, up from 26.13.1.
+- Biome 2.6.12, up from 2.4.12.
+- The root `Cargo.lock` drops entries for crates no project uses.
+
 ## [2026-12-23] - Leftover files removed
 
 - Twelve `prepare.mjs` scripts are removed. Nothing referenced them, they needed a package the repo

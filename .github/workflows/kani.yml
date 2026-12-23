@@ -117,4 +117,4 @@ jobs:
           working-directory: finance/${{ matrix.program }}/kani-proofs
           # Exact, not the action's default of "latest", so a Kani release cannot change
           # what this job proves without a commit here.
-          kani-version: '0.68.0'
+          kani-version: '0.69.0'
