@@ -4,6 +4,12 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - TypeScript is no longer a dependency
+
+- The root `package.json` listed `typescript` and `@types/node`. The repo has no TypeScript files
+  and nothing runs the compiler, so both are removed. The one script, a plain Node `.mjs` file,
+  does not use them.
+
 ## [2026-12-23] - pnpm 12
 
 - The repo's tooling (Biome, husky, lint-staged) installs with pnpm 12.30.1, up from 10.33.0.
