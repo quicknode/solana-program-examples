@@ -13,9 +13,12 @@ declare_id!("C69UJ8irfmHq5ysyLek7FKApHR86FBeupiz4JnoyPzzx");
 pub mod order_book {
     use super::*;
 
-    /// Create a new market for a (base, quote) pair. Deploys the market PDA,
-    /// the order book PDA, and the two PDA-authority vaults that hold locked
-    /// funds while orders are open.
+    /// Create a new market for a (base, quote) pair. Anyone can call this.
+    /// The market's address comes from the two tokens, the creator's address
+    /// and `market_id`, a number the creator picks, so every creator has
+    /// their own addresses for a pair. Creates the market PDA and its three
+    /// vault PDAs, and sets up the order book account the client created
+    /// beforehand. The creator becomes the market's authority.
     pub fn initialize_market(
         context: Context<InitializeMarketAccountConstraints>,
         fee_basis_points: u16,
@@ -23,6 +26,7 @@ pub mod order_book {
         base_lot_size: u64,
         quote_lot_size: u64,
         min_order_size: u64,
+        market_id: u64,
     ) -> Result<()> {
         instructions::initialize_market::handle_initialize_market(
             context,
@@ -31,6 +35,7 @@ pub mod order_book {
             base_lot_size,
             quote_lot_size,
             min_order_size,
+            market_id,
         )
     }
 

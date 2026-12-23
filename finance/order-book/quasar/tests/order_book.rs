@@ -11,6 +11,7 @@ use {
     quasar_lang::{
         Address,
         client::Instruction,
+        prelude::ProgramError,
         sysvar::{Rent, SysvarData},
         wrapper::ProgramId,
     },
@@ -56,6 +57,20 @@ const TAKER_QUOTE: Address = Address::new_from_array([13; 32]);
 const AUTHORITY_QUOTE: Address = Address::new_from_array([14; 32]);
 const ATTACKER: Address = Address::new_from_array([15; 32]);
 const ATTACKER_QUOTE: Address = Address::new_from_array([16; 32]);
+const ALICE: Address = Address::new_from_array([17; 32]);
+// Order book accounts for the extra markets the open-creation tests create.
+const ALICE_ORDER_BOOK: Address = Address::new_from_array([18; 32]);
+const ALICE_SECOND_ORDER_BOOK: Address = Address::new_from_array([19; 32]);
+const ATTACKER_ORDER_BOOK: Address = Address::new_from_array([20; 32]);
+
+// The number the test authority picks for its market. It is one of the seeds
+// of the market's address, next to the two tokens and the creator.
+const MARKET_ID: u64 = 1;
+// The System Program's `AccountAlreadyInUse` error: creating an account at an
+// address that already holds one.
+const SYSTEM_ACCOUNT_ALREADY_IN_USE: u32 = 0;
+// The taker fee Mallory sets on her own markets: 100%.
+const MALLORY_FEE_BASIS_POINTS: u16 = 10_000;
 
 /// The program and classic SPL Token. The System Program and the Clock and
 /// Rent sysvars are always there.
@@ -143,8 +158,21 @@ fn pda(seeds: &[&[u8]]) -> Address {
     Address::find_program_address(seeds, &ID).0
 }
 
+/// A market's address comes from its two tokens, its creator's address and
+/// the number the creator picked.
+fn market_address_of(creator: Address, market_id: u64) -> Address {
+    pda(&[
+        b"market",
+        BASE_MINT.as_ref(),
+        QUOTE_MINT.as_ref(),
+        creator.as_ref(),
+        &market_id.to_le_bytes(),
+    ])
+}
+
+/// The market `AUTHORITY` creates under `MARKET_ID`.
 fn market_address() -> Address {
-    pda(&[b"market", BASE_MINT.as_ref(), QUOTE_MINT.as_ref()])
+    market_address_of(AUTHORITY, MARKET_ID)
 }
 
 fn order_address(market: &Address, order_id: u64) -> Address {
@@ -155,69 +183,52 @@ fn market_user_address(market: &Address, owner: &Address) -> Address {
     pda(&[b"market_user", market.as_ref(), owner.as_ref()])
 }
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-const UPGRADEABLE_LOADER_ID: Address =
-    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// The `ProgramData` account the loader keeps for this program.
-fn program_data_address() -> Address {
-    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
-}
-
-/// Install this program's `ProgramData` account naming `upgrade_authority`,
-/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
-/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
-fn add_program_data(test: &mut Test, upgrade_authority: Address) {
-    let mut data = vec![3, 0, 0, 0];
-    data.extend_from_slice(&0u64.to_le_bytes());
-    data.push(1);
-    data.extend_from_slice(upgrade_authority.as_ref());
-    test.set(
-        program_data_address(),
-        UPGRADEABLE_LOADER_ID,
-        1_000_000_000,
-        data,
-    );
+/// A pre-created order-book account. The ~180 KB order book cannot be created
+/// via inner CPI (10 KB cap), so the client pre-creates it program-owned and
+/// zeroed; this fixture stands in for that `create_account` call.
+fn add_order_book(test: &mut Test, key: Address) {
+    test.set(key, ID, 5_000_000_000, vec![0u8; ORDER_BOOK_ACCOUNT_SIZE]);
 }
 
 /// Register the authority, both mints and the pre-created order-book account:
-/// everything `initialize_market` needs. `AUTHORITY` deployed the program, so
-/// it is the upgrade authority and the only wallet that can create a market.
+/// everything `initialize_market` needs for `AUTHORITY`'s market.
 fn add_market_prerequisites(test: &mut Test) {
     add_wallet(test, AUTHORITY);
-    add_program_data(test, AUTHORITY);
     add_mint(test, BASE_MINT, 1_000_000_000_000, BASE_DECIMALS);
     add_mint(test, QUOTE_MINT, 1_000_000_000_000, QUOTE_DECIMALS);
-    // The ~180 KB order book cannot be created via inner CPI (10 KB cap), so
-    // the client pre-creates it program-owned and zeroed; this fixture stands
-    // in for that `create_account` call.
-    test.set(
-        ORDER_BOOK,
-        ID,
-        5_000_000_000,
-        vec![0u8; ORDER_BOOK_ACCOUNT_SIZE],
-    );
+    add_order_book(test, ORDER_BOOK);
 }
 
-/// Send `initialize_market` for the test pair, signed by `authority`, with
-/// the test lot sizes and `fee_basis_points`.
+/// Send `initialize_market` for the test pair, signed by `authority`, under
+/// `MARKET_ID` and with `ORDER_BOOK` as its order book.
 fn send_initialize_market(test: &mut Test, authority: Address, fee_basis_points: u16) -> Outcome {
-    let market = market_address();
+    send_initialize_market_as(test, authority, MARKET_ID, ORDER_BOOK, fee_basis_points)
+}
+
+/// Send `initialize_market` for the test pair with any creator, market id and
+/// order book, with the test lot sizes and `fee_basis_points`. The market and
+/// its vaults are derived here, as a client would derive them.
+fn send_initialize_market_as(
+    test: &mut Test,
+    creator: Address,
+    market_id: u64,
+    order_book: Address,
+    fee_basis_points: u16,
+) -> Outcome {
+    let market = market_address_of(creator, market_id);
     let vaults = vaults(market);
     for key in [market, vaults.base, vaults.quote, vaults.fee] {
         add_empty(test, key);
     }
     let accounts = (
-        authority,
+        creator,
         market,
-        ORDER_BOOK,
+        order_book,
         BASE_MINT,
         QUOTE_MINT,
         vaults.base,
         vaults.quote,
         vaults.fee,
-        program_data_address(),
         Rent::ID,
         Token::ID,
         SYSTEM,
@@ -230,6 +241,7 @@ fn send_initialize_market(test: &mut Test, authority: Address, fee_basis_points:
             base_lot_size: BASE_LOT_SIZE,
             quote_lot_size: QUOTE_LOT_SIZE,
             min_order_size: MIN_ORDER_SIZE,
+            market_id,
         },
     ))
 }
@@ -457,6 +469,7 @@ fn initialize_market_stamps_market_and_order_book() {
     let vaults = vaults(market);
     let state = test.read::<Market>(&market);
     assert_eq!(state.authority, AUTHORITY, "authority");
+    assert_eq!(state.market_id, MARKET_ID, "market_id");
     assert_eq!(state.base_mint, BASE_MINT, "base_mint");
     assert_eq!(state.quote_mint, QUOTE_MINT, "quote_mint");
     assert_eq!(state.base_vault, vaults.base, "base_vault");
@@ -476,30 +489,160 @@ fn initialize_market_stamps_market_and_order_book() {
     assert_eq!(u64::from_le_bytes(id_bytes), 1, "next_order_id starts at 1");
 }
 
-/// The market for a pair of tokens can be created once, and whoever creates
-/// it becomes its authority and fixes its fee. Mallory (`ATTACKER`), who is
-/// not the program's upgrade authority, tries to create the market first with
-/// a 100% taker fee that she would collect. She is refused with
-/// `NotUpgradeAuthority` and nothing is created. Maria (`AUTHORITY`), the
-/// upgrade authority, then creates the market and is recorded as its
-/// authority.
+// --- Open market creation: any wallet can create a market, and the market's
+// address includes the creator and a number the creator picks ---
+
+/// Mallory (`ATTACKER`) creates a market for the test pair first, with a 100%
+/// taker fee, under the same market id Alice is about to use. Alice then
+/// creates her market for the same pair with that id. Both succeed and the
+/// two markets have different addresses, because each address includes its
+/// creator. Each market records its own creator as authority and its own fee,
+/// so Mallory going first changed nothing about Alice's market.
 #[test]
-fn only_the_upgrade_authority_can_create_a_market() {
+fn each_creator_gets_their_own_market_for_a_pair() {
     let test = &mut new_test();
     add_market_prerequisites(test);
-    add_wallet(test, ATTACKER);
-    let market = market_address();
+    for (wallet, order_book) in [(ALICE, ALICE_ORDER_BOOK), (ATTACKER, ATTACKER_ORDER_BOOK)] {
+        add_wallet(test, wallet);
+        add_order_book(test, order_book);
+    }
 
-    let mallory_fee_basis_points: u16 = 10_000;
-    send_initialize_market(test, ATTACKER, mallory_fee_basis_points)
-        .fails(OrderBookError::NotUpgradeAuthority);
+    send_initialize_market_as(
+        test,
+        ATTACKER,
+        MARKET_ID,
+        ATTACKER_ORDER_BOOK,
+        MALLORY_FEE_BASIS_POINTS,
+    )
+    .succeeds();
+    send_initialize_market_as(test, ALICE, MARKET_ID, ALICE_ORDER_BOOK, FEE_BASIS_POINTS)
+        .succeeds();
+
+    let alice_market = market_address_of(ALICE, MARKET_ID);
+    let mallory_market = market_address_of(ATTACKER, MARKET_ID);
+    assert_ne!(alice_market, mallory_market);
+
+    let alice_state = test.read::<Market>(&alice_market);
+    assert_eq!(alice_state.authority, ALICE);
+    assert_eq!(alice_state.fee_basis_points, FEE_BASIS_POINTS);
+    assert_eq!(alice_state.market_id, MARKET_ID);
+    assert_eq!(alice_state.order_book, ALICE_ORDER_BOOK);
+
+    let mallory_state = test.read::<Market>(&mallory_market);
+    assert_eq!(mallory_state.authority, ATTACKER);
+    assert_eq!(mallory_state.fee_basis_points, MALLORY_FEE_BASIS_POINTS);
+    assert_eq!(mallory_state.market_id, MARKET_ID);
+    assert_eq!(mallory_state.order_book, ATTACKER_ORDER_BOOK);
+}
+
+/// Alice creates two markets for the same token pair by picking a different
+/// market id for the second. They have different addresses, and each records
+/// its own id and fee.
+#[test]
+fn one_creator_can_create_two_markets_for_a_pair() {
+    const SECOND_MARKET_ID: u64 = MARKET_ID + 1;
+    const SECOND_FEE_BASIS_POINTS: u16 = 25;
+
+    let test = &mut new_test();
+    add_market_prerequisites(test);
+    add_wallet(test, ALICE);
+    add_order_book(test, ALICE_ORDER_BOOK);
+    add_order_book(test, ALICE_SECOND_ORDER_BOOK);
+
+    send_initialize_market_as(test, ALICE, MARKET_ID, ALICE_ORDER_BOOK, FEE_BASIS_POINTS)
+        .succeeds();
+    send_initialize_market_as(
+        test,
+        ALICE,
+        SECOND_MARKET_ID,
+        ALICE_SECOND_ORDER_BOOK,
+        SECOND_FEE_BASIS_POINTS,
+    )
+    .succeeds();
+
+    let first_market = market_address_of(ALICE, MARKET_ID);
+    let second_market = market_address_of(ALICE, SECOND_MARKET_ID);
+    assert_ne!(first_market, second_market);
+    for (market, market_id, fee_basis_points) in [
+        (first_market, MARKET_ID, FEE_BASIS_POINTS),
+        (second_market, SECOND_MARKET_ID, SECOND_FEE_BASIS_POINTS),
+    ] {
+        let state = test.read::<Market>(&market);
+        assert_eq!(state.authority, ALICE);
+        assert_eq!(state.market_id, market_id);
+        assert_eq!(state.fee_basis_points, fee_basis_points);
+    }
+}
+
+/// Alice creates a market, then sends `initialize_market` again for the same
+/// pair and market id, with a new order book account and a different fee.
+/// The market's address is already taken, so the System Program refuses to
+/// create it again with its `AccountAlreadyInUse` error, and the first market
+/// keeps its fee.
+#[test]
+fn creating_the_same_market_twice_fails() {
+    let test = &mut new_test();
+    add_market_prerequisites(test);
+    add_wallet(test, ALICE);
+    add_order_book(test, ALICE_ORDER_BOOK);
+    add_order_book(test, ALICE_SECOND_ORDER_BOOK);
+    let market = market_address_of(ALICE, MARKET_ID);
+
+    send_initialize_market_as(test, ALICE, MARKET_ID, ALICE_ORDER_BOOK, FEE_BASIS_POINTS)
+        .succeeds();
+
+    let outcome = send_initialize_market_as(
+        test,
+        ALICE,
+        MARKET_ID,
+        ALICE_SECOND_ORDER_BOOK,
+        MALLORY_FEE_BASIS_POINTS,
+    )
+    .fails(ProgramError::Custom(SYSTEM_ACCOUNT_ALREADY_IN_USE));
+    let named_in_log = outcome
+        .logs()
+        .iter()
+        .any(|log| log.contains(&market.to_string()) && log.contains("already in use"));
     assert!(
-        test.lamports(&market) == 0 && test.data(&market).is_empty(),
-        "Mallory created the market"
+        named_in_log,
+        "expected a log saying {market} is already in use, got: {:?}",
+        outcome.logs()
     );
+    assert_eq!(
+        test.read::<Market>(&market).fee_basis_points,
+        FEE_BASIS_POINTS
+    );
+}
 
-    send_initialize_market(test, AUTHORITY, FEE_BASIS_POINTS).succeeds();
-    assert_eq!(test.read::<Market>(&market).authority, AUTHORITY);
+/// Maria's market (`AUTHORITY`) and Mallory's market (`ATTACKER`) are for the
+/// same token pair and use the same market id. Mallory is the authority of
+/// her own market only: when she signs `pause_market` or `withdraw_fees` for
+/// Maria's market she gets `NotMarketAuthority`, and Maria's market stays
+/// active. Pausing her own market works and leaves Maria's active.
+#[test]
+fn creator_of_one_market_is_not_the_authority_of_another() {
+    let test = &mut new_test();
+    let market = init_market(test);
+    add_wallet(test, ATTACKER);
+    add_order_book(test, ATTACKER_ORDER_BOOK);
+    add_token_account(test, ATTACKER_QUOTE, QUOTE_MINT, ATTACKER, 0);
+    send_initialize_market_as(
+        test,
+        ATTACKER,
+        MARKET_ID,
+        ATTACKER_ORDER_BOOK,
+        MALLORY_FEE_BASIS_POINTS,
+    )
+    .succeeds();
+    let mallory_market = market_address_of(ATTACKER, MARKET_ID);
+
+    pause_market(test, market, ATTACKER).fails(OrderBookError::NotMarketAuthority);
+    withdraw_fees(test, market, ATTACKER_QUOTE, ATTACKER).fails(OrderBookError::NotMarketAuthority);
+    assert!(test.read::<Market>(&market).is_active);
+
+    pause_market(test, mallory_market, ATTACKER).succeeds();
+    assert!(!test.read::<Market>(&mallory_market).is_active);
+    assert!(test.read::<Market>(&market).is_active);
 }
 
 #[test]

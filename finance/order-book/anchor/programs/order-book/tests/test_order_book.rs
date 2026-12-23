@@ -66,6 +66,10 @@ const QUOTE_DECIMALS: u8 = 6; // USDC
 //   tick_size = 1  →  $1.00 minimum price increment
 const FEE_BASIS_POINTS: u16 = 10;
 
+// The number the scenario's creator picks for its market. It is one of the
+// seeds of the market's address, next to the two tokens and the creator.
+const MARKET_ID: u64 = 1;
+
 // Mirror of the program's fee rounding: ceiling division so the fee rounds
 // in the program's favour (flooring would leak dust to the maker per fill).
 const fn fee_ceil(gross: u64) -> u64 {
@@ -98,9 +102,23 @@ fn token_program_id() -> Address {
         .unwrap()
 }
 
-fn market_pda(program_id: &Address, base_mint: &Address, quote_mint: &Address) -> Address {
+/// A market's address comes from its two tokens, its creator's address and
+/// the number the creator picked.
+fn market_pda(
+    program_id: &Address,
+    base_mint: &Address,
+    quote_mint: &Address,
+    creator: &Address,
+    market_id: u64,
+) -> Address {
     let (market, _) = Address::find_program_address(
-        &[MARKET_SEED, base_mint.as_ref(), quote_mint.as_ref()],
+        &[
+            MARKET_SEED,
+            base_mint.as_ref(),
+            quote_mint.as_ref(),
+            creator.as_ref(),
+            &market_id.to_le_bytes(),
+        ],
         program_id,
     );
     market
@@ -126,28 +144,6 @@ fn order_pda(program_id: &Address, market: &Address, order_id: u64) -> Address {
         program_id,
     );
     order
-}
-
-/// The `ProgramData` account the loader keeps for the program.
-fn program_data_address(program_id: &Address) -> Address {
-    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
-        .parse()
-        .unwrap();
-    Address::find_program_address(&[program_id.as_ref()], &loader).0
-}
-
-/// LiteSVM deploys programs with no upgrade authority. This writes
-/// `upgrade_authority` into the program's `ProgramData` account, as a real
-/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
-/// 1-byte "has authority" flag, then the authority's address.
-fn set_upgrade_authority(svm: &mut LiteSVM, program_id: &Address, upgrade_authority: &Address) {
-    let program_data = program_data_address(program_id);
-    let mut account = svm
-        .get_account(&program_data)
-        .expect("LiteSVM creates the ProgramData account");
-    account.data[12] = 1;
-    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
-    svm.set_account(program_data, account).unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -195,10 +191,8 @@ fn full_setup() -> Scenario {
     // 100 SOL for the payer is overkill, but rent + a few init-ATA hops add
     // up and a generous balance keeps setup logic simple.
     let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
-    // `authority` deployed the program, so it is the upgrade authority and
-    // the only wallet that can create a market.
+    // `authority` creates the scenario's market and so becomes its authority.
     let authority = create_wallet(&mut svm, 10_000_000_000).unwrap();
-    set_upgrade_authority(&mut svm, &program_id, &authority.pubkey());
     let buyer = create_wallet(&mut svm, 10_000_000_000).unwrap();
     let seller = create_wallet(&mut svm, 10_000_000_000).unwrap();
 
@@ -239,7 +233,13 @@ fn full_setup() -> Scenario {
     )
     .unwrap();
 
-    let market = market_pda(&program_id, &base_mint, &quote_mint);
+    let market = market_pda(
+        &program_id,
+        &base_mint,
+        &quote_mint,
+        &authority.pubkey(),
+        MARKET_ID,
+    );
     let buyer_market_user = market_user_pda(&program_id, &market, &buyer.pubkey());
     let seller_market_user = market_user_pda(&program_id, &market, &seller.pubkey());
 
@@ -301,6 +301,8 @@ fn build_create_order_book_account_ix(sc: &Scenario, payer: &Address) -> Instruc
     )
 }
 
+/// `initialize_market` for the scenario's market: `sc.authority` creates it
+/// under `MARKET_ID`, with `sc.order_book` as its order book.
 fn build_initialize_market_ix(
     sc: &Scenario,
     fee_basis_points: u16,
@@ -309,6 +311,41 @@ fn build_initialize_market_ix(
     quote_lot_size: u64,
     min_order_size: u64,
 ) -> Instruction {
+    build_initialize_market_ix_as(
+        sc,
+        &sc.authority.pubkey(),
+        MARKET_ID,
+        &sc.order_book.pubkey(),
+        fee_basis_points,
+        tick_size,
+        base_lot_size,
+        quote_lot_size,
+        min_order_size,
+    )
+}
+
+/// `initialize_market` for the scenario's token pair with any creator and
+/// market id. The market and its vaults are derived here, as a client would
+/// derive them.
+#[allow(clippy::too_many_arguments)]
+fn build_initialize_market_ix_as(
+    sc: &Scenario,
+    creator: &Address,
+    market_id: u64,
+    order_book: &Address,
+    fee_basis_points: u16,
+    tick_size: u64,
+    base_lot_size: u64,
+    quote_lot_size: u64,
+    min_order_size: u64,
+) -> Instruction {
+    let market = market_pda(
+        &sc.program_id,
+        &sc.base_mint,
+        &sc.quote_mint,
+        creator,
+        market_id,
+    );
     Instruction::new_with_bytes(
         sc.program_id,
         &order_book::instruction::InitializeMarket {
@@ -317,18 +354,18 @@ fn build_initialize_market_ix(
             base_lot_size,
             quote_lot_size,
             min_order_size,
+            market_id,
         }
         .data(),
         order_book::accounts::InitializeMarketAccountConstraints {
-            market: sc.market,
-            order_book: sc.order_book.pubkey(),
+            market,
+            order_book: *order_book,
             base_mint: sc.base_mint,
             quote_mint: sc.quote_mint,
-            base_vault: sc.base_vault,
-            quote_vault: sc.quote_vault,
-            fee_vault: sc.fee_vault,
-            authority: sc.authority.pubkey(),
-            program_data: program_data_address(&sc.program_id),
+            base_vault: vault_pda(&sc.program_id, BASE_VAULT_SEED, &market),
+            quote_vault: vault_pda(&sc.program_id, QUOTE_VAULT_SEED, &market),
+            fee_vault: vault_pda(&sc.program_id, FEE_VAULT_SEED, &market),
+            authority: *creator,
             token_program: token_program_id(),
             system_program: system_program::ID,
         }
@@ -628,6 +665,13 @@ fn initialize_market_sets_market_and_order_book() {
     let market_account = sc.svm.get_account(&sc.market).expect("market PDA missing");
     assert_eq!(market_account.owner, sc.program_id);
     assert!(!market_account.data.is_empty());
+    // The market records its creator as its authority, and the creator's
+    // market id.
+    assert_eq!(
+        read_market_authority(&sc.svm, &sc.market),
+        sc.authority.pubkey()
+    );
+    assert_eq!(read_market_id(&sc.svm, &sc.market), MARKET_ID);
 
     let order_book_account = sc
         .svm
@@ -652,52 +696,87 @@ fn initialize_market_sets_market_and_order_book() {
     );
 }
 
-/// The market for a pair of tokens can be created once, and whoever creates
-/// it becomes its authority and fixes its fee. Mallory, who is not the
-/// program's upgrade authority, tries to create the market first with a 100%
-/// taker fee that she would collect. She is refused with
-/// `NotUpgradeAuthority` and nothing is created. Maria, the upgrade
-/// authority, then creates the market and is recorded as its authority.
-#[test]
-fn only_the_upgrade_authority_can_create_a_market() {
-    let mut sc = full_setup();
-    let mallory = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+// ---------------------------------------------------------------------------
+// Open market creation: any wallet can create a market, and the market's
+// address includes the creator and a number the creator picks.
+// ---------------------------------------------------------------------------
 
-    let mallory_fee_basis_points: u16 = 10_000;
-    let create_ix = build_create_order_book_account_ix(&sc, &mallory.pubkey());
-    let mut ix = build_initialize_market_ix(
-        &sc,
-        mallory_fee_basis_points,
-        TICK_SIZE,
-        BASE_LOT_SIZE,
-        QUOTE_LOT_SIZE,
-        MIN_ORDER_SIZE,
-    );
-    // Same accounts as Maria would pass, with Mallory as the signer.
-    for account in ix.accounts.iter_mut() {
-        if account.pubkey == sc.authority.pubkey() {
-            account.pubkey = mallory.pubkey();
-        }
-    }
-    let error = failure_text(
-        &mut sc.svm,
-        vec![create_ix, ix],
-        &[&mallory, &sc.order_book],
-        &mallory.pubkey(),
-        "a wallet that is not the upgrade authority created a market",
-    );
-    assert_fails_with(&error, order_book::errors::ErrorCode::NotUpgradeAuthority);
-    assert!(
-        sc.svm.get_account(&sc.market).is_none(),
-        "Mallory created the market"
-    );
+// Byte offsets into a Market account. Layout (see state/market.rs):
+//   8  discriminator
+//   32 authority
+//   32 base_mint, 32 quote_mint
+//   32 base_vault, 32 quote_vault, 32 fee_vault
+//   32 order_book
+//   2  fee_basis_points
+//   8  tick_size, 8 base_lot_size, 8 quote_lot_size, 8 min_order_size
+//   1  is_active
+//   8  market_id
+//   1  bump
+const MARKET_AUTHORITY_OFFSET: usize = 8;
+const MARKET_FEE_BASIS_POINTS_OFFSET: usize = 8 + 32 * 7;
+const MARKET_IS_ACTIVE_OFFSET: usize = MARKET_FEE_BASIS_POINTS_OFFSET + 2 + 8 * 4;
+const MARKET_ID_OFFSET: usize = MARKET_IS_ACTIVE_OFFSET + 1;
 
-    // Maria creates the market. The authority's address follows the 8-byte
-    // discriminator.
-    let create_ix = build_create_order_book_account_ix(&sc, &sc.authority.pubkey());
-    let ix = build_initialize_market_ix(
-        &sc,
-        FEE_BASIS_POINTS,
+// The taker fee Mallory sets on her own markets: 100%.
+const MALLORY_FEE_BASIS_POINTS: u16 = 10_000;
+
+fn read_market_authority(svm: &LiteSVM, market: &Address) -> Address {
+    let account = svm.get_account(market).expect("market exists");
+    let bytes: [u8; 32] = account.data[MARKET_AUTHORITY_OFFSET..MARKET_AUTHORITY_OFFSET + 32]
+        .try_into()
+        .unwrap();
+    Address::from(bytes)
+}
+
+fn read_market_fee_basis_points(svm: &LiteSVM, market: &Address) -> u16 {
+    let account = svm.get_account(market).expect("market exists");
+    u16::from_le_bytes(
+        account.data[MARKET_FEE_BASIS_POINTS_OFFSET..MARKET_FEE_BASIS_POINTS_OFFSET + 2]
+            .try_into()
+            .unwrap(),
+    )
+}
+
+fn read_market_is_active(svm: &LiteSVM, market: &Address) -> bool {
+    let account = svm.get_account(market).expect("market exists");
+    account.data[MARKET_IS_ACTIVE_OFFSET] == 1
+}
+
+fn read_market_id(svm: &LiteSVM, market: &Address) -> u64 {
+    let account = svm.get_account(market).expect("market exists");
+    u64::from_le_bytes(
+        account.data[MARKET_ID_OFFSET..MARKET_ID_OFFSET + 8]
+            .try_into()
+            .unwrap(),
+    )
+}
+
+/// `creator` creates a market for the scenario's token pair under
+/// `market_id`, with a new order book account, in one transaction. Returns
+/// the market's address, or the failure text when the transaction fails.
+fn create_market_as(
+    sc: &mut Scenario,
+    creator: &Keypair,
+    market_id: u64,
+    fee_basis_points: u16,
+) -> Result<Address, String> {
+    let order_book = Keypair::new();
+    let rent_lamports = sc
+        .svm
+        .minimum_balance_for_rent_exemption(ORDER_BOOK_ACCOUNT_SIZE as usize);
+    let create_order_book_instruction = system_instruction::create_account(
+        &creator.pubkey(),
+        &order_book.pubkey(),
+        rent_lamports,
+        ORDER_BOOK_ACCOUNT_SIZE,
+        &sc.program_id,
+    );
+    let initialize_market_instruction = build_initialize_market_ix_as(
+        sc,
+        &creator.pubkey(),
+        market_id,
+        &order_book.pubkey(),
+        fee_basis_points,
         TICK_SIZE,
         BASE_LOT_SIZE,
         QUOTE_LOT_SIZE,
@@ -705,14 +784,158 @@ fn only_the_upgrade_authority_can_create_a_market() {
     );
     send_transaction_from_instructions(
         &mut sc.svm,
-        vec![create_ix, ix],
-        &[&sc.authority, &sc.order_book],
-        &sc.authority.pubkey(),
+        vec![create_order_book_instruction, initialize_market_instruction],
+        &[creator, &order_book],
+        &creator.pubkey(),
         None,
     )
-    .expect("the upgrade authority creates the market");
-    let market_account = sc.svm.get_account(&sc.market).expect("market exists");
-    assert_eq!(&market_account.data[8..40], sc.authority.pubkey().as_ref());
+    .map_err(|error| format!("{error:?}"))?;
+    Ok(market_pda(
+        &sc.program_id,
+        &sc.base_mint,
+        &sc.quote_mint,
+        &creator.pubkey(),
+        market_id,
+    ))
+}
+
+/// Mallory creates a market for a token pair first, with a 100% taker fee,
+/// under the same market id Alice is about to use. Alice then creates her
+/// market for the same pair with that id. Both succeed and the two markets
+/// have different addresses, because each address includes its creator. Each
+/// market records its own creator as authority and its own fee, so Mallory
+/// going first changed nothing about Alice's market.
+#[test]
+fn each_creator_gets_their_own_market_for_a_pair() {
+    let mut sc = full_setup();
+    let alice = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+    let mallory = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+
+    let mallory_market = create_market_as(&mut sc, &mallory, MARKET_ID, MALLORY_FEE_BASIS_POINTS)
+        .expect("Mallory creates her market");
+    let alice_market = create_market_as(&mut sc, &alice, MARKET_ID, FEE_BASIS_POINTS)
+        .expect("Alice creates her market after Mallory created one for the same pair and id");
+
+    assert_ne!(alice_market, mallory_market);
+
+    assert_eq!(
+        read_market_authority(&sc.svm, &alice_market),
+        alice.pubkey()
+    );
+    assert_eq!(
+        read_market_fee_basis_points(&sc.svm, &alice_market),
+        FEE_BASIS_POINTS
+    );
+    assert_eq!(read_market_id(&sc.svm, &alice_market), MARKET_ID);
+
+    assert_eq!(
+        read_market_authority(&sc.svm, &mallory_market),
+        mallory.pubkey()
+    );
+    assert_eq!(
+        read_market_fee_basis_points(&sc.svm, &mallory_market),
+        MALLORY_FEE_BASIS_POINTS
+    );
+    assert_eq!(read_market_id(&sc.svm, &mallory_market), MARKET_ID);
+}
+
+/// Alice creates two markets for the same token pair by picking a different
+/// market id for the second. They have different addresses, and each records
+/// its own id and fee.
+#[test]
+fn one_creator_can_create_two_markets_for_a_pair() {
+    const SECOND_MARKET_ID: u64 = MARKET_ID + 1;
+    const SECOND_FEE_BASIS_POINTS: u16 = 25;
+
+    let mut sc = full_setup();
+    let alice = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+
+    let first_market = create_market_as(&mut sc, &alice, MARKET_ID, FEE_BASIS_POINTS)
+        .expect("Alice creates her first market");
+    let second_market =
+        create_market_as(&mut sc, &alice, SECOND_MARKET_ID, SECOND_FEE_BASIS_POINTS)
+            .expect("Alice creates a second market for the same pair");
+
+    assert_ne!(first_market, second_market);
+    for (market, market_id, fee_basis_points) in [
+        (first_market, MARKET_ID, FEE_BASIS_POINTS),
+        (second_market, SECOND_MARKET_ID, SECOND_FEE_BASIS_POINTS),
+    ] {
+        assert_eq!(read_market_authority(&sc.svm, &market), alice.pubkey());
+        assert_eq!(read_market_id(&sc.svm, &market), market_id);
+        assert_eq!(
+            read_market_fee_basis_points(&sc.svm, &market),
+            fee_basis_points
+        );
+    }
+}
+
+/// Alice creates a market, then sends `initialize_market` again for the same
+/// pair and market id, with a new order book account and a different fee.
+/// The market's address is already taken, so the System Program refuses to
+/// create it again, and the first market keeps its fee.
+#[test]
+fn creating_the_same_market_twice_fails() {
+    let mut sc = full_setup();
+    let alice = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+
+    let market = create_market_as(&mut sc, &alice, MARKET_ID, FEE_BASIS_POINTS)
+        .expect("Alice creates her market");
+
+    let error = create_market_as(&mut sc, &alice, MARKET_ID, MALLORY_FEE_BASIS_POINTS)
+        .expect_err("the same creator, pair and market id created a second market");
+    assert_account_already_in_use(&error, &market);
+    assert_eq!(
+        read_market_fee_basis_points(&sc.svm, &market),
+        FEE_BASIS_POINTS
+    );
+}
+
+/// Maria's market and Mallory's market are for the same token pair and use
+/// the same market id. Mallory is the authority of her own market only: when
+/// she signs `pause_market` or `withdraw_fees` for Maria's market she gets
+/// `NotMarketAuthority`, and Maria's market keeps taking orders. Pausing her
+/// own market works and leaves Maria's active.
+#[test]
+fn creator_of_one_market_is_not_the_authority_of_another() {
+    let mut sc = full_setup();
+    initialize_market_and_users(&mut sc);
+    let mallory = create_wallet(&mut sc.svm, 10_000_000_000).unwrap();
+    let mallory_market = create_market_as(&mut sc, &mallory, MARKET_ID, MALLORY_FEE_BASIS_POINTS)
+        .expect("Mallory creates her market");
+    let mallory_quote_account = create_associated_token_account(
+        &mut sc.svm,
+        &mallory.pubkey(),
+        &sc.quote_mint,
+        &sc.payer,
+        None,
+    )
+    .unwrap();
+
+    let pause_ix = build_pause_market_ix(&sc, &mallory.pubkey());
+    let error = send_market_switch(&mut sc.svm, pause_ix, &mallory)
+        .expect_err("Mallory paused Maria's market");
+    assert_fails_with(&error, order_book::errors::ErrorCode::NotMarketAuthority);
+
+    let withdraw_ix = build_withdraw_fees_ix(&sc, &mallory.pubkey(), mallory_quote_account);
+    let error = send_market_switch(&mut sc.svm, withdraw_ix, &mallory)
+        .expect_err("Mallory withdrew the fees of Maria's market");
+    assert_fails_with(&error, order_book::errors::ErrorCode::NotMarketAuthority);
+
+    // Maria's market is still open: the seller's ask goes through.
+    assert!(read_market_is_active(&sc.svm, &sc.market));
+    place_pause_ask(&mut sc).unwrap();
+
+    // Mallory pauses her own market. Maria's stays active.
+    let mut pause_own_ix = build_pause_market_ix(&sc, &mallory.pubkey());
+    for account in pause_own_ix.accounts.iter_mut() {
+        if account.pubkey == sc.market {
+            account.pubkey = mallory_market;
+        }
+    }
+    send_market_switch(&mut sc.svm, pause_own_ix, &mallory).expect("Mallory pauses her own market");
+    assert!(!read_market_is_active(&sc.svm, &mallory_market));
+    assert!(read_market_is_active(&sc.svm, &sc.market));
 }
 
 #[test]
@@ -2864,7 +3087,13 @@ fn open_market_with_token_extensions_tokens(
     );
     sc.quote_mint =
         add_token_extensions_mint(&mut sc.svm, &payer, &authority, QUOTE_DECIMALS, None);
-    sc.market = market_pda(&sc.program_id, &sc.base_mint, &sc.quote_mint);
+    sc.market = market_pda(
+        &sc.program_id,
+        &sc.base_mint,
+        &sc.quote_mint,
+        &authority,
+        MARKET_ID,
+    );
     sc.base_vault = vault_pda(&sc.program_id, BASE_VAULT_SEED, &sc.market);
     sc.quote_vault = vault_pda(&sc.program_id, QUOTE_VAULT_SEED, &sc.market);
     sc.fee_vault = vault_pda(&sc.program_id, FEE_VAULT_SEED, &sc.market);
@@ -2966,6 +3195,24 @@ fn assert_fails_with(error: &str, code: order_book::errors::ErrorCode) {
     assert!(
         error.contains(&expected),
         "expected the failure to carry {expected}, got: {error}"
+    );
+}
+
+/// Asserts that a failure text is the System Program refusing to create
+/// `address` because an account already exists there: its `AccountAlreadyInUse`
+/// error, number 0, from the second instruction of the transaction, with a
+/// log line that names the address.
+fn assert_account_already_in_use(error: &str, address: &Address) {
+    assert!(
+        error.contains("InstructionError(1, Custom(0))"),
+        "expected the System Program's AccountAlreadyInUse error, got: {error}"
+    );
+    let named_in_log = error
+        .split("\", \"")
+        .any(|log| log.contains(&address.to_string()) && log.contains("already in use"));
+    assert!(
+        named_in_log,
+        "expected a log saying {address} is already in use, got: {error}"
     );
 }
 

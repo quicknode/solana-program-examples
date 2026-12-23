@@ -7,8 +7,16 @@ use quasar_lang::prelude::*;
 /// mint's authority; it signs vault transfers and mint/burn CPIs with its own
 /// seeds. There is no separate signing PDA.
 #[account(discriminator = 100)]
-#[seeds(b"pool", collateral_mint: Address, oracle_feed: Address)]
+#[seeds(
+    b"pool",
+    collateral_mint: Address,
+    oracle_feed: Address,
+    authority: Address,
+    pool_id: u64
+)]
 pub struct Pool {
+    /// The wallet that created the pool. It sweeps program fees, and it is
+    /// one of the seeds of the pool's address. It never changes.
     pub authority: Address,
     pub collateral_mint: Address,
     pub oracle_feed: Address,
@@ -19,6 +27,10 @@ pub struct Pool {
     pub price_feed_program: Address,
     pub custody_vault: Address,
     pub lp_mint: Address,
+    /// The number the creator chose for this pool. It is one of the seeds of
+    /// the pool's address, so one creator can run several pools for the same
+    /// collateral token and oracle feed.
+    pub pool_id: u64,
     pub oracle_scale: u32,
     /// Liquidity-provider-owned tokens. Together with `insurance_fund` it backs
     /// trader profit: when the two cannot cover the profit traders are owed,

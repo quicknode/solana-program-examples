@@ -5,9 +5,21 @@ use quasar_lang::prelude::*;
 /// (`underlying_owed`, `quote_owed` and `fees_owed`) are the ledger of what each vault owes, asserted
 /// against the vault balances after every transfer.
 #[account(discriminator = 1)]
-#[seeds(b"market", underlying_mint: Address, quote_mint: Address)]
+#[seeds(
+    b"market",
+    underlying_mint: Address,
+    quote_mint: Address,
+    admin: Address,
+    market_id: u64
+)]
 pub struct Market {
+    /// The wallet that created the market. No instruction changes it, and it
+    /// is one of the seeds of the market's address.
     pub admin: Address,
+    /// The number the admin chose when creating the market. It is one of the
+    /// seeds of the market's address, so one admin can run several markets
+    /// for the same pair of tokens.
+    pub market_id: u64,
     pub underlying_mint: Address,
     pub quote_mint: Address,
     pub underlying_vault: Address,

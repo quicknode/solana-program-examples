@@ -48,22 +48,19 @@ differs in the Quasar version.
   runs, whichever of the writer's token accounts the premium would come from
   (`writer_cannot_buy_their_own_option`). The same check is what refuses one
   mint on both sides of `initialize_market`.
-- **`ProgramData` is checked in the handler.** As in the Anchor version, only
-  the program's upgrade authority can create a market: there is one market
-  per pair of tokens and it can only be created once, so otherwise the first
-  wallet to call would fix the admin and the fee for the pair, and the upgrade
-  authority already controls the program's code, so this trusts nobody new.
-  `initialize_market` takes the program's `ProgramData` account after
-  `quote_vault`. The Anchor version pins its address with a `seeds`
-  constraint; here the handler derives the address, checks the owner and
-  reads the upgrade authority, and fails with `NotUpgradeAuthority` unless
-  `admin` is that wallet
-  (`only_the_upgrade_authority_can_create_a_market`). The error has the same
-  code, 6012, as in the Anchor version. Quasar's `#[error_code]` numbers
-  errors by position and takes no explicit codes, so `OptionsError` keeps
-  the Anchor version's `TransferFeeNotSupported` at 6011 to hold that place.
-  This version never returns it: it takes Classic Token Program tokens only,
-  which cannot carry a transfer fee.
+- **Anyone can create a market, as in the Anchor version.**
+  `initialize_market` takes `market_id` and `fee_bps`, and the market's
+  address is a PDA of the two tokens, the admin's address and `market_id`, so
+  a pair of tokens can have many markets and no wallet can create one at the
+  address another wallet's market has. The other instructions check the
+  market's address against the `admin` and `market_id` the market stores.
+  Creating the same market twice fails with the System Program's
+  `AccountAlreadyInUse` error (`creating_the_same_market_twice_is_refused`).
+- **`TransferFeeNotSupported` is never returned.** This version takes Classic
+  Token Program tokens only, which cannot carry a transfer fee. `OptionsError`
+  keeps the variant at 6011 so that the two versions list the same errors
+  with the same codes: Quasar's `#[error_code]` numbers errors by position
+  and takes no explicit codes.
 - **State reads and writes** use Quasar's generated getters and setters
   (`option.status()`, `option.set_status(..)?`) and `set_inner`, rather than
   Anchor's account mutation.
@@ -96,5 +93,9 @@ buy whose terms the writer switched by cancelling and rewriting the option,
 a writer buying their own option, a premium account the writer does not own,
 exercise by a non-holder, collection by a non-writer or before exercise,
 reclaim after exercise, fee collection by a non-admin, a second sweep with
-nothing owed, market creation by a wallet that is not the program's upgrade
-authority, and the parameter checks at market and write time.
+nothing owed, fee collection on one market by the admin of another, and the
+parameter checks at market and write time. Four more tests cover market
+creation: two wallets each open a market for the same pair with the same
+`market_id` and get different addresses, a wallet cannot create a market at
+the address another wallet's market has, one wallet opens a second market
+for the same pair, and creating the same market twice fails.

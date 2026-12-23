@@ -254,59 +254,57 @@ fn set_last_restart_slot(test: &mut Test, slot: u64) {
     );
 }
 
+// The number the operator picks when creating the market. It is a seed of
+// the market's address.
+const MARKET_ID: u64 = 0;
+
+/// The address of the market `operator` creates for the NVDAx/USDC pair with
+/// `market_id`.
+fn market_address_of(operator: Address, market_id: u64) -> Address {
+    Address::find_program_address(
+        &[
+            b"market",
+            BASE_MINT.as_ref(),
+            QUOTE_MINT.as_ref(),
+            operator.as_ref(),
+            &market_id.to_le_bytes(),
+        ],
+        &ID,
+    )
+    .0
+}
+
+/// The market most tests use: the one `OPERATOR` creates with `MARKET_ID`.
 fn market_address() -> Address {
-    Address::find_program_address(&[b"market", BASE_MINT.as_ref(), QUOTE_MINT.as_ref()], &ID).0
+    market_address_of(OPERATOR, MARKET_ID)
 }
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-const UPGRADEABLE_LOADER_ID: Address =
-    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// The `ProgramData` account the loader keeps for this program.
-fn program_data_address() -> Address {
-    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
+fn env_of(market: Address) -> Env {
+    Env {
+        market,
+        base_vault: Address::find_program_address(&[b"base_vault", market.as_ref()], &ID).0,
+        quote_vault: Address::find_program_address(&[b"quote_vault", market.as_ref()], &ID).0,
+    }
 }
 
-/// Install this program's `ProgramData` account naming `upgrade_authority`,
-/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
-/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
-fn add_program_data(test: &mut Test, upgrade_authority: Address) {
-    let mut data = vec![3, 0, 0, 0];
-    data.extend_from_slice(&0u64.to_le_bytes());
-    data.push(1);
-    data.extend_from_slice(upgrade_authority.as_ref());
-    test.set(
-        program_data_address(),
-        UPGRADEABLE_LOADER_ID,
-        1_000_000_000,
-        data,
-    );
-}
-
-/// `OPERATOR` deployed the program, so it is the upgrade authority and the
-/// only wallet that can create a market.
 fn init_market(test: &mut Test, spread_bps: u16) -> Outcome {
-    add_program_data(test, OPERATOR);
-    init_market_as(test, OPERATOR, spread_bps)
+    init_market_as(test, OPERATOR, MARKET_ID, spread_bps)
 }
 
-fn init_market_as(test: &mut Test, operator: Address, spread_bps: u16) -> Outcome {
-    let market = market_address();
-    let base_vault = Address::find_program_address(&[b"base_vault", market.as_ref()], &ID).0;
-    let quote_vault = Address::find_program_address(&[b"quote_vault", market.as_ref()], &ID).0;
-    for key in [market, base_vault, quote_vault] {
+/// `operator` creates a market for the NVDAx/USDC pair with `market_id`.
+fn init_market_as(test: &mut Test, operator: Address, market_id: u64, spread_bps: u16) -> Outcome {
+    let env = env_of(market_address_of(operator, market_id));
+    for key in [env.market, env.base_vault, env.quote_vault] {
         add_empty(test, key);
     }
     let accounts = (
         operator,
-        program_data_address(),
-        market,
+        env.market,
         BASE_MINT,
         QUOTE_MINT,
         FEED,
-        base_vault,
-        quote_vault,
+        env.base_vault,
+        env.quote_vault,
         Token::ID,
         SYSTEM,
         Rent::ID,
@@ -314,6 +312,7 @@ fn init_market_as(test: &mut Test, operator: Address, spread_bps: u16) -> Outcom
     test.run(quasar_prop_amm::initialize_market::instruction(
         accounts,
         InitializeMarketArgs {
+            market_id,
             oracle_scale: ORACLE_SCALE,
             spread_bps,
             max_confidence_bps: MAX_CONFIDENCE_BPS,
@@ -344,15 +343,7 @@ fn base_world(test: &mut Test, spread_bps: u16) -> (Env, Outcome) {
         10_000_000 * ONE_USDC,
     );
     let outcome = init_market(test, spread_bps);
-    let market = market_address();
-    (
-        Env {
-            market,
-            base_vault: Address::find_program_address(&[b"base_vault", market.as_ref()], &ID).0,
-            quote_vault: Address::find_program_address(&[b"quote_vault", market.as_ref()], &ID).0,
-        },
-        outcome,
-    )
+    (env_of(market_address()), outcome)
 }
 
 fn deposit_inventory(
@@ -416,7 +407,17 @@ fn fund_trader(
 }
 
 fn set_quote(test: &mut Test, signer: Address, spread_bps: u16, paused: u8) -> Outcome {
-    let accounts = (signer, market_address(), BASE_MINT, QUOTE_MINT);
+    set_quote_on(test, market_address(), signer, spread_bps, paused)
+}
+
+fn set_quote_on(
+    test: &mut Test,
+    market: Address,
+    signer: Address,
+    spread_bps: u16,
+    paused: u8,
+) -> Outcome {
+    let accounts = (signer, market, BASE_MINT, QUOTE_MINT);
     test.run(quasar_prop_amm::set_quote::instruction(
         accounts,
         SetQuoteArgs { spread_bps, paused },
@@ -1369,34 +1370,125 @@ fn swap_rejects_insufficient_inventory() {
     .fails(ProgramError::Custom(error::INSUFFICIENT_INVENTORY));
 }
 
-/// Maria (`OPERATOR`) deployed the program, so she is its upgrade authority.
-/// Before she has created the NVDAx/USDC market, Mallory calls
-/// `initialize_market` for the pair with a 99.99% spread. There is one market
-/// per pair and its creator becomes the operator, so if the first caller
-/// could create it Mallory would hold the pair's only market for as long as
-/// she liked. Only the upgrade authority may create a market.
-#[test]
-fn only_the_upgrade_authority_can_create_a_market() {
-    let test = &mut new_test();
+/// The mints, the feed and the clock, with Maria (`OPERATOR`) and Mallory as
+/// funded wallets and no market yet.
+fn world_without_a_market(test: &mut Test) {
     add_wallet(test, OPERATOR);
     add_wallet(test, MALLORY);
     add_mint(test, BASE_MINT, NVDAX_DECIMALS);
     add_mint(test, QUOTE_MINT, USDC_DECIMALS);
     set_feed(test, dollars(165), 0);
     set_clock(test);
-    add_program_data(test, OPERATOR);
-    let market = market_address();
+}
 
-    init_market_as(test, MALLORY, 9_999).fails(ProgramError::Custom(error::NOT_UPGRADE_AUTHORITY));
+/// Anyone may create a market. Mallory creates one for the NVDAx/USDC pair
+/// first, with a 99.99% spread and the same `market_id` Maria (`OPERATOR`)
+/// is about to use. A market's address includes its creator, so Mallory's
+/// market is at a different address and Maria still creates hers.
+#[test]
+fn mallory_creating_a_market_does_not_stop_maria_creating_hers() {
+    let test = &mut new_test();
+    world_without_a_market(test);
+    let mallory_market = market_address_of(MALLORY, MARKET_ID);
+    let maria_market = market_address_of(OPERATOR, MARKET_ID);
+    assert_ne!(mallory_market, maria_market);
+
+    init_market_as(test, MALLORY, MARKET_ID, 9_999).succeeds();
     assert!(
-        test.lamports(&market) == 0 && test.data(&market).is_empty(),
-        "Mallory created the market"
+        !test.exists(maria_market),
+        "Mallory's market took the address of Maria's"
     );
+    init_market_as(test, OPERATOR, MARKET_ID, SPREAD_BPS).succeeds();
 
-    // Maria creates the market and is recorded as its operator.
-    init_market_as(test, OPERATOR, SPREAD_BPS).succeeds();
-    let state = test.read::<Market>(&market);
+    let mallory_state = test.read::<Market>(&mallory_market);
+    assert_eq!(mallory_state.operator, MALLORY);
+    assert_eq!(mallory_state.market_id, MARKET_ID);
+    assert_eq!(mallory_state.spread_bps, 9_999);
+    let maria_state = test.read::<Market>(&maria_market);
+    assert_eq!(maria_state.operator, OPERATOR);
+    assert_eq!(maria_state.market_id, MARKET_ID);
+    assert_eq!(maria_state.spread_bps, SPREAD_BPS);
+}
+
+/// The `market_id` is a seed of the address, so Maria can run a second
+/// market for the same pair, here with a wider spread.
+#[test]
+fn one_operator_can_create_two_markets_for_the_same_pair() {
+    let test = &mut new_test();
+    world_without_a_market(test);
+    let first = market_address_of(OPERATOR, 0);
+    let second = market_address_of(OPERATOR, 1);
+    assert_ne!(first, second);
+
+    init_market_as(test, OPERATOR, 0, SPREAD_BPS).succeeds();
+    init_market_as(test, OPERATOR, 1, 50).succeeds();
+
+    let first_state = test.read::<Market>(&first);
+    assert_eq!(first_state.market_id, 0);
+    assert_eq!(first_state.spread_bps, SPREAD_BPS);
+    let second_state = test.read::<Market>(&second);
+    assert_eq!(second_state.operator, OPERATOR);
+    assert_eq!(second_state.market_id, 1);
+    assert_eq!(second_state.spread_bps, 50);
+    assert_ne!(first_state.base_vault, second_state.base_vault);
+    assert_ne!(first_state.quote_vault, second_state.quote_vault);
+}
+
+/// Mallory is the operator of her own market for the pair. That gives her
+/// nothing on Maria's: every operator instruction checks the signer against
+/// the operator stored on the market it is given.
+#[test]
+fn mallory_cannot_operate_marias_market() {
+    let test = &mut new_test();
+    let env = setup(test);
+    fund_trader(test, MALLORY, MALLORY_BASE, MALLORY_QUOTE, ONE_NVDAX, 0);
+    init_market_as(test, MALLORY, MARKET_ID, 9_999).succeeds();
+
+    set_quote_on(test, env.market, MALLORY, 9_999, 1).fails(Error::HasOne);
+    deposit_inventory(
+        test,
+        &env,
+        MALLORY,
+        MALLORY_BASE,
+        MALLORY_QUOTE,
+        ONE_NVDAX,
+        0,
+    )
+    .fails(Error::HasOne);
+    withdraw_inventory(
+        test,
+        &env,
+        MALLORY,
+        MALLORY_BASE,
+        MALLORY_QUOTE,
+        1_000 * ONE_NVDAX,
+        200_000 * ONE_USDC,
+    )
+    .fails(Error::HasOne);
+    close_market(test, &env, MALLORY).fails(Error::HasOne);
+
+    let state = test.read::<Market>(&env.market);
     assert_eq!(state.operator, OPERATOR);
+    assert_eq!(state.spread_bps, SPREAD_BPS);
+    assert_eq!(state.paused, 0);
+    expect(test)
+        .has_tokens(env.base_vault, 1_000 * ONE_NVDAX)
+        .has_tokens(env.quote_vault, 200_000 * ONE_USDC);
+}
+
+/// One creator, one pair and one `market_id` name one address, and an
+/// address that already holds a market cannot be created again.
+#[test]
+fn creating_the_same_market_twice_fails() {
+    let test = &mut new_test();
+    world_without_a_market(test);
+    init_market_as(test, OPERATOR, MARKET_ID, SPREAD_BPS).succeeds();
+    // The System Program refuses to create an account that already exists,
+    // with its `AccountAlreadyInUse` error, which is code 0. That is the
+    // same number as this program's `ZERO_AMOUNT`, but `initialize_market`
+    // never returns `ZERO_AMOUNT`.
+    init_market_as(test, OPERATOR, MARKET_ID, 50).fails(ProgramError::Custom(0));
+    let state = test.read::<Market>(&market_address());
     assert_eq!(state.spread_bps, SPREAD_BPS);
 }
 

@@ -4,9 +4,12 @@
 //! favoring the market. Errors are `ProgramError::Custom(code)`; the codes are
 //! listed here.
 
-use quasar_lang::{prelude::*, sysvar::LastRestartSlot};
+use quasar_lang::{pda::SignerSeeds, prelude::*, sysvar::LastRestartSlot};
 
-use crate::constants::{BASIS_POINTS_DENOMINATOR, MAX_PRICE_STALENESS_SLOTS};
+use crate::{
+    constants::{BASIS_POINTS_DENOMINATOR, MAX_PRICE_STALENESS_SLOTS},
+    state::Market,
+};
 
 pub mod error {
     pub const ZERO_AMOUNT: u32 = 0;
@@ -25,12 +28,26 @@ pub mod error {
     pub const PRICE_PREDATES_RESTART: u32 = 13;
     pub const PRICE_FEED_NOT_FROM_ORACLE: u32 = 14;
     pub const INVENTORY_NOT_EMPTY: u32 = 15;
-    pub const NOT_UPGRADE_AUTHORITY: u32 = 16;
 }
 
 #[inline(always)]
 pub fn err(code: u32) -> ProgramError {
     ProgramError::Custom(code)
+}
+
+/// The market's signer seeds, `["market", base_mint, quote_mint, operator,
+/// market_id, bump]`, from the fields the market stores. `market_id` is
+/// borrowed by the seeds, so the caller reads it from the market and keeps it
+/// alive while the market signs.
+#[inline(always)]
+pub fn market_signer<'a>(
+    base_mint: &'a Address,
+    quote_mint: &'a Address,
+    operator: &'a Address,
+    market_id: &'a u64,
+    bump: u8,
+) -> SignerSeeds<'a, 5> {
+    Market::seeds(base_mint, quote_mint, operator, market_id).with_bump(bump)
 }
 
 #[inline(always)]

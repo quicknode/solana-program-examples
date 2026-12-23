@@ -32,6 +32,10 @@ const ONE_USDC: u64 = 1_000_000;
 // The venue charges 1% of every premium.
 const FEE_BPS: u16 = 100;
 
+// The number Maria gives her market. With her address it is part of the
+// market's address.
+const MARKET_ID: u64 = 1;
+
 // The walkthrough's call: 5 NVDAx at a strike of 180 USDC each, 900 USDC in
 // all, asking 25 USDC for the option, expiring a week out.
 const CALL_UNDERLYING: u64 = 5 * ONE_NVDAX;
@@ -50,6 +54,10 @@ const ONE_WEEK: i64 = 7 * SECONDS_PER_DAY;
 // hands the writers 5 NVDAx.
 const STANDARD_USDC: u64 = 1_000 * ONE_USDC;
 const FIVE_NVDAX: u64 = 5 * ONE_NVDAX;
+
+// The System Program's `AccountAlreadyInUse` error, returned when a
+// transaction tries to create an account that already exists.
+const ACCOUNT_ALREADY_IN_USE: u32 = 0;
 
 // LiteSVM charges the default 5,000 lamports for each transaction's one
 // signature.
@@ -106,26 +114,74 @@ fn assert_fails_with_anchor_error<T>(result: Result<T, String>, expected: Anchor
     assert_fails_with_code(result, code);
 }
 
-/// The `ProgramData` account the loader keeps for the program.
-fn program_data_address() -> Address {
-    let loader: Address = "BPFLoaderUpgradeab1e11111111111111111111111"
-        .parse()
-        .unwrap();
-    Address::find_program_address(&[options::id().as_ref()], &loader).0
+/// The address of the market `admin` creates for a pair of tokens with the
+/// number `market_id`. The admin's address and the number are both seeds, so
+/// no other wallet can create a market at this address.
+fn market_address(
+    underlying_mint: &Address,
+    quote_mint: &Address,
+    admin: &Address,
+    market_id: u64,
+) -> Address {
+    Address::find_program_address(
+        &[
+            b"market",
+            underlying_mint.as_ref(),
+            quote_mint.as_ref(),
+            admin.as_ref(),
+            &market_id.to_le_bytes(),
+        ],
+        &options::id(),
+    )
+    .0
 }
 
-/// LiteSVM deploys programs with no upgrade authority. This writes
-/// `upgrade_authority` into the program's `ProgramData` account, as a real
-/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
-/// 1-byte "has authority" flag, then the authority's address.
-fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Address) {
-    let program_data = program_data_address();
-    let mut account = svm
-        .get_account(&program_data)
-        .expect("LiteSVM creates the ProgramData account");
-    account.data[12] = 1;
-    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
-    svm.set_account(program_data, account).unwrap();
+/// The addresses `initialize_market` creates: the market and its two vaults.
+struct MarketAddresses {
+    market: Address,
+    underlying_vault: Address,
+    quote_vault: Address,
+}
+
+/// Builds the `initialize_market` instruction `admin` would sign to open
+/// market number `market_id` for a pair of tokens, and returns it with the
+/// addresses it creates.
+fn initialize_market_instruction(
+    admin: &Address,
+    underlying_mint: &Address,
+    quote_mint: &Address,
+    market_id: u64,
+    fee_bps: u16,
+    token_program: Address,
+) -> (Instruction, MarketAddresses) {
+    let market = market_address(underlying_mint, quote_mint, admin, market_id);
+    let underlying_vault =
+        Address::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id()).0;
+    let quote_vault =
+        Address::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
+    let instruction = Instruction::new_with_bytes(
+        options::id(),
+        &options::instruction::InitializeMarket { market_id, fee_bps }.data(),
+        options::accounts::InitializeMarketAccountConstraints {
+            admin: *admin,
+            market,
+            underlying_mint: *underlying_mint,
+            quote_mint: *quote_mint,
+            underlying_vault,
+            quote_vault,
+            token_program,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    (
+        instruction,
+        MarketAddresses {
+            market,
+            underlying_vault,
+            quote_vault,
+        },
+    )
 }
 
 /// How many CPIs the transaction's one instruction made. The handlers here
@@ -188,10 +244,7 @@ impl Venue {
         .unwrap();
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
-        // `admin` deployed the program, so it is the upgrade authority and
-        // the only wallet that can create a market.
         let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
-        set_upgrade_authority(&mut svm, &admin.pubkey());
         let underlying_mint =
             create_token_mint(&mut svm, &admin, NVDAX_DECIMALS, None, None).unwrap();
         let quote_mint = if same_mint {
@@ -200,32 +253,20 @@ impl Venue {
             create_token_mint(&mut svm, &admin, USDC_DECIMALS, None, None).unwrap()
         };
 
-        let market = Address::find_program_address(
-            &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
-            &options::id(),
-        )
-        .0;
-        let underlying_vault =
-            Address::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id())
-                .0;
-        let quote_vault =
-            Address::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
-
-        let initialize_market = Instruction::new_with_bytes(
-            options::id(),
-            &options::instruction::InitializeMarket { fee_bps }.data(),
-            options::accounts::InitializeMarketAccountConstraints {
-                admin: admin.pubkey(),
+        let (
+            initialize_market,
+            MarketAddresses {
                 market,
-                underlying_mint,
-                quote_mint,
                 underlying_vault,
                 quote_vault,
-                program_data: program_data_address(),
-                token_program: token_program_id(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
+            },
+        ) = initialize_market_instruction(
+            &admin.pubkey(),
+            &underlying_mint,
+            &quote_mint,
+            MARKET_ID,
+            fee_bps,
+            token_program_id(),
         );
         send_transaction_from_instructions(
             &mut svm,
@@ -246,6 +287,32 @@ impl Venue {
             underlying_vault,
             quote_vault,
         })
+    }
+
+    /// `admin` opens market number `market_id` for this venue's pair of
+    /// tokens, charging `fee_bps`. Returns the new market's address.
+    fn create_market(
+        &mut self,
+        admin: &Keypair,
+        market_id: u64,
+        fee_bps: u16,
+    ) -> Result<Address, String> {
+        let (instruction, addresses) = initialize_market_instruction(
+            &admin.pubkey(),
+            &self.underlying_mint,
+            &self.quote_mint,
+            market_id,
+            fee_bps,
+            token_program_id(),
+        );
+        self.send(instruction, admin)?;
+        Ok(addresses.market)
+    }
+
+    /// The state of any market, not only the venue's own.
+    fn market_state_at(&self, market: &Address) -> MarketState {
+        let account = self.svm.get_account(market).expect("the market exists");
+        MarketState::try_deserialize(&mut account.data.as_slice()).unwrap()
     }
 
     fn market_state(&self) -> MarketState {
@@ -1500,83 +1567,173 @@ fn test_initialize_market_rejects_the_same_mint_on_both_sides() {
     );
 }
 
-/// Maria deployed the program, so she is its upgrade authority. Before she
-/// has opened the NVDAx/USDC market, Mallory calls `initialize_market` for
-/// the same pair, naming herself admin with a 99.99% fee. There is one market
-/// per pair and it can only be created once, so if the first caller could
-/// create it Mallory would collect nearly all of every premium paid on the
-/// pair for good. Only the upgrade authority may create it.
+// ===========================================================================
+// Anyone can create a market
+// ===========================================================================
+
+/// Maria and Mallory each open a market for NVDAx/USDC with the same number.
+/// Mallory goes first and sets a 99.99% fee. The admin's address is part of a
+/// market's address, so Mallory's market is at a different address from the
+/// one Maria's writers and buyers expect, and Maria's market still opens
+/// there with her as admin and her fee.
 #[test]
-fn test_only_the_upgrade_authority_can_create_a_market() {
-    let mut svm = anchor_v2_testing::svm();
-    svm.add_program(
-        options::id(),
-        include_bytes!("../../../target/deploy/options.so"),
-    )
-    .unwrap();
+fn test_two_wallets_each_create_a_market_for_the_same_pair() {
+    let mut venue = Venue::new();
+    let maria = venue.admin.insecure_clone();
+    let mallory = create_wallet(&mut venue.svm, 100_000_000_000).unwrap();
+    let market_id = MARKET_ID + 1;
 
-    let maria = create_wallet(&mut svm, 100_000_000_000).unwrap();
-    let mallory = create_wallet(&mut svm, 100_000_000_000).unwrap();
-    set_upgrade_authority(&mut svm, &maria.pubkey());
-    let underlying_mint = create_token_mint(&mut svm, &maria, NVDAX_DECIMALS, None, None).unwrap();
-    let quote_mint = create_token_mint(&mut svm, &maria, USDC_DECIMALS, None, None).unwrap();
+    let mallorys_market = venue
+        .create_market(&mallory, market_id, 9_999)
+        .expect("Mallory opens her own market");
+    let marias_market = venue
+        .create_market(&maria, market_id, FEE_BPS)
+        .expect("Maria opens her market after Mallory opened hers");
 
-    let market = Address::find_program_address(
-        &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
-        &options::id(),
-    )
-    .0;
-    let underlying_vault =
-        Address::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id()).0;
-    let quote_vault =
-        Address::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
-
-    let initialize_market_instruction = |admin: &Keypair, fee_bps: u16| {
-        Instruction::new_with_bytes(
-            options::id(),
-            &options::instruction::InitializeMarket { fee_bps }.data(),
-            options::accounts::InitializeMarketAccountConstraints {
-                admin: admin.pubkey(),
-                market,
-                underlying_mint,
-                quote_mint,
-                underlying_vault,
-                quote_vault,
-                program_data: program_data_address(),
-                token_program: token_program_id(),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
+    assert_ne!(marias_market, mallorys_market);
+    assert_eq!(
+        marias_market,
+        market_address(
+            &venue.underlying_mint,
+            &venue.quote_mint,
+            &maria.pubkey(),
+            market_id
         )
-    };
+    );
+    let marias_state = venue.market_state_at(&marias_market);
+    assert_eq!(marias_state.admin, maria.pubkey());
+    assert_eq!(marias_state.market_id, market_id);
+    assert_eq!(marias_state.fee_bps, FEE_BPS);
+    let mallorys_state = venue.market_state_at(&mallorys_market);
+    assert_eq!(mallorys_state.admin, mallory.pubkey());
+    assert_eq!(mallorys_state.market_id, market_id);
+    assert_eq!(mallorys_state.fee_bps, 9_999);
+}
 
-    let result = send_transaction_from_instructions(
-        &mut svm,
-        vec![initialize_market_instruction(&mallory, 9_999)],
-        &[&mallory],
-        &mallory.pubkey(),
-        None,
-    )
-    .map_err(|error| format!("{error:?}"));
-    assert_fails_with(result, OptionsError::NotUpgradeAuthority);
-    assert!(
-        svm.get_account(&market).is_none(),
-        "Mallory created the market"
+/// Mallory cannot open a market at the address of Maria's. She signs
+/// `initialize_market` as admin but passes the address Maria's market would
+/// have. The program derives the market's address from the signer, so the
+/// address does not match and the instruction is refused.
+#[test]
+fn test_a_market_cannot_be_created_at_another_wallets_address() {
+    let mut venue = Venue::new();
+    let maria = venue.admin.insecure_clone();
+    let mallory = create_wallet(&mut venue.svm, 100_000_000_000).unwrap();
+    let market_id = MARKET_ID + 1;
+
+    let (_, marias_addresses) = initialize_market_instruction(
+        &maria.pubkey(),
+        &venue.underlying_mint,
+        &venue.quote_mint,
+        market_id,
+        FEE_BPS,
+        token_program_id(),
+    );
+    let instruction = Instruction::new_with_bytes(
+        options::id(),
+        &options::instruction::InitializeMarket {
+            market_id,
+            fee_bps: 9_999,
+        }
+        .data(),
+        options::accounts::InitializeMarketAccountConstraints {
+            admin: mallory.pubkey(),
+            market: marias_addresses.market,
+            underlying_mint: venue.underlying_mint,
+            quote_mint: venue.quote_mint,
+            underlying_vault: marias_addresses.underlying_vault,
+            quote_vault: marias_addresses.quote_vault,
+            token_program: token_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
     );
 
-    // Maria opens the market, and her address and fee are the ones recorded.
-    send_transaction_from_instructions(
-        &mut svm,
-        vec![initialize_market_instruction(&maria, FEE_BPS)],
-        &[&maria],
-        &maria.pubkey(),
-        None,
-    )
-    .expect("the upgrade authority creates the market");
-    let account = svm.get_account(&market).expect("the market exists");
-    let market_state = MarketState::try_deserialize(&mut account.data.as_slice()).unwrap();
-    assert_eq!(market_state.admin, maria.pubkey());
-    assert_eq!(market_state.fee_bps, FEE_BPS);
+    // Anchor reports a seeds mismatch as the built-in `InvalidSeeds` error.
+    let error = venue
+        .send(instruction, &mallory)
+        .expect_err("a market at another wallet's address should be refused");
+    assert!(
+        error.contains("InvalidSeeds"),
+        "expected InvalidSeeds, got: {error}"
+    );
+    assert!(
+        venue.svm.get_account(&marias_addresses.market).is_none(),
+        "Mallory created a market at Maria's address"
+    );
+
+    venue
+        .create_market(&maria, market_id, FEE_BPS)
+        .expect("Maria opens her market");
+    assert_eq!(
+        venue.market_state_at(&marias_addresses.market).admin,
+        maria.pubkey()
+    );
+}
+
+/// The number is part of the market's address too, so Maria can run a second
+/// market for the same pair, here one with a zero fee, beside her first.
+#[test]
+fn test_one_wallet_creates_a_second_market_for_the_same_pair() {
+    let mut venue = Venue::new();
+    let maria = venue.admin.insecure_clone();
+
+    let second_market = venue
+        .create_market(&maria, MARKET_ID + 1, 0)
+        .expect("Maria opens a second market");
+
+    assert_ne!(second_market, venue.market);
+    let first_state = venue.market_state();
+    assert_eq!(first_state.market_id, MARKET_ID);
+    assert_eq!(first_state.fee_bps, FEE_BPS);
+    let second_state = venue.market_state_at(&second_market);
+    assert_eq!(second_state.admin, maria.pubkey());
+    assert_eq!(second_state.market_id, MARKET_ID + 1);
+    assert_eq!(second_state.fee_bps, 0);
+    assert_ne!(second_state.quote_vault, first_state.quote_vault);
+    assert_ne!(second_state.underlying_vault, first_state.underlying_vault);
+}
+
+/// A market can be created once. Maria's second `initialize_market` with the
+/// same tokens and the same number names an account that already exists, so
+/// the System Program refuses to create it, and the fee she set first stays.
+#[test]
+fn test_creating_the_same_market_twice_is_refused() {
+    let mut venue = Venue::new();
+    let maria = venue.admin.insecure_clone();
+
+    // A fresh blockhash, so the second transaction is not dropped as a
+    // duplicate of the one that created the market.
+    venue.svm.expire_blockhash();
+    assert_fails_with_code(
+        venue.create_market(&maria, MARKET_ID, 9_999),
+        ACCOUNT_ALREADY_IN_USE,
+    );
+    assert_eq!(venue.market_state().fee_bps, FEE_BPS);
+}
+
+/// Opening her own market for the pair gives Mallory no power over Maria's.
+/// Bob pays a premium on Maria's market, which leaves 0.25 USDC of fees
+/// there. Mallory, admin of her own market, tries to sweep them and is
+/// refused, because she is not the admin recorded in Maria's market.
+#[test]
+fn test_admin_of_one_market_cannot_collect_the_fees_of_another() {
+    let mut venue = Venue::new();
+    let alice = venue.person(FIVE_NVDAX, STANDARD_USDC);
+    let bob = venue.person(0, STANDARD_USDC);
+    let mallory = venue.person(0, STANDARD_USDC);
+    venue
+        .create_market(&mallory.keypair, MARKET_ID, FEE_BPS)
+        .expect("Mallory opens her own market");
+    let option = venue.write_call(&alice);
+    venue.buy_option(&bob, &alice.pubkey(), &option).unwrap();
+
+    assert_fails_with_anchor_error(
+        venue.collect_fees_as(&mallory.keypair),
+        AnchorErrorCode::ConstraintAddress,
+    );
+    assert_eq!(venue.market_state().fees_owed, 250_000);
+    assert_eq!(venue.balance(&mallory.quote), STANDARD_USDC);
 }
 
 /// The Token Extensions Program.
@@ -1661,7 +1818,6 @@ fn initialize_market_with_token_extensions_tokens(
     .unwrap();
 
     let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
-    set_upgrade_authority(&mut svm, &admin.pubkey());
     let underlying_mint = add_token_extensions_mint(
         &mut svm,
         &admin.pubkey(),
@@ -1677,33 +1833,15 @@ fn initialize_market_with_token_extensions_tokens(
         None,
     );
 
-    let market = Address::find_program_address(
-        &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
-        &options::id(),
-    )
-    .0;
-    let underlying_vault =
-        Address::find_program_address(&[b"underlying_vault", market.as_ref()], &options::id()).0;
-    let quote_vault =
-        Address::find_program_address(&[b"quote_vault", market.as_ref()], &options::id()).0;
-
     // One token program serves both vaults, so both tokens are Token
     // Extensions tokens.
-    let initialize_market = Instruction::new_with_bytes(
-        options::id(),
-        &options::instruction::InitializeMarket { fee_bps: FEE_BPS }.data(),
-        options::accounts::InitializeMarketAccountConstraints {
-            admin: admin.pubkey(),
-            market,
-            underlying_mint,
-            quote_mint,
-            underlying_vault,
-            quote_vault,
-            program_data: program_data_address(),
-            token_program: token_extensions_program_id(),
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
+    let (initialize_market, MarketAddresses { market, .. }) = initialize_market_instruction(
+        &admin.pubkey(),
+        &underlying_mint,
+        &quote_mint,
+        MARKET_ID,
+        FEE_BPS,
+        token_extensions_program_id(),
     );
     let result = send_transaction_from_instructions(
         &mut svm,

@@ -29,11 +29,14 @@ pub fn handle_close_market(context: Context<CloseMarketAccountConstraints>) -> R
 
     // The market owns both vaults and signs their closure with its own seeds.
     let market = &context.accounts.market;
+    let market_id_bytes = market.market_id.to_le_bytes();
     let market_bump = [market.bump];
     let market_seeds: &[&[u8]] = &[
         MARKET_SEED,
         market.base_mint.as_ref(),
         market.quote_mint.as_ref(),
+        market.operator.as_ref(),
+        &market_id_bytes,
         &market_bump,
     ];
 
@@ -67,7 +70,13 @@ pub struct CloseMarketAccountConstraints<'info> {
 
     #[account(
         mut,
-        seeds = [MARKET_SEED, market.base_mint.as_ref(), market.quote_mint.as_ref()],
+        seeds = [
+            MARKET_SEED,
+            market.base_mint.as_ref(),
+            market.quote_mint.as_ref(),
+            market.operator.as_ref(),
+            market.market_id.to_le_bytes().as_ref(),
+        ],
         bump = market.bump,
         has_one = operator,
         has_one = base_vault,

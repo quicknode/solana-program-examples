@@ -31,7 +31,7 @@ pub struct BuyOptionAccountConstraints {
     pub writer: UncheckedAccount,
     #[account(
         mut,
-        seeds(underlying_mint, quote_mint, bump = market.bump()),
+        seeds(underlying_mint, quote_mint, market.admin(), market.market_id(), bump = market.bump()),
         has_one(quote_vault),
     )]
     pub market: Pda<Account<Market>>,

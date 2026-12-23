@@ -1,5 +1,4 @@
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::errors::ErrorCode;
@@ -19,19 +18,8 @@ pub fn handle_initialize_market(
     base_lot_size: u64,
     quote_lot_size: u64,
     min_order_size: u64,
+    market_id: u64,
 ) -> Result<()> {
-    // A market's address comes from its two tokens, so there is one market
-    // per pair, and its fee, lot sizes and authority are fixed when it is
-    // created. Only the wallet that can upgrade the program may create one:
-    // that wallet already controls the program's code, so this trusts nobody
-    // new. Without this check the first wallet to call would choose those
-    // parameters for the pair and collect its fees.
-    require!(
-        context.accounts.program_data.upgrade_authority_address
-            == Some(context.accounts.authority.key()),
-        ErrorCode::NotUpgradeAuthority
-    );
-
     // The market records the amounts sent to its vaults, so a token that
     // keeps a fee from every transfer cannot be its base or quote token.
     require_no_transfer_fee(&context.accounts.base_mint.to_account_info())?;
@@ -47,7 +35,10 @@ pub fn handle_initialize_market(
     );
 
     let market = &mut context.accounts.market;
+    // The creator is the market's authority for good: no instruction changes
+    // it, and it is one of the seeds of the market's address.
     market.authority = context.accounts.authority.key();
+    market.market_id = market_id;
     market.base_mint = context.accounts.base_mint.key();
     market.quote_mint = context.accounts.quote_mint.key();
     market.base_vault = context.accounts.base_vault.key();
@@ -73,12 +64,31 @@ pub fn handle_initialize_market(
 }
 
 #[derive(Accounts)]
+#[instruction(
+    fee_basis_points: u16,
+    tick_size: u64,
+    base_lot_size: u64,
+    quote_lot_size: u64,
+    min_order_size: u64,
+    market_id: u64
+)]
 pub struct InitializeMarketAccountConstraints<'info> {
+    // Anyone can create a market. Its address comes from the two tokens, the
+    // creator's address and a number the creator picks, so every creator has
+    // their own addresses for a pair and nobody can take the address another
+    // creator expects. A creator who wants a second market for the same pair
+    // picks a different `market_id`.
     #[account(
         init,
         payer = authority,
         space = Market::DISCRIMINATOR.len() + Market::INIT_SPACE,
-        seeds = [MARKET_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref()],
+        seeds = [
+            MARKET_SEED,
+            base_mint.key().as_ref(),
+            quote_mint.key().as_ref(),
+            authority.key().as_ref(),
+            market_id.to_le_bytes().as_ref(),
+        ],
         bump
     )]
     pub market: Account<'info, Market>,
@@ -142,20 +152,10 @@ pub struct InitializeMarketAccountConstraints<'info> {
     )]
     pub fee_vault: InterfaceAccount<'info, TokenAccount>,
 
-    /// Pays the rent, becomes the market's authority, and must be the
-    /// program's upgrade authority.
+    /// The market's creator: pays the rent and becomes the market's
+    /// authority. Any wallet can sign here.
     #[account(mut)]
     pub authority: Signer<'info>,
-
-    /// This program's `ProgramData` account, which the loader keeps at the
-    /// address derived from the program's address. It stores the program's
-    /// upgrade authority.
-    #[account(
-        seeds = [crate::ID.as_ref()],
-        bump,
-        seeds::program = bpf_loader_upgradeable::ID,
-    )]
-    pub program_data: Account<'info, ProgramData>,
 
     pub token_program: Interface<'info, TokenInterface>,
 

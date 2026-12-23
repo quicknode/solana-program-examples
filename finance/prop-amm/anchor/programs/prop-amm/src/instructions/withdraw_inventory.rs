@@ -33,11 +33,14 @@ pub fn handle_withdraw_inventory(
 
     // The market owns both vaults and signs the withdrawal with its own seeds.
     let market = &context.accounts.market;
+    let market_id_bytes = market.market_id.to_le_bytes();
     let market_bump = [market.bump];
     let market_seeds: &[&[u8]] = &[
         MARKET_SEED,
         market.base_mint.as_ref(),
         market.quote_mint.as_ref(),
+        market.operator.as_ref(),
+        &market_id_bytes,
         &market_bump,
     ];
 
@@ -84,7 +87,13 @@ pub struct WithdrawInventoryAccountConstraints {
     pub operator: Signer,
 
     #[account(
-        seeds = [MARKET_SEED, market.base_mint.as_ref(), market.quote_mint.as_ref()],
+        seeds = [
+            MARKET_SEED,
+            market.base_mint.as_ref(),
+            market.quote_mint.as_ref(),
+            market.operator.as_ref(),
+            market.market_id.to_le_bytes(),
+        ],
         bump = market.bump,
     )]
     pub market: BorshAccount<Market>,

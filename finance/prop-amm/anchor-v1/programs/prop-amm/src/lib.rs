@@ -29,13 +29,16 @@ pub mod prop_amm {
     use super::*;
 
     /// Create a market for one base/quote pair, priced by one oracle feed.
-    /// The signer becomes the market's operator: the only party allowed to
-    /// move inventory or change the quote.
+    /// Anyone may call. The signer becomes the market's operator: the only
+    /// party allowed to move inventory or change the quote. The market's
+    /// address includes the signer's address and `market_id`, a number the
+    /// signer picks, so no caller can occupy an address another expects.
     pub fn initialize_market(
         context: Context<InitializeMarketAccountConstraints>,
+        market_id: u64,
         parameters: MarketParameters,
     ) -> Result<()> {
-        instructions::handle_initialize_market(context, parameters)
+        instructions::handle_initialize_market(context, market_id, parameters)
     }
 
     /// Operator moves inventory into the market's vaults. Either amount may be

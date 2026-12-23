@@ -13,19 +13,6 @@ use crate::errors::PerpError;
 use crate::state::oracle::read_oracle_price;
 use crate::state::Pool;
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-pub const UPGRADEABLE_LOADER_ID: Address =
-    anchor_lang::address!("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
-/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
-/// then the authority's 32-byte address.
-const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
-const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
-const UPGRADE_AUTHORITY_OFFSET: usize = 13;
-const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
-
 /// Trading parameters set once at pool creation. None of them can be changed
 /// afterwards. Bundled into one struct so the
 /// instruction signature stays readable.
@@ -67,30 +54,9 @@ pub struct PoolParameters {
 
 pub fn handle_initialize_pool(
     context: &mut Context<InitializePoolAccountConstraints>,
+    pool_id: u64,
     parameters: PoolParameters,
 ) -> Result<()> {
-    // A pool's address comes from its collateral token and oracle feed, so
-    // there is one pool per pair, and its fees, margins and authority are
-    // fixed when it is created. Only the wallet that can upgrade the program
-    // may create a pool: that wallet already controls the program's code, so
-    // this trusts nobody new. Without this check the first wallet to call
-    // would choose those parameters for the pair.
-    let program_data = context.accounts.program_data.account();
-    require!(
-        program_data.owned_by(&UPGRADEABLE_LOADER_ID),
-        PerpError::NotUpgradeAuthority
-    );
-    let data = program_data.try_borrow()?;
-    require!(
-        data.len() >= UPGRADE_AUTHORITY_END
-            && data[..PROGRAM_DATA_TAG.len()] == PROGRAM_DATA_TAG
-            && data[HAS_UPGRADE_AUTHORITY_OFFSET] == 1
-            && data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
-                == *context.accounts.authority.address().as_ref(),
-        PerpError::NotUpgradeAuthority
-    );
-    drop(data);
-
     let denominator = BASIS_POINTS_DENOMINATOR as u16;
     // The rate never changes after this, so bounding it here bounds it for the
     // life of the pool.
@@ -171,6 +137,7 @@ pub fn handle_initialize_pool(
 
     let pool = &mut context.accounts.pool;
     pool.authority = *context.accounts.authority.address();
+    pool.pool_id = pool_id;
     pool.collateral_mint = *context.accounts.collateral_mint.address();
     pool.oracle_feed = *context.accounts.oracle_feed.address();
     pool.price_feed_program = price_feed_program;
@@ -206,10 +173,18 @@ pub fn handle_initialize_pool(
     Ok(())
 }
 
+// The pool's address includes its creator and the `pool_id` the creator
+// chooses, so nobody can create a pool at an address another creator expects
+// to be theirs, and one creator can run several pools for the same collateral
+// token and oracle feed.
 #[derive(Accounts)]
+// The leading underscore is for rustc: `#[derive(Accounts)]` expands
+// `_pool_id` into a path that never reads it, so the plain name warns as
+// unused. The `seeds` expression below is the real use.
+#[instruction(_pool_id: u64)]
 pub struct InitializePoolAccountConstraints {
-    /// Pays the rent, becomes the pool's authority, and must be the
-    /// program's upgrade authority.
+    /// The pool's creator: any wallet. Pays the rent and becomes the pool's
+    /// authority.
     #[account(mut)]
     pub authority: Signer,
 
@@ -217,7 +192,13 @@ pub struct InitializePoolAccountConstraints {
         init,
         payer = authority,
         space = Pool::DISCRIMINATOR.len() + Pool::INIT_SPACE,
-        seeds = [POOL_SEED, collateral_mint.address().as_ref(), oracle_feed.address().as_ref()],
+        seeds = [
+            POOL_SEED,
+            collateral_mint.address().as_ref(),
+            oracle_feed.address().as_ref(),
+            authority.address().as_ref(),
+            &_pool_id.to_le_bytes(),
+        ],
         bump,
     )]
     pub pool: BorshAccount<Pool>,
@@ -256,18 +237,6 @@ pub struct InitializePoolAccountConstraints {
         token::token_program = token_program,
     )]
     pub custody_vault: InterfaceAccount<TokenAccount>,
-
-    /// This program's `ProgramData` account, which the loader keeps at the
-    /// address derived from the program's address. It stores the program's
-    /// upgrade authority.
-    /// CHECK: the seeds pin the address; the handler checks the owner and
-    /// reads the upgrade authority.
-    #[account(
-        seeds = [crate::ID.as_ref()],
-        bump,
-        seeds::program = UPGRADEABLE_LOADER_ID,
-    )]
-    pub program_data: UncheckedAccount,
 
     pub token_program: Interface<TokenInterface>,
     pub associated_token_program: Program<AssociatedToken>,

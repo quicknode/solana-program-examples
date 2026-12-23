@@ -380,10 +380,14 @@ pub fn handle_place_order(
         let market_bump = [context.accounts.market.bump];
         let base_mint = context.accounts.market.base_mint;
         let quote_mint = context.accounts.market.quote_mint;
-        let signer_seeds: [&[u8]; 4] = [
+        let creator = context.accounts.market.authority;
+        let market_id = context.accounts.market.market_id.to_le_bytes();
+        let signer_seeds: [&[u8]; 6] = [
             MARKET_SEED,
             base_mint.as_ref(),
             quote_mint.as_ref(),
+            creator.as_ref(),
+            &market_id,
             &market_bump,
         ];
         let signer_seeds = &[&signer_seeds[..]];

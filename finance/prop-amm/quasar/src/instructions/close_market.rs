@@ -1,6 +1,6 @@
 use {
     crate::{
-        instructions::shared::{err, error},
+        instructions::shared::{err, error, market_signer},
         state::Market,
     },
     quasar_lang::prelude::*,
@@ -13,7 +13,13 @@ pub struct CloseMarket {
     pub operator: Signer,
     #[account(
         mut,
-        seeds(base_mint, quote_mint, bump = market.bump()),
+        seeds(
+            base_mint,
+            quote_mint,
+            market.operator(),
+            market.market_id(),
+            bump = market.bump()
+        ),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),
@@ -48,7 +54,14 @@ pub fn handle_close_market(mut accounts: CloseMarket) -> Result<()> {
     }
 
     // The market owns both vaults and signs their closure with its own seeds.
-    let signer = accounts.market.signer();
+    let market_id = accounts.market.market_id();
+    let signer = market_signer(
+        accounts.market.base_mint(),
+        accounts.market.quote_mint(),
+        accounts.market.operator(),
+        &market_id,
+        accounts.market.bump(),
+    );
     token::close_account(
         &accounts.token_program,
         accounts.base_vault,

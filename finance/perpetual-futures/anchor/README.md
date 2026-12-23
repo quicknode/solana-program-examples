@@ -115,7 +115,7 @@ Open and close fees are charged in [basis points](https://www.investopedia.com/t
 
 ### Participants
 
-- **Maria** (Admin, the pool operator): She deployed the program, so she is its upgrade authority. She operates the market and collects the program's slice of trading fees.
+- **Maria** (Admin, the pool operator): She creates the pool, which makes her its authority. She operates the market and collects the program's slice of trading fees.
 - **Carol** (Liquidity provider): Earn fees by funding the pool and being the counterparty to traders.
 - **Alice** (Long trader): She has a thesis that NVDA will rise and wants leveraged upside without buying the stock.
 - **Bob** (Short trader): He thinks NVDA will fall and wants to profit from the downside.
@@ -127,17 +127,19 @@ Amounts below are shown in whole USDC; onchain they are minor units (× 10⁶). 
 
 ### Step 1: Maria opens the market
 
-**Instruction:** `initialize_pool(parameters)`
+**Instruction:** `initialize_pool(pool_id, parameters)`
 
-Only the program's upgrade authority can create a pool. A pool's address comes from its collateral token and oracle feed, so there is one pool per pair, and its fees, margins and authority are fixed when it is created. If anyone could call `initialize_pool`, the first caller would choose those parameters for the pair. The upgrade authority already controls the program's code, so this trusts nobody new. The handler reads the upgrade authority from the program's `ProgramData` account and refuses any other signer with `NotUpgradeAuthority`.
+Anyone can create a pool. The wallet that signs `initialize_pool` becomes `Pool.authority`, and the pool's fees, margins and authority are fixed when it is created. A pool's address comes from its collateral token, its oracle feed, its creator's address and `pool_id`, a number the creator chooses. The creator's address is one of the seeds, so nobody can create a pool at the address another creator's pool will have, and one creator can run several pools for the same token and feed by choosing a different `pool_id` for each.
 
-**Accounts passed:** `authority` (Maria, who signs, pays the rent and becomes `Pool.authority`), `pool`, `collateral_mint`, `oracle_feed`, `lp_mint`, `custody_vault`, `program_data` (the program's `ProgramData` account, at the address the upgradeable loader derives from the program's address), `token_program`, `associated_token_program`, `system_program`.
+Many pools can exist for one token and feed, each with its own parameters. A trader or liquidity provider chooses a pool by its address, and should read its `Pool` account first: who its authority is, what its fees and margins are, and which oracle feed and feed program it takes its price from.
+
+**Accounts passed:** `authority` (Maria, who signs, pays the rent and becomes `Pool.authority`), `pool`, `collateral_mint`, `oracle_feed`, `lp_mint`, `custody_vault`, `token_program`, `associated_token_program`, `system_program`.
 
 The handler validates the parameters, records the program that owns the oracle feed account as `price_feed_program`, then reads the oracle once to seed the pool's average price at $100.
 
 **Accounts created:**
 
-- `Pool` [PDA](https://solana.com/docs/terminology#program-derived-address-pda), seeds `["pool", collateral_mint, oracle_feed]`: parameters, the feed's owning program, liquidity, collateral total, program fees, insurance fund, open interest by side, net entry funding, funding index, average oracle price. The pool owns the vault and is the LP mint's authority, and signs vault transfers and mint/burn CPIs with its own seeds; there is no separate signing PDA
+- `Pool` [PDA](https://solana.com/docs/terminology#program-derived-address-pda), seeds `["pool", collateral_mint, oracle_feed, authority, pool_id]` (`pool_id` as 8 little-endian bytes): its authority and `pool_id`, parameters, the feed's owning program, liquidity, collateral total, program fees, insurance fund, open interest by side, net entry funding, funding index, average oracle price. The pool owns the vault and is the LP mint's authority, and signs vault transfers and mint/burn CPIs with its own seeds; there is no separate signing PDA
 - `custody_vault` [token account](https://solana.com/docs/terminology#token-account) PDA, seeds `["vault", pool]`: all USDC, both provider liquidity and trader collateral; `pool` is its owner
 - `lp_mint` PDA, seeds `["lp_mint", pool]`: the share [mint](https://solana.com/docs/terminology#mint-account); `pool` is the mint authority
 
@@ -283,7 +285,7 @@ The tests run in-process with [LiteSVM](https://www.anchor-lang.com/docs/testing
 - withdrawals capped at `liquidity` while traders are down (`test_remove_liquidity_capped_at_liquidity`)
 - withdrawals capped at `liquidity` while funding is owed, and paid in full once the position closes (`test_withdrawal_capped_at_liquidity_while_funding_is_owed`)
 - the pool valued rounding up for a deposit and down for a withdrawal, each a minor unit in the pool's favour against the old valuation (`test_add_liquidity_values_the_pool_rounding_up`, `test_remove_liquidity_values_the_pool_rounding_down`)
-- pool creation refused to anyone but the program's upgrade authority (`test_only_the_upgrade_authority_can_create_a_pool`, which asserts `NotUpgradeAuthority`)
+- open pool creation: two creators each creating a pool for the same token and feed with the same `pool_id`, at different addresses (`test_two_creators_get_different_pools_for_the_same_token_and_feed`), a creator refused when she names the address of another creator's pool (`test_creator_cannot_take_another_creators_pool_address`, which asserts the runtime's `InvalidSeeds`), one creator creating a second pool with a different `pool_id` (`test_one_creator_creates_a_second_pool_with_a_different_id`), creating the same pool twice refused (`test_creating_the_same_pool_twice_fails`, which asserts the System Program's account-already-in-use error), and the creator of one pool refused the fees of another (`test_creator_of_one_pool_cannot_collect_another_pools_fees`, which asserts `ConstraintAddress`)
 - `initialize_pool`'s parameter checks, including an initial margin at or below the maintenance margin, a close fee at or above it (`test_initialize_pool_rejects_close_fee_at_or_above_maintenance_margin`), a price band outside its range, and an insurance fee of 10,000 basis points or more
 - every fee and the maintenance requirement rounding up (`test_fees_and_maintenance_requirement_round_up`), and `basis_points_of` at its boundaries
 - fee collection, and its refusal to anyone but the pool's authority (`test_collect_fees_requires_authority`, which asserts the constraint's own error code)

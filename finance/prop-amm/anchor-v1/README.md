@@ -88,24 +88,36 @@ option for whoever notices first.
 
 ### Step 1: Maria opens the market
 
-`initialize_market` creates the `Market` account (PDA of the mint pair) and
-the two vaults, which the market account itself owns and signs for, and pins
-the oracle feed, the program that owns it (`price_feed_program`, read from
-the feed account's owner), its scale, a 10 bps spread, and a 1% confidence
-limit. One market per pair: the deployment is the firm.
+`initialize_market` creates the `Market` account and the two vaults, which
+the market account itself owns and signs for, and pins the oracle feed, the
+program that owns it (`price_feed_program`, read from the feed account's
+owner), its scale, a 10 bps spread, and a 1% confidence limit.
 
-Only the program's upgrade authority can create a market, so Maria signs
-`initialize_market` with the wallet that deployed the program, and that wallet
-becomes the market's operator. The handler reads the upgrade authority from
-the program's `ProgramData` account and refuses any other signer with
-`NotUpgradeAuthority`. That wallet already controls the program's code, so
-this trusts nobody new. Without the check, the first wallet to call for a
-token pair would become its operator and choose its spread and oracle feed,
-and nobody else could open a market for that pair.
+Anyone can create a market, and the wallet that signs becomes its operator
+for good: the `Market` account stores it in `operator` and no instruction
+changes it. The instruction takes a `market_id`, a number the creator picks,
+and the market's address is derived from the seeds `"market"`, the base
+token's mint address, the quote token's mint address, the creator's address,
+and `market_id` as 8 little-endian bytes. Because the creator's address is
+one of the seeds, each wallet has its own market addresses for a pair: if
+Mallory creates an NVDAx/USDC market first, with any `market_id`, Maria's
+market is still free at the address her wallet and her `market_id` give.
+Because `market_id` is a seed too, Maria can run a second NVDAx/USDC market
+with a different number, for example one with a wider spread. `market_id` is
+stored on the market, and every other instruction re-derives the market's
+address from the stored tokens, operator and `market_id`.
 
-The accounts, in order: `operator` (signer, pays the rent), `program_data`,
-`market`, `base_mint`, `quote_mint`, `oracle_feed`, `base_vault`,
-`quote_vault`, `token_program`, `associated_token_program`, `system_program`.
+Creating a market gives its creator nothing on anyone else's market. Mallory
+operates the market she created and no other: `deposit_inventory`,
+`withdraw_inventory`, `set_quote` and `close_market` each check the signer
+against the `operator` stored on the market they are given. A trader or an
+aggregator chooses a market by its address, so they should read the operator,
+oracle feed and spread stored on it before trading against it.
+
+The accounts, in order: `operator` (signer, pays the rent), `market`,
+`base_mint`, `quote_mint`, `oracle_feed`, `base_vault`, `quote_vault`,
+`token_program`, `associated_token_program`, `system_program`. The arguments
+are `market_id` and the market's parameters.
 
 ### Step 2: Maria stocks the inventory
 
@@ -199,12 +211,18 @@ to deliver one minor unit (`test_swap_rejects_amount_that_rounds_to_zero`).
 checks the operator gets the three rents back to the lamport;
 `test_close_market_refuses_while_a_vault_holds_tokens` and
 `test_close_market_rejects_non_operator` cover its refusals.
-`test_only_the_upgrade_authority_can_create_a_market` has Mallory, who is not
-the upgrade authority, call `initialize_market` for a pair with no market: she
-is refused with `NotUpgradeAuthority`, then the upgrade authority creates it.
-The suite writes the operator's address into the program's `ProgramData`
-account (`set_upgrade_authority`), because LiteSVM deploys programs with no
-upgrade authority. Every
+Four tests cover open creation. In
+`test_mallory_creating_a_market_does_not_stop_maria_creating_hers` Mallory
+creates a market for a pair first, with a 99.99% spread, and Maria then
+creates hers for the same pair with the same `market_id` at a different
+address. `test_one_operator_can_create_two_markets_for_the_same_pair` has
+Maria open a second market with another `market_id`.
+`test_mallory_cannot_operate_marias_market` gives Mallory her own market for
+the pair and checks that she is still refused on Maria's by `set_quote`,
+`deposit_inventory`, `withdraw_inventory` and `close_market`.
+`test_creating_the_same_market_twice_fails` repeats one creator, pair and
+`market_id` and expects the System Program's `AccountAlreadyInUse`. Every
+other
 refusal test asserts its error code: `assert_fails_with` for the program's
 own errors and `assert_fails_with_anchor_error` for the constraint that keeps
 the operator's instructions to the operator.
@@ -217,7 +235,7 @@ A venue where a single market-making firm supplies all the capital and quotes bo
 
 ### Who can create a market?
 
-Only the program's upgrade authority: the wallet that deployed the program and can replace its code. `initialize_market` reads that wallet's address from the program's `ProgramData` account and refuses anyone else with `NotUpgradeAuthority`. There is one market per token pair and its creator becomes the operator, so an open `initialize_market` would let the first caller take the pair and choose its spread and oracle feed.
+Anyone. The wallet that signs `initialize_market` becomes the market's operator and stays its operator. The market's address is derived from the two tokens, the creator's address and a `market_id` the creator picks, so two wallets creating a market for the same pair get two different addresses, and nobody can occupy the address another wallet's market will have. One wallet can run several markets for a pair by using different `market_id` values. Creating a market gives no control over anyone else's market: the operator instructions check the signer against the operator stored on the market.
 
 ### Why do trades have no price impact?
 

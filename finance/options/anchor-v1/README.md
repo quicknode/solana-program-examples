@@ -105,23 +105,24 @@ NVDAx the story hands them. NVDAx is trading around $165 offchain.
 
 ### Step 1: Maria opens the venue
 
-`initialize_market(fee_bps = 100)` creates the `Market` account (a PDA of the
-two mints) and the two vaults. The market account is the token authority of
-both vaults: it owns them and signs every transfer out of them with its own
-seeds. Maria's address is recorded as `admin`: it can sweep fees and do
-nothing else.
+`initialize_market(market_id = 1, fee_bps = 100)` creates the `Market` account
+and the two vaults. The market account is the token authority of both vaults:
+it owns them and signs every transfer out of them with its own seeds. Maria's
+address is recorded as `admin`: it can sweep fees and do nothing else, and no
+instruction changes it.
 
-Only the program's upgrade authority can create a market, and Maria deployed
-the program, so that is her. The instruction takes the program's `ProgramData`
-account, which stores the upgrade authority, and fails with
-`NotUpgradeAuthority` unless `admin` is that wallet. There is one market per
-pair of tokens and it can only be created once, so otherwise the first wallet
-to call would fix the admin and the fee for the pair. The upgrade authority
-already controls the program's code, so this trusts nobody new.
+Anyone can create a market. The market's address is a PDA of the two tokens,
+the admin's address and `market_id`, a number the admin chooses. So a pair of
+tokens can have many markets, each with its own admin and fee, and Maria can
+open a second one for the same pair with another `market_id`. Mallory can open
+her own NVDAx/USDC market with any fee she likes, but it is at a different
+address from Maria's, and she cannot create a market at the address Maria's
+has. Writers and buyers pass the address of the market they mean to trade on,
+so they should take it from a source they trust, as they would a program
+address.
 
 The accounts are `admin` (signer), `market`, `underlying_mint`, `quote_mint`,
-`underlying_vault`, `quote_vault`, `program_data`, `token_program` and
-`system_program`.
+`underlying_vault`, `quote_vault`, `token_program` and `system_program`.
 
 ### Step 2: Alice writes a covered call on 5 NVDAx
 
@@ -232,9 +233,9 @@ holders in the vault.
   `TransferFeeNotSupported` when either token has that extension, whatever the
   fee is set to. Token Extensions tokens without it work the same as Classic
   Token Program tokens.
-- Only the program's upgrade authority can create a market, so a program
-  whose upgrade authority has been removed can open no new markets. Markets
-  that exist keep working.
+- The program does not say which market for a pair of tokens is the one to
+  use. Anyone can open one, with any fee under 100%, so an app must show its
+  users the market's admin and fee, or only list markets it trusts.
 - An option is bought and exercised as a whole; there is no partial exercise and
   no secondary sale of a held option.
 - The writer sets the premium and a buyer takes it or leaves it. There is no
@@ -277,6 +278,15 @@ switched by cancelling and rewriting the option
 writer buying their own option,
 exercise by a non-holder, collection by a non-writer or before exercise,
 reclaim after exercise, fee collection by a non-admin, a second sweep with
-nothing owed, market creation by a wallet that is not the program's upgrade
-authority (`test_only_the_upgrade_authority_can_create_a_market`), and the
-parameter checks at market and write time.
+nothing owed, fee collection on one market by the admin of another
+(`test_admin_of_one_market_cannot_collect_the_fees_of_another`), and the
+parameter checks at market and write time. Four more tests cover market
+creation: two wallets each open a market for the same pair with the same
+`market_id` and get different addresses
+(`test_two_wallets_each_create_a_market_for_the_same_pair`), a wallet cannot
+create a market at the address another wallet's market has
+(`test_a_market_cannot_be_created_at_another_wallets_address`), one wallet
+opens a second market for the same pair
+(`test_one_wallet_creates_a_second_market_for_the_same_pair`), and creating
+the same market twice fails
+(`test_creating_the_same_market_twice_is_refused`).

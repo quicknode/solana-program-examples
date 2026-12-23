@@ -29,14 +29,18 @@ declare_id!("2gmMGMmipfYypLxWsvQ5GQJT5AGnMWmk4Rb9vQMRo6ig");
 pub mod options {
     use super::*;
 
-    /// Create a venue for one underlying/quote pair. The signer becomes the
-    /// admin: the only party who can sweep the venue's fees, and a party who
-    /// can do nothing else.
+    /// Create a venue for one underlying/quote pair. Anyone can call this.
+    /// The signer becomes the admin: the only party who can sweep the venue's
+    /// fees, and a party who can do nothing else. `market_id` is chosen by
+    /// the signer and, with the signer's address, is part of the market's
+    /// address, so each wallet can open as many venues for a pair as it
+    /// likes and no wallet can take an address another wallet would get.
     pub fn initialize_market(
         context: Context<InitializeMarketAccountConstraints>,
+        market_id: u64,
         fee_bps: u16,
     ) -> Result<()> {
-        instructions::handle_initialize_market(context, fee_bps)
+        instructions::handle_initialize_market(context, market_id, fee_bps)
     }
 
     /// Write an option: post the full collateral and list it at

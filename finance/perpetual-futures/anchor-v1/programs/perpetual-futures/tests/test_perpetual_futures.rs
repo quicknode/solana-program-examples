@@ -107,6 +107,10 @@ fn assert_fails_with_anchor_error<T>(result: Result<T, String>, expected: Anchor
     assert_fails_with_code(result, expected as u32);
 }
 
+/// The System Program's `AccountAlreadyInUse` error: an account already
+/// exists at the address a create was asked for.
+const SYSTEM_ACCOUNT_ALREADY_IN_USE: u32 = 0;
+
 fn assert_fails_with_code<T>(result: Result<T, String>, code: u32) {
     let Err(error) = result else {
         panic!("the transaction should have failed with error code {code}");
@@ -117,26 +121,31 @@ fn assert_fails_with_code<T>(result: Result<T, String>, code: u32) {
     );
 }
 
-/// The `ProgramData` account the loader keeps for the program.
-fn program_data_address() -> Pubkey {
-    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
-        .parse()
-        .unwrap();
-    Pubkey::find_program_address(&[perpetual_futures::id().as_ref()], &loader).0
+/// The pool id the tests' main pool is created with.
+const POOL_ID: u64 = 1;
+
+/// The address of the pool `creator` makes with `pool_id` for a collateral
+/// token and an oracle feed.
+fn pool_address(collateral_mint: &Pubkey, feed: &Pubkey, creator: &Pubkey, pool_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[
+            b"pool",
+            collateral_mint.as_ref(),
+            feed.as_ref(),
+            creator.as_ref(),
+            &pool_id.to_le_bytes(),
+        ],
+        &perpetual_futures::id(),
+    )
+    .0
 }
 
-/// LiteSVM deploys programs with no upgrade authority. This writes
-/// `upgrade_authority` into the program's `ProgramData` account, as a real
-/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
-/// 1-byte "has authority" flag, then the authority's address.
-fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Pubkey) {
-    let program_data = program_data_address();
-    let mut account = svm
-        .get_account(&program_data)
-        .expect("LiteSVM creates the ProgramData account");
-    account.data[12] = 1;
-    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
-    svm.set_account(program_data, account).unwrap();
+fn lp_mint_address(pool: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"lp_mint", pool.as_ref()], &perpetual_futures::id()).0
+}
+
+fn custody_vault_address(pool: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"vault", pool.as_ref()], &perpetual_futures::id()).0
 }
 
 /// One deployed market plus the keys needed to drive it.
@@ -171,9 +180,9 @@ impl Market {
     }
 
     /// Everything a pool needs except the pool itself: both programs, the
-    /// collateral token and the oracle feed. The admin deployed the program,
-    /// so it is the upgrade authority and the only wallet that can create a
-    /// pool.
+    /// collateral token and the oracle feed. `pool`, `lp_mint` and
+    /// `custody_vault` are the addresses of the pool the admin creates with
+    /// `POOL_ID`.
     fn without_pool(initial_price: i128) -> Market {
         let mut svm = LiteSVM::new();
         svm.add_program(
@@ -195,7 +204,6 @@ impl Market {
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
         let admin = create_wallet(&mut svm, 100_000_000_000).unwrap();
-        set_upgrade_authority(&mut svm, &admin.pubkey());
         let collateral_mint = create_token_mint(&mut svm, &admin, DECIMALS, None, None).unwrap();
 
         // Create the mock oracle feed as a fresh account owned by the mock
@@ -226,15 +234,9 @@ impl Market {
         .unwrap();
         let feed = feed_keypair.pubkey();
 
-        let pool = Pubkey::find_program_address(
-            &[b"pool", collateral_mint.as_ref(), feed.as_ref()],
-            &perpetual_futures::id(),
-        )
-        .0;
-        let lp_mint =
-            Pubkey::find_program_address(&[b"lp_mint", pool.as_ref()], &perpetual_futures::id()).0;
-        let custody_vault =
-            Pubkey::find_program_address(&[b"vault", pool.as_ref()], &perpetual_futures::id()).0;
+        let pool = pool_address(&collateral_mint, &feed, &admin.pubkey(), POOL_ID);
+        let lp_mint = lp_mint_address(&pool);
+        let custody_vault = custody_vault_address(&pool);
 
         Market {
             svm,
@@ -248,38 +250,67 @@ impl Market {
         }
     }
 
-    /// Send `initialize_pool` signed by `authority`.
+    /// Send `initialize_pool` signed by `authority`, creating the pool
+    /// `authority` makes with `POOL_ID`.
     fn initialize_pool(
         &mut self,
         authority: &Keypair,
         parameters: PoolParameters,
     ) -> Result<(), String> {
+        self.initialize_pool_with_id(authority, POOL_ID, parameters)
+            .map(|_| ())
+    }
+
+    /// Send `initialize_pool` signed by `creator` with `pool_id`, for this
+    /// market's collateral token and oracle feed. Returns the new pool's
+    /// address.
+    fn initialize_pool_with_id(
+        &mut self,
+        creator: &Keypair,
+        pool_id: u64,
+        parameters: PoolParameters,
+    ) -> Result<Pubkey, String> {
+        let pool = pool_address(
+            &self.collateral_mint,
+            &self.feed,
+            &creator.pubkey(),
+            pool_id,
+        );
         let initialize_pool = Instruction::new_with_bytes(
             perpetual_futures::id(),
-            &perpetual_futures::instruction::InitializePool { parameters }.data(),
+            &perpetual_futures::instruction::InitializePool {
+                pool_id,
+                parameters,
+            }
+            .data(),
             perpetual_futures::accounts::InitializePoolAccountConstraints {
-                authority: authority.pubkey(),
-                pool: self.pool,
+                authority: creator.pubkey(),
+                pool,
                 collateral_mint: self.collateral_mint,
                 oracle_feed: self.feed,
-                lp_mint: self.lp_mint,
-                custody_vault: self.custody_vault,
-                program_data: program_data_address(),
+                lp_mint: lp_mint_address(&pool),
+                custody_vault: custody_vault_address(&pool),
                 token_program: token_program_id(),
                 associated_token_program: ata_program_id(),
-                system_program: system_program::id(),
+                system_program: system_program::ID,
             }
             .to_account_metas(None),
         );
         send_transaction_from_instructions(
             &mut self.svm,
             vec![initialize_pool],
-            &[authority],
-            &authority.pubkey(),
+            &[creator],
+            &creator.pubkey(),
             None,
         )
-        .map(|_| ())
+        .map(|_| pool)
         .map_err(|error| format!("{error:?}"))
+    }
+
+    /// The `Pool` account at `pool`.
+    fn pool_state_at(&self, pool: &Pubkey) -> Pool {
+        let account = self.svm.get_account(pool).unwrap();
+        Pool::try_deserialize(&mut account.data.as_slice()).unwrap()
     }
 
     fn default_market() -> Market {
@@ -665,15 +696,20 @@ impl Market {
     }
 
     fn collect_fees(&mut self, authority: &Keypair) -> Result<(), String> {
+        self.collect_fees_from(&self.pool.clone(), authority)
+    }
+
+    /// Send `collect_fees` for the pool at `pool`, signed by `authority`.
+    fn collect_fees_from(&mut self, pool: &Pubkey, authority: &Keypair) -> Result<(), String> {
         let authority_collateral = derive_ata(&authority.pubkey(), &self.collateral_mint);
         let instruction = Instruction::new_with_bytes(
             perpetual_futures::id(),
             &perpetual_futures::instruction::CollectFees {}.data(),
             perpetual_futures::accounts::CollectFeesAccountConstraints {
                 authority: authority.pubkey(),
-                pool: self.pool,
+                pool: *pool,
                 collateral_mint: self.collateral_mint,
-                custody_vault: self.custody_vault,
+                custody_vault: custody_vault_address(pool),
                 authority_collateral,
                 token_program: token_program_id(),
                 associated_token_program: ata_program_id(),
@@ -741,6 +777,7 @@ fn test_initialize_pool() {
     let pool = market.pool_state();
 
     assert_eq!(pool.authority, market.admin.pubkey());
+    assert_eq!(pool.pool_id, POOL_ID);
     assert_eq!(pool.collateral_mint, market.collateral_mint);
     assert_eq!(pool.oracle_feed, market.feed);
     assert_eq!(pool.price_feed_program, mock_price_feed::id());
@@ -771,36 +808,220 @@ fn test_initialize_pool() {
     assert_eq!(mint_authority, market.pool);
 }
 
-/// Maria (the admin) deployed the program, so she is its upgrade authority.
-/// Before she has created the pool for this collateral token and oracle feed,
-/// Mallory calls `initialize_pool` with a 99.99% open fee. There is one pool
-/// per token and feed, and its parameters and authority never change, so if
-/// the first caller could create it Mallory would set its fees and collect
-/// them for good. Only the upgrade authority may create a pool.
+/// Anyone can create a pool. Alice wants a pool for this collateral token and
+/// oracle feed with pool id 7. Mallory creates one first, for the same token
+/// and feed with the same id, and with a 99.99% open fee. A pool's address
+/// includes its creator, so Mallory's pool is at a different address: Alice
+/// still creates hers, with her own fees, and each is the authority of her
+/// own pool only.
 #[test]
-fn test_only_the_upgrade_authority_can_create_a_pool() {
+fn test_two_creators_get_different_pools_for_the_same_token_and_feed() {
     let mut market = Market::without_pool(dollars(100));
+    let alice = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
     let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let pool_id = 7;
 
+    let mallory_pool = market
+        .initialize_pool_with_id(
+            &mallory,
+            pool_id,
+            PoolParameters {
+                open_fee_bps: 9_999,
+                ..default_parameters(0)
+            },
+        )
+        .expect("Mallory creates her own pool");
+    let alice_pool = market
+        .initialize_pool_with_id(&alice, pool_id, default_parameters(0))
+        .expect("Mallory's pool does not stop Alice creating hers with the same id");
+
+    assert_ne!(alice_pool, mallory_pool);
+    assert_eq!(
+        alice_pool,
+        pool_address(
+            &market.collateral_mint,
+            &market.feed,
+            &alice.pubkey(),
+            pool_id
+        )
+    );
+
+    let alice_state = market.pool_state_at(&alice_pool);
+    assert_eq!(alice_state.authority, alice.pubkey());
+    assert_eq!(alice_state.pool_id, pool_id);
+    assert_eq!(alice_state.collateral_mint, market.collateral_mint);
+    assert_eq!(alice_state.oracle_feed, market.feed);
+    assert_eq!(alice_state.open_fee_bps, default_parameters(0).open_fee_bps);
+    assert_eq!(
+        alice_state.custody_vault,
+        custody_vault_address(&alice_pool)
+    );
+    assert_eq!(alice_state.lp_mint, lp_mint_address(&alice_pool));
+
+    let mallory_state = market.pool_state_at(&mallory_pool);
+    assert_eq!(mallory_state.authority, mallory.pubkey());
+    assert_eq!(mallory_state.pool_id, pool_id);
+    assert_eq!(mallory_state.open_fee_bps, 9_999);
+    assert_ne!(mallory_state.custody_vault, alice_state.custody_vault);
+    assert_ne!(mallory_state.lp_mint, alice_state.lp_mint);
+}
+
+/// Mallory cannot create a pool at the address of the pool Alice would
+/// create: the program derives the pool's address from the signer, so a
+/// transaction that names Alice's address while Mallory signs is refused.
+#[test]
+fn test_creator_cannot_take_another_creators_pool_address() {
+    let mut market = Market::without_pool(dollars(100));
+    let alice = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    let pool_id = 7;
+    let alice_pool = pool_address(
+        &market.collateral_mint,
+        &market.feed,
+        &alice.pubkey(),
+        pool_id,
+    );
+
+    let instruction = Instruction::new_with_bytes(
+        perpetual_futures::id(),
+        &perpetual_futures::instruction::InitializePool {
+            pool_id,
+            parameters: default_parameters(0),
+        }
+        .data(),
+        perpetual_futures::accounts::InitializePoolAccountConstraints {
+            authority: mallory.pubkey(),
+            pool: alice_pool,
+            collateral_mint: market.collateral_mint,
+            oracle_feed: market.feed,
+            lp_mint: lp_mint_address(&alice_pool),
+            custody_vault: custody_vault_address(&alice_pool),
+            token_program: token_program_id(),
+            associated_token_program: ata_program_id(),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    let result = send_transaction_from_instructions(
+        &mut market.svm,
+        vec![instruction],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"));
+    assert_fails_with_anchor_error(result, AnchorErrorCode::ConstraintSeeds);
+    assert!(
+        market.svm.get_account(&alice_pool).is_none(),
+        "Mallory created a pool at Alice's address"
+    );
+
+    market
+        .initialize_pool_with_id(&alice, pool_id, default_parameters(0))
+        .expect("Alice creates her pool");
+    assert_eq!(market.pool_state_at(&alice_pool).authority, alice.pubkey());
+}
+
+/// One creator can run several pools for the same collateral token and
+/// oracle feed by choosing a different pool id for each.
+#[test]
+fn test_one_creator_creates_a_second_pool_with_a_different_id() {
+    let mut market = Market::default_market();
+    let maria = market.admin.insecure_clone();
+
+    let second_pool = market
+        .initialize_pool_with_id(
+            &maria,
+            POOL_ID + 1,
+            PoolParameters {
+                open_fee_bps: 25,
+                ..default_parameters(0)
+            },
+        )
+        .expect("the same creator creates a second pool with another id");
+
+    assert_ne!(second_pool, market.pool);
+    let second_state = market.pool_state_at(&second_pool);
+    assert_eq!(second_state.authority, maria.pubkey());
+    assert_eq!(second_state.pool_id, POOL_ID + 1);
+    assert_eq!(second_state.open_fee_bps, 25);
+    // The first pool is untouched.
+    let first_state = market.pool_state();
+    assert_eq!(first_state.pool_id, POOL_ID);
+    assert_eq!(first_state.open_fee_bps, default_parameters(0).open_fee_bps);
+}
+
+/// A creator, a collateral token, an oracle feed and a pool id name one pool.
+/// Creating it a second time fails: the System Program refuses to create an
+/// account at an address that is already in use (its error 0).
+#[test]
+fn test_creating_the_same_pool_twice_fails() {
+    let mut market = Market::default_market();
+    let maria = market.admin.insecure_clone();
+    let before = market.svm.get_account(&market.pool).unwrap();
+
+    // A fresh blockhash, or the identical transaction is rejected as already
+    // processed before it reaches the program.
+    market.svm.expire_blockhash();
     let result = market.initialize_pool(
-        &mallory,
+        &maria,
         PoolParameters {
             open_fee_bps: 9_999,
             ..default_parameters(0)
         },
     );
-    assert_fails_with(result, PerpError::NotUpgradeAuthority);
-    assert!(
-        market.svm.get_account(&market.pool).is_none(),
-        "Mallory created the pool"
-    );
+    assert_fails_with_code(result, SYSTEM_ACCOUNT_ALREADY_IN_USE);
 
-    // Maria creates the pool and is recorded as its authority.
-    let maria = market.admin.insecure_clone();
+    let after = market.svm.get_account(&market.pool).unwrap();
+    assert_eq!(after.data, before.data, "the existing pool was changed");
+}
+
+/// Mallory has a pool of her own for the same collateral token and oracle
+/// feed, so she is a pool authority, but not of Maria's pool. `collect_fees`
+/// on Maria's pool, signed by Mallory, is refused by the `has_one` constraint
+/// that binds the signer to `Pool.authority`.
+#[test]
+fn test_creator_of_one_pool_cannot_collect_another_pools_fees() {
+    let mut market = Market::default_market();
+    market.seed_liquidity(100_000 * ONE_USDC);
+    let collateral = 1_000 * ONE_USDC;
+    let (trader, trader_collateral) = market.funded_trader(collateral);
     market
-        .initialize_pool(&maria, default_parameters(0))
-        .expect("the upgrade authority creates the pool");
-    assert_eq!(market.pool_state().authority, maria.pubkey());
+        .open_position(
+            &trader,
+            trader_collateral,
+            Side::Long,
+            collateral,
+            5_000 * ONE_USDC,
+            0,
+        )
+        .unwrap();
+    let fees = market.pool_state().program_fees;
+    assert!(fees > 0);
+
+    let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
+    market
+        .initialize_pool_with_id(&mallory, POOL_ID, default_parameters(0))
+        .expect("Mallory creates her own pool");
+    let mallory_collateral = create_associated_token_account(
+        &mut market.svm,
+        &mallory.pubkey(),
+        &market.collateral_mint,
+        &market.payer,
+        None,
+    )
+    .unwrap();
+
+    let maria_pool = market.pool;
+    assert_fails_with_anchor_error(
+        market.collect_fees_from(&maria_pool, &mallory),
+        AnchorErrorCode::ConstraintHasOne,
+    );
+    assert_eq!(market.pool_state().program_fees, fees);
+    assert_eq!(
+        get_token_account_balance(&market.svm, &mallory_collateral).unwrap(),
+        0
+    );
 }
 
 #[test]

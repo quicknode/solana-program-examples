@@ -69,11 +69,15 @@ pub fn transfer_from_vault(
 ) -> Result<()> {
     let underlying_mint = market.underlying_mint;
     let quote_mint = market.quote_mint;
+    let admin = market.admin;
+    let market_id = market.market_id.to_le_bytes();
     let bump = [market.bump];
     let market_seeds: &[&[u8]] = &[
         MARKET_SEED,
         underlying_mint.as_ref(),
         quote_mint.as_ref(),
+        admin.as_ref(),
+        &market_id,
         &bump,
     ];
 

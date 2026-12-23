@@ -24,6 +24,7 @@ declare_id!("2gmMGMmipfYypLxWsvQ5GQJT5AGnMWmk4Rb9vQMRo6ig");
 /// The `initialize_market` instruction's data.
 #[derive(InstructionData)]
 pub struct InitializeMarketArgs {
+    pub market_id: u64,
     pub fee_bps: u16,
 }
 
@@ -56,8 +57,8 @@ mod quasar_options {
     pub fn initialize_market(
         mut ctx: Ctx<InitializeMarketAccountConstraints, InitializeMarketArgs>,
     ) -> Result<()> {
-        let fee_bps = ctx.data.fee_bps;
-        instructions::handle_initialize_market(&mut ctx.accounts, fee_bps)
+        let InitializeMarketArgs { market_id, fee_bps } = ctx.data;
+        instructions::handle_initialize_market(&mut ctx.accounts, market_id, fee_bps)
     }
 
     #[instruction(1)]

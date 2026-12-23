@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-23
+
+- Anyone can create a market. `initialize_market` takes a new last argument, `market_id: u64`, and the market's address is derived from `["market", base token, quote token, creator, market_id as 8 little-endian bytes]` instead of `["market", base token, quote token]`. Two creators, or one creator with two ids, get different markets for the same pair, so nobody can take the address another creator expects. The creator is stored as the market's `authority`, as before, and the `Market` account gains a `market_id` field before `bump` (the account is 8 bytes larger). The upgrade authority requirement added on 2026-12-22 is removed: the `program_data` account is gone from the instruction and the `NotUpgradeAuthority` error is gone from the error enum (it was the last variant, so the other codes keep their numbers). Clients must pass `market_id` and derive the market's address with the new seeds; the vault, `MarketUser` and `Order` addresses are still derived from the market's address in the same way. Market accounts created before this change cannot sign for their vaults under the new seeds. The `program_data` account sat after `fee_vault` and before `rent`. Tests: `only_the_upgrade_authority_can_create_a_market` is replaced by `each_creator_gets_their_own_market_for_a_pair`, `one_creator_can_create_two_markets_for_a_pair`, `creating_the_same_market_twice_fails` and `creator_of_one_market_is_not_the_authority_of_another`.
+
 ## 2026-12-18
 
 ### Changed

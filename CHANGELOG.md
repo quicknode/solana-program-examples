@@ -4,6 +4,21 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Anyone can create a market or pool
+
+- order-book, options and prop-amm `initialize_market`, and perpetual-futures `initialize_pool`, are
+  open to any wallet again. Each takes a number the creator picks (`market_id` or `pool_id`), and the
+  market or pool address is derived from the tokens (and the price feed, for perpetual-futures), the
+  creator's address and that number.
+- A wallet that creates a market for a pair first does not take the address another creator's market
+  will have, and one creator can run several markets for the same pair. The creator is the authority
+  of their own market only.
+- The upgrade authority requirement on these four instructions, the `program_data` account and the
+  `NotUpgradeAuthority` error are removed. The single config accounts in other programs still
+  require the upgrade authority.
+- Applies to the Anchor v2, Anchor v1 and Quasar versions. Market and pool accounts are 8 bytes
+  larger and sit at different addresses than before.
+
 ## [2026-12-23] - Tool and test library updates
 
 - Kani 0.69.0, up from 0.68.0.

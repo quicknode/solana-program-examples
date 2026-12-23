@@ -21,10 +21,13 @@ pub fn handle_settle_funds(context: Context<SettleFundsAccountConstraints>) -> R
     // Seeds to sign as the market PDA (the authority of both vaults). Built
     // once and reused for the two possible transfers.
     let market_bump = [market.bump];
-    let signer_seeds: [&[u8]; 4] = [
+    let market_id = market.market_id.to_le_bytes();
+    let signer_seeds: [&[u8]; 6] = [
         MARKET_SEED,
         market.base_mint.as_ref(),
         market.quote_mint.as_ref(),
+        market.authority.as_ref(),
+        &market_id,
         &market_bump,
     ];
     let signer_seeds = &[&signer_seeds[..]];

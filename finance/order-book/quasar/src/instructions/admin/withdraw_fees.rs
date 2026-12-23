@@ -43,7 +43,10 @@ pub fn handle_withdraw_fees(accounts: &mut WithdrawFeesAccountConstraints) -> Re
 
     let base_mint = *accounts.market.base_mint();
     let quote_mint = *accounts.market.quote_mint();
-    let seeds = Market::seeds(&base_mint, &quote_mint).with_bump(accounts.market.bump());
+    let creator = *accounts.market.authority();
+    let market_id = accounts.market.market_id();
+    let seeds = Market::seeds(&base_mint, &quote_mint, &creator, &market_id)
+        .with_bump(accounts.market.bump());
     let decimals = accounts.quote_mint.decimals();
 
     transfer_checked(

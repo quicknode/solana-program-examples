@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased, 2026-12-23
+
+`initialize_market` is open to any wallet. It takes a new first argument,
+`market_id: u64`, and the market's address is now derived from `"market"`,
+the base token's mint address, the quote token's mint address, the creator's
+address and `market_id` as 8 little-endian bytes (it was `"market"` and the
+two mint addresses). `Market` gains a `market_id: u64` field after
+`operator`, so the account is 8 bytes longer, and every instruction
+re-derives the market's address from the stored tokens, `operator` and
+`market_id`. The vault addresses are still derived from the market's address.
+
+This replaces the 2026-12-22 rule that only the program's upgrade authority
+could create a market: the `program_data` account is gone from the account
+list and the `NotUpgradeAuthority` error is removed (it was the last variant,
+so the other error codes keep their numbers). That rule stopped the first
+caller from taking a pair's only market. With the creator's address in the
+seeds, each wallet has its own addresses for a pair, so there is no single
+address to take, and the creator still becomes the market's operator.
+
+Tests: `test_only_the_upgrade_authority_can_create_a_market` and the
+`set_upgrade_authority` helper are removed. Added
+`test_mallory_creating_a_market_does_not_stop_maria_creating_hers`,
+`test_one_operator_can_create_two_markets_for_the_same_pair`,
+`test_mallory_cannot_operate_marias_market` and
+`test_creating_the_same_market_twice_fails`. 35 tests.
+
 ## Unreleased, 2026-12-22 (dependencies)
 
 Remove the `spl-token` and `spl-associated-token-account` dependencies from the program's

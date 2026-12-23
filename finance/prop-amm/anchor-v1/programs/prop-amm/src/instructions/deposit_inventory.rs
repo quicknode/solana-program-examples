@@ -60,7 +60,13 @@ pub struct DepositInventoryAccountConstraints<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        seeds = [MARKET_SEED, market.base_mint.as_ref(), market.quote_mint.as_ref()],
+        seeds = [
+            MARKET_SEED,
+            market.base_mint.as_ref(),
+            market.quote_mint.as_ref(),
+            market.operator.as_ref(),
+            market.market_id.to_le_bytes().as_ref(),
+        ],
         bump = market.bump,
         has_one = operator,
         has_one = base_mint,

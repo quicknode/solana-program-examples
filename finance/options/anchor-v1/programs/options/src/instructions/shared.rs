@@ -64,11 +64,14 @@ pub fn transfer_from_vault<'info>(
     market: &Account<'info, Market>,
     amount: u64,
 ) -> Result<()> {
+    let market_id = market.market_id.to_le_bytes();
     let bump = [market.bump];
     let market_seeds: &[&[u8]] = &[
         MARKET_SEED,
         market.underlying_mint.as_ref(),
         market.quote_mint.as_ref(),
+        market.admin.as_ref(),
+        &market_id,
         &bump,
     ];
     transfer_checked(

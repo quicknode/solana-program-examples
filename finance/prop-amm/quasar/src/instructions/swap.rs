@@ -1,7 +1,7 @@
 use {
     crate::{
         constants::{DIRECTION_BUY_BASE, DIRECTION_SELL_BASE},
-        instructions::shared::{self, err, error},
+        instructions::shared::{self, err, error, market_signer},
         state::Market,
         token_calls::transfer_checked,
     },
@@ -14,7 +14,13 @@ pub struct Swap {
     #[account(mut)]
     pub trader: Signer,
     #[account(
-        seeds(base_mint, quote_mint, bump = market.bump()),
+        seeds(
+            base_mint,
+            quote_mint,
+            market.operator(),
+            market.market_id(),
+            bump = market.bump()
+        ),
         has_one(oracle_feed),
         has_one(base_vault),
         has_one(quote_vault),
@@ -137,7 +143,14 @@ pub fn handle_swap(
     }
 
     // The market owns both vaults and signs the payout with its own seeds.
-    let signer = accounts.market.signer();
+    let market_id = accounts.market.market_id();
+    let signer = market_signer(
+        accounts.market.base_mint(),
+        accounts.market.quote_mint(),
+        accounts.market.operator(),
+        &market_id,
+        accounts.market.bump(),
+    );
 
     // The trader pays in, then the vault pays out, atomically or not at all.
     if direction == DIRECTION_BUY_BASE {

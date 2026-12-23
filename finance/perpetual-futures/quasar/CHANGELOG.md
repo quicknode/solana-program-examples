@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-23
+
+- Anyone can create a pool. `InitializePoolArgs` has a new first field,
+  `pool_id: u64`, and a pool's address is derived from
+  `[b"pool", collateral_mint, oracle_feed, authority, pool_id]`, where
+  `authority` is the wallet that signs `initialize_pool` and `pool_id` is
+  encoded as 8 little-endian bytes. The seeds were
+  `[b"pool", collateral_mint, oracle_feed]`, which allowed one pool per token
+  and feed, and only the program's upgrade authority could create it. Two
+  creators, or one creator with two ids, now get different pools for the same
+  token and feed, so no creator can take the address another creator expects.
+  Every instruction that takes a pool derives its address from the
+  `authority` and `pool_id` the pool stores, and the pool signs with
+  `Pool::seeds(..).with_bump(..)` built from those stored fields. The custody
+  vault, LP mint and position seeds are unchanged. Pools created at the old
+  addresses do not pass the new seed check.
+- `initialize_pool` drops the `program_data` account, which sat between
+  `custody_vault` and `token_program`, and the upgrade authority check.
+  `NOT_UPGRADE_AUTHORITY` (24) is removed. It was the highest code, so every
+  other error code is unchanged.
+- `Pool` adds `pool_id: u64` after `lp_mint`, which moves every later field
+  by 8 bytes. `Pool.authority` is the pool's creator and never changes.
+- `only_the_upgrade_authority_can_create_a_pool` is replaced by
+  `two_creators_get_different_pools_for_the_same_token_and_feed`,
+  `creator_cannot_take_another_creators_pool_address`,
+  `one_creator_creates_a_second_pool_with_a_different_id`,
+  `creating_the_same_pool_twice_fails` and
+  `creator_of_one_pool_cannot_collect_another_pools_fees`. The suite has 60
+  tests.
+
 ## 2026-12-18
 
 Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds

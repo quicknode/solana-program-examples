@@ -90,9 +90,4 @@ pub enum ErrorCode {
     // sent, and a transfer fee would leave its vaults holding less than that.
     #[msg("Tokens with a transfer fee are not supported")]
     TransferFeeNotSupported,
-
-    // Returned by `initialize_market` when the signer is not the program's
-    // upgrade authority, the only wallet that may create a market.
-    #[msg("Only the program's upgrade authority can create a market")]
-    NotUpgradeAuthority,
 }

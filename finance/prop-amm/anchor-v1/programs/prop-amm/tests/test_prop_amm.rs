@@ -94,57 +94,55 @@ fn assert_fails_with_anchor_error<T>(result: Result<T, String>, expected: Anchor
     assert_fails_with_code(result, expected as u32);
 }
 
-/// The `ProgramData` account the loader keeps for the program.
-fn program_data_address() -> Pubkey {
-    let loader: Pubkey = "BPFLoaderUpgradeab1e11111111111111111111111"
-        .parse()
-        .unwrap();
-    Pubkey::find_program_address(&[prop_amm::id().as_ref()], &loader).0
-}
+// The number the operator picks when creating the market. It is a seed of
+// the market's address.
+const MARKET_ID: u64 = 0;
 
-/// LiteSVM deploys programs with no upgrade authority. This writes
-/// `upgrade_authority` into the program's `ProgramData` account, as a real
-/// deploy by that wallet would. The layout is a 4-byte tag, an 8-byte slot, a
-/// 1-byte "has authority" flag, then the authority's address.
-fn set_upgrade_authority(svm: &mut LiteSVM, upgrade_authority: &Pubkey) {
-    let program_data = program_data_address();
-    let mut account = svm
-        .get_account(&program_data)
-        .expect("LiteSVM creates the ProgramData account");
-    account.data[12] = 1;
-    account.data[13..45].copy_from_slice(upgrade_authority.as_ref());
-    svm.set_account(program_data, account).unwrap();
-}
-
-/// The market address for a token pair.
-fn market_address(base_mint: &Pubkey, quote_mint: &Pubkey) -> Pubkey {
+/// The address of the market `operator` creates for a token pair with
+/// `market_id`.
+fn market_address(
+    base_mint: &Pubkey,
+    quote_mint: &Pubkey,
+    operator: &Pubkey,
+    market_id: u64,
+) -> Pubkey {
     Pubkey::find_program_address(
-        &[b"market", base_mint.as_ref(), quote_mint.as_ref()],
+        &[
+            b"market",
+            base_mint.as_ref(),
+            quote_mint.as_ref(),
+            operator.as_ref(),
+            &market_id.to_le_bytes(),
+        ],
         &prop_amm::id(),
     )
     .0
 }
 
 /// An `initialize_market` instruction signed by `operator` for the given
-/// token pair and oracle feed.
+/// token pair, oracle feed and `market_id`.
 fn initialize_market_instruction(
     operator: &Pubkey,
     base_mint: &Pubkey,
     quote_mint: &Pubkey,
     feed: &Pubkey,
+    market_id: u64,
     parameters: MarketParameters,
 ) -> Instruction {
-    let market = market_address(base_mint, quote_mint);
+    let market = market_address(base_mint, quote_mint, operator, market_id);
     let base_vault =
         Pubkey::find_program_address(&[b"base_vault", market.as_ref()], &prop_amm::id()).0;
     let quote_vault =
         Pubkey::find_program_address(&[b"quote_vault", market.as_ref()], &prop_amm::id()).0;
     Instruction::new_with_bytes(
         prop_amm::id(),
-        &prop_amm::instruction::InitializeMarket { parameters }.data(),
+        &prop_amm::instruction::InitializeMarket {
+            market_id,
+            parameters,
+        }
+        .data(),
         prop_amm::accounts::InitializeMarketAccountConstraints {
             operator: *operator,
-            program_data: program_data_address(),
             market,
             base_mint: *base_mint,
             quote_mint: *quote_mint,
@@ -157,6 +155,50 @@ fn initialize_market_instruction(
         }
         .to_account_metas(None),
     )
+}
+
+/// `operator` creates a market for the token pair with `market_id` and
+/// `spread_bps`. Returns the market's address.
+fn create_market(
+    svm: &mut LiteSVM,
+    operator: &Keypair,
+    base_mint: &Pubkey,
+    quote_mint: &Pubkey,
+    feed: &Pubkey,
+    market_id: u64,
+    spread_bps: u16,
+) -> Result<Pubkey, String> {
+    let parameters = MarketParameters {
+        oracle_scale: ORACLE_SCALE,
+        spread_bps,
+        max_confidence_bps: MAX_CONFIDENCE_BPS,
+    };
+    send_transaction_from_instructions(
+        svm,
+        vec![initialize_market_instruction(
+            &operator.pubkey(),
+            base_mint,
+            quote_mint,
+            feed,
+            market_id,
+            parameters,
+        )],
+        &[operator],
+        &operator.pubkey(),
+        None,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    Ok(market_address(
+        base_mint,
+        quote_mint,
+        &operator.pubkey(),
+        market_id,
+    ))
+}
+
+fn read_market(svm: &LiteSVM, market: &Pubkey) -> MarketState {
+    let account = svm.get_account(market).expect("market exists");
+    MarketState::try_deserialize(&mut account.data.as_slice()).unwrap()
 }
 
 /// One deployed market plus the keys needed to drive it.
@@ -209,10 +251,7 @@ impl Market {
             .unwrap();
 
         let payer = create_wallet(&mut svm, 100_000_000_000).unwrap();
-        // `operator` deployed the program, so it is the upgrade authority and
-        // the only wallet that can create a market.
         let operator = create_wallet(&mut svm, 100_000_000_000).unwrap();
-        set_upgrade_authority(&mut svm, &operator.pubkey());
         let base_mint = create_token_mint(&mut svm, &operator, NVDAX_DECIMALS, None, None).unwrap();
         let quote_mint = create_token_mint(&mut svm, &operator, USDC_DECIMALS, None, None).unwrap();
 
@@ -244,7 +283,7 @@ impl Market {
         .unwrap();
         let feed = feed_keypair.pubkey();
 
-        let market = market_address(&base_mint, &quote_mint);
+        let market = market_address(&base_mint, &quote_mint, &operator.pubkey(), MARKET_ID);
         let base_vault =
             Pubkey::find_program_address(&[b"base_vault", market.as_ref()], &prop_amm::id()).0;
         let quote_vault =
@@ -255,6 +294,7 @@ impl Market {
             &base_mint,
             &quote_mint,
             &feed,
+            MARKET_ID,
             parameters,
         );
         send_transaction_from_instructions(
@@ -322,8 +362,7 @@ impl Market {
     }
 
     fn market_state(&self) -> MarketState {
-        let account = self.svm.get_account(&self.market).unwrap();
-        MarketState::try_deserialize(&mut account.data.as_slice()).unwrap()
+        read_market(&self.svm, &self.market)
     }
 
     fn set_price(&mut self, price: i128) {
@@ -1240,73 +1279,163 @@ fn test_market_owns_both_vaults() {
     );
 }
 
-/// Maria (the operator) deployed the program, so she is its upgrade
-/// authority. Mallory calls `initialize_market` for a token pair that has no
-/// market yet, with a 99.99% spread. There is one market per pair and its
-/// creator becomes the operator, so if the first caller could create it
-/// Mallory would hold the pair's only market for as long as she liked. Only
-/// the upgrade authority may create a market.
+/// Anyone may create a market. Mallory creates one for a token pair first,
+/// with a 99.99% spread and the same `market_id` Maria (the operator) is
+/// about to use. A market's address includes its creator, so Mallory's market
+/// is at a different address and Maria still creates hers.
 #[test]
-fn test_only_the_upgrade_authority_can_create_a_market() {
+fn test_mallory_creating_a_market_does_not_stop_maria_creating_hers() {
     let mut market = Market::new(dollars(165));
+    let maria = market.operator.insecure_clone();
     let mallory = create_wallet(&mut market.svm, 100_000_000_000).unwrap();
     let base_mint =
         create_token_mint(&mut market.svm, &mallory, NVDAX_DECIMALS, None, None).unwrap();
     let quote_mint =
         create_token_mint(&mut market.svm, &mallory, USDC_DECIMALS, None, None).unwrap();
-    let new_market = market_address(&base_mint, &quote_mint);
+    let feed = market.feed;
+    let maria_market = market_address(&base_mint, &quote_mint, &maria.pubkey(), MARKET_ID);
 
-    let mallory_parameters = MarketParameters {
-        oracle_scale: ORACLE_SCALE,
-        spread_bps: 9_999,
-        max_confidence_bps: MAX_CONFIDENCE_BPS,
-    };
-    let result = send_transaction_from_instructions(
+    let mallory_market = create_market(
         &mut market.svm,
-        vec![initialize_market_instruction(
-            &mallory.pubkey(),
-            &base_mint,
-            &quote_mint,
-            &market.feed,
-            mallory_parameters,
-        )],
-        &[&mallory],
-        &mallory.pubkey(),
-        None,
+        &mallory,
+        &base_mint,
+        &quote_mint,
+        &feed,
+        MARKET_ID,
+        9_999,
     )
-    .map_err(|error| format!("{error:?}"));
-    assert_fails_with(result, PropAmmError::NotUpgradeAuthority);
+    .expect("Mallory creates her own market");
+    assert_ne!(mallory_market, maria_market);
     assert!(
-        market.svm.get_account(&new_market).is_none(),
-        "Mallory created the market"
+        market.svm.get_account(&maria_market).is_none(),
+        "Mallory's market took the address of Maria's"
     );
 
-    // Maria creates the market for the same pair and is recorded as its
-    // operator.
-    let maria_parameters = MarketParameters {
-        oracle_scale: ORACLE_SCALE,
-        spread_bps: SPREAD_BPS,
-        max_confidence_bps: MAX_CONFIDENCE_BPS,
-    };
-    let maria = market.operator.insecure_clone();
-    send_transaction_from_instructions(
+    let created = create_market(
         &mut market.svm,
-        vec![initialize_market_instruction(
-            &maria.pubkey(),
-            &base_mint,
-            &quote_mint,
-            &market.feed,
-            maria_parameters,
-        )],
-        &[&maria],
-        &maria.pubkey(),
-        None,
+        &maria,
+        &base_mint,
+        &quote_mint,
+        &feed,
+        MARKET_ID,
+        SPREAD_BPS,
     )
-    .expect("the upgrade authority creates the market");
-    let account = market.svm.get_account(&new_market).expect("market exists");
-    let state = MarketState::try_deserialize(&mut account.data.as_slice()).unwrap();
-    assert_eq!(state.operator, maria.pubkey());
+    .expect("Maria creates her market for the same pair with the same id");
+    assert_eq!(created, maria_market);
+
+    let mallory_state = read_market(&market.svm, &mallory_market);
+    assert_eq!(mallory_state.operator, mallory.pubkey());
+    assert_eq!(mallory_state.market_id, MARKET_ID);
+    assert_eq!(mallory_state.spread_bps, 9_999);
+    let maria_state = read_market(&market.svm, &maria_market);
+    assert_eq!(maria_state.operator, maria.pubkey());
+    assert_eq!(maria_state.market_id, MARKET_ID);
+    assert_eq!(maria_state.spread_bps, SPREAD_BPS);
+}
+
+/// The `market_id` is a seed of the address, so Maria can run a second market
+/// for the same pair, here with a wider spread.
+#[test]
+fn test_one_operator_can_create_two_markets_for_the_same_pair() {
+    let mut market = Market::new(dollars(165));
+    let maria = market.operator.insecure_clone();
+    let (base_mint, quote_mint, feed) = (market.base_mint, market.quote_mint, market.feed);
+
+    let second = create_market(
+        &mut market.svm,
+        &maria,
+        &base_mint,
+        &quote_mint,
+        &feed,
+        MARKET_ID + 1,
+        50,
+    )
+    .expect("Maria creates a second market for the pair");
+    assert_ne!(second, market.market);
+
+    let first_state = market.market_state();
+    assert_eq!(first_state.market_id, MARKET_ID);
+    assert_eq!(first_state.spread_bps, SPREAD_BPS);
+    let second_state = read_market(&market.svm, &second);
+    assert_eq!(second_state.operator, maria.pubkey());
+    assert_eq!(second_state.market_id, MARKET_ID + 1);
+    assert_eq!(second_state.spread_bps, 50);
+    assert_ne!(first_state.base_vault, second_state.base_vault);
+    assert_ne!(first_state.quote_vault, second_state.quote_vault);
+}
+
+/// Mallory is the operator of her own market for the pair. That gives her
+/// nothing on Maria's: every operator instruction checks the signer against
+/// the operator stored on the market it is given.
+#[test]
+fn test_mallory_cannot_operate_marias_market() {
+    let mut market = Market::default_market();
+    let (mallory, _, _) = market.funded_trader(ONE_NVDAX, ONE_USDC);
+    let (base_mint, quote_mint, feed) = (market.base_mint, market.quote_mint, market.feed);
+    create_market(
+        &mut market.svm,
+        &mallory,
+        &base_mint,
+        &quote_mint,
+        &feed,
+        MARKET_ID,
+        9_999,
+    )
+    .expect("Mallory creates her own market");
+
+    assert_fails_with_anchor_error(
+        market.set_quote_as(&mallory, 9_999, true),
+        AnchorErrorCode::ConstraintHasOne,
+    );
+    assert_fails_with_anchor_error(
+        market.move_inventory_as(&mallory, true, ONE_NVDAX, 0),
+        AnchorErrorCode::ConstraintHasOne,
+    );
+    assert_fails_with_anchor_error(
+        market.move_inventory_as(&mallory, false, 1_000 * ONE_NVDAX, 200_000 * ONE_USDC),
+        AnchorErrorCode::ConstraintHasOne,
+    );
+    assert_fails_with_anchor_error(
+        market.close_market_as(&mallory),
+        AnchorErrorCode::ConstraintHasOne,
+    );
+
+    let state = market.market_state();
+    assert_eq!(state.operator, market.operator.pubkey());
     assert_eq!(state.spread_bps, SPREAD_BPS);
+    assert!(!state.paused);
+    assert_eq!(market.balance(&market.base_vault), 1_000 * ONE_NVDAX);
+    assert_eq!(market.balance(&market.quote_vault), 200_000 * ONE_USDC);
+}
+
+/// One creator, one pair and one `market_id` name one address, and an address
+/// that already holds a market cannot be created again.
+#[test]
+fn test_creating_the_same_market_twice_fails() {
+    let mut market = Market::new(dollars(165));
+    let maria = market.operator.insecure_clone();
+    let (base_mint, quote_mint, feed) = (market.base_mint, market.quote_mint, market.feed);
+
+    // A different spread, so this is not a replay of the first transaction.
+    let result = create_market(
+        &mut market.svm,
+        &maria,
+        &base_mint,
+        &quote_mint,
+        &feed,
+        MARKET_ID,
+        50,
+    );
+    // The System Program refuses to allocate an account that already holds
+    // data, with its `AccountAlreadyInUse` error (code 0).
+    let Err(error) = result else {
+        panic!("creating the same market twice should fail");
+    };
+    assert!(
+        error.contains("InstructionError(0, Custom(0))") && error.contains("already in use"),
+        "expected the System Program's AccountAlreadyInUse, got: {error}"
+    );
+    assert_eq!(market.market_state().spread_bps, SPREAD_BPS);
 }
 
 #[test]

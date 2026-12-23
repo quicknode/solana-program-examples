@@ -17,6 +17,9 @@ pub const FEE_VAULT_SEED: &[u8] = b"fee_vault";
 #[derive(InitSpace)]
 #[account]
 pub struct Market {
+    // The wallet that created the market. It alone can pause, resume and
+    // withdraw fees. No instruction changes it, and it is one of the seeds of
+    // the market's address.
     pub authority: Pubkey,
 
     pub base_mint: Pubkey,
@@ -77,6 +80,11 @@ pub struct Market {
     // withdrawals never read it, so a pause stops new orders and nothing
     // else.
     pub is_active: bool,
+
+    // The number the creator picked in `initialize_market`. Together with the
+    // two tokens and `authority` it gives the market's address, so one creator
+    // can run several markets for the same pair.
+    pub market_id: u64,
 
     pub bump: u8,
 }

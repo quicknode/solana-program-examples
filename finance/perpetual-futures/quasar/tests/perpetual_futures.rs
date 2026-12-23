@@ -65,6 +65,9 @@ const SECOND_TRADER_COLLATERAL: Address = Address::new_from_array([19; 32]);
 // A program that is not the one the pool recorded as its feed's owner.
 const OTHER_PROGRAM: Address = Address::new_from_array([20; 32]);
 const LIQUIDATOR_SECOND_COLLATERAL: Address = Address::new_from_array([21; 32]);
+// Two wallets that create pools of their own.
+const ALICE: Address = Address::new_from_array([98; 32]);
+const MALLORY: Address = Address::new_from_array([99; 32]);
 
 // Matches `PRICE_AVERAGE_WINDOW_SECONDS`: one fold after this many seconds
 // replaces the pool's average price with the oracle price.
@@ -207,8 +210,32 @@ fn add_token_account(test: &mut Test, key: Address, mint: Address, owner: Addres
     test.set(key, Token::ID, lamports, data);
 }
 
+/// The System Program's `AccountAlreadyInUse` error: an account already
+/// exists at the address a create was asked for.
+const SYSTEM_ACCOUNT_ALREADY_IN_USE: u32 = 0;
+
+/// The pool id the tests' main pool is created with.
+const POOL_ID: u64 = 1;
+
+/// The tests' main pool: the one `ADMIN` creates with `POOL_ID`.
 fn pool_address() -> Address {
-    Address::find_program_address(&[b"pool", COLLATERAL_MINT.as_ref(), FEED.as_ref()], &ID).0
+    pool_address_for(&ADMIN, POOL_ID)
+}
+
+/// The address of the pool `creator` makes with `pool_id` for the collateral
+/// token and the oracle feed.
+fn pool_address_for(creator: &Address, pool_id: u64) -> Address {
+    Address::find_program_address(
+        &[
+            b"pool",
+            COLLATERAL_MINT.as_ref(),
+            FEED.as_ref(),
+            creator.as_ref(),
+            &pool_id.to_le_bytes(),
+        ],
+        &ID,
+    )
+    .0
 }
 
 fn lp_mint_address(pool: &Address) -> Address {
@@ -309,7 +336,10 @@ struct InitializePoolInstruction {
     authority: Address,
     collateral_mint: Address,
     oracle_feed: Address,
-    program_data: Address,
+    pool_id: u64,
+    /// The pool account to name. `None` names the address derived from the
+    /// token, the feed, `authority` and `pool_id`.
+    pool: Option<Address>,
     oracle_scale: u32,
     funding_rate_per_second: u64,
     open_fee_bps: u16,
@@ -325,15 +355,19 @@ struct InitializePoolInstruction {
 
 impl Ix for InitializePoolInstruction {
     fn build(self, test: &mut Test) -> Instruction {
-        let pool = Address::find_program_address(
-            &[
-                b"pool",
-                self.collateral_mint.as_ref(),
-                self.oracle_feed.as_ref(),
-            ],
-            &ID,
-        )
-        .0;
+        let pool = self.pool.unwrap_or_else(|| {
+            Address::find_program_address(
+                &[
+                    b"pool",
+                    self.collateral_mint.as_ref(),
+                    self.oracle_feed.as_ref(),
+                    self.authority.as_ref(),
+                    &self.pool_id.to_le_bytes(),
+                ],
+                &ID,
+            )
+            .0
+        });
         let lp_mint = lp_mint_address(&pool);
         let custody_vault = vault_address(&pool);
         for key in [pool, lp_mint, custody_vault] {
@@ -347,13 +381,13 @@ impl Ix for InitializePoolInstruction {
                 self.oracle_feed,
                 lp_mint,
                 custody_vault,
-                self.program_data,
                 Token::ID,
                 SYSTEM,
                 Clock::ID,
                 Rent::ID,
             ),
             InitializePoolArgs {
+                pool_id: self.pool_id,
                 oracle_scale: self.oracle_scale,
                 funding_rate_per_second: self.funding_rate_per_second,
                 open_fee_bps: self.open_fee_bps,
@@ -553,6 +587,7 @@ impl Ix for LiquidatePositionInstruction {
 
 struct CollectFeesInstruction {
     authority: Address,
+    pool: Address,
     oracle_feed: Address,
     collateral_mint: Address,
     custody_vault: Address,
@@ -565,7 +600,7 @@ impl Ix for CollectFeesInstruction {
         quasar_perpetual_futures::collect_fees::instruction(
             (
                 self.authority,
-                pool_address(),
+                self.pool,
                 self.oracle_feed,
                 self.collateral_mint,
                 self.custody_vault,
@@ -627,7 +662,8 @@ fn default_initialize_pool() -> InitializePoolInstruction {
         authority: ADMIN,
         collateral_mint: COLLATERAL_MINT,
         oracle_feed: FEED,
-        program_data: program_data_address(),
+        pool_id: POOL_ID,
+        pool: None,
         oracle_scale: ORACLE_SCALE,
         funding_rate_per_second: 0,
         open_fee_bps: 10,
@@ -642,38 +678,10 @@ fn default_initialize_pool() -> InitializePoolInstruction {
     }
 }
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-const UPGRADEABLE_LOADER_ID: Address =
-    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// The `ProgramData` account the loader keeps for this program.
-fn program_data_address() -> Address {
-    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
-}
-
-/// Install this program's `ProgramData` account naming `upgrade_authority`,
-/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
-/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
-fn add_program_data(test: &mut Test, upgrade_authority: Address) {
-    let mut data = vec![3, 0, 0, 0];
-    data.extend_from_slice(&0u64.to_le_bytes());
-    data.push(1);
-    data.extend_from_slice(upgrade_authority.as_ref());
-    test.set(
-        program_data_address(),
-        UPGRADEABLE_LOADER_ID,
-        1_000_000_000,
-        data,
-    );
-}
-
 /// The world `initialize_pool` needs: the admin, the collateral mint, and a
-/// feed at $100. `ADMIN` deployed the program, so it is the upgrade authority
-/// and the only wallet that can create a pool.
+/// feed at $100.
 fn add_pool_prerequisites(test: &mut Test) {
     add_wallet(test, ADMIN);
-    add_program_data(test, ADMIN);
     add_mint(test, COLLATERAL_MINT, ADMIN, 6);
     set_feed(test, dollars(100), 0);
 }
@@ -863,7 +871,10 @@ fn initialize_pool_creates_pool_vault_and_lp_mint() {
     // The pool, vault, and liquidity-provider mint were created, and the pool
     // recorded the program that owned the feed.
     assert!(test.find(env.pool).is_some());
-    assert_eq!(test.read::<Pool>(&env.pool).price_feed_program, SYSTEM);
+    let pool = test.read::<Pool>(&env.pool);
+    assert_eq!(pool.price_feed_program, SYSTEM);
+    assert_eq!(pool.authority, ADMIN);
+    assert_eq!(pool.pool_id, POOL_ID);
     let custody_vault = test.find(env.custody_vault).unwrap();
     let lp_mint = test.find(env.lp_mint).unwrap();
 
@@ -877,31 +888,175 @@ fn initialize_pool_creates_pool_vault_and_lp_mint() {
     assert_eq!(mint_authority, env.pool);
 }
 
-/// Maria (`ADMIN`) deployed the program, so she is its upgrade authority.
-/// Before she has created the pool for this collateral token and oracle feed,
-/// Mallory (`MALLORY`) calls `initialize_pool` with a 99.99% open fee. There
-/// is one pool per token and feed, and its parameters and authority never
-/// change, so if the first caller could create it Mallory would set its fees
-/// and collect them for good. Only the upgrade authority may create a pool.
+/// Anyone can create a pool. Alice (`ALICE`) wants a pool for this collateral
+/// token and oracle feed with pool id 7. Mallory (`MALLORY`) creates one
+/// first, for the same token and feed with the same id, and with a 99.99%
+/// open fee. A pool's address includes its creator, so Mallory's pool is at a
+/// different address: Alice still creates hers, with her own fees, and each
+/// is the authority of her own pool only.
 #[test]
-fn only_the_upgrade_authority_can_create_a_pool() {
-    const MALLORY: Address = Address::new_from_array([99; 32]);
+fn two_creators_get_different_pools_for_the_same_token_and_feed() {
     let test = &mut new_test();
     add_pool_prerequisites(test);
+    add_wallet(test, ALICE);
     add_wallet(test, MALLORY);
-    let pool = pool_address();
+    let pool_id = 7;
+    let alice_pool = pool_address_for(&ALICE, pool_id);
+    let mallory_pool = pool_address_for(&MALLORY, pool_id);
+    assert_ne!(alice_pool, mallory_pool);
 
     test.send(InitializePoolInstruction {
         authority: MALLORY,
+        pool_id,
         open_fee_bps: 9_999,
         ..default_initialize_pool()
     })
-    .fails(ProgramError::Custom(error::NOT_UPGRADE_AUTHORITY));
-    assert!(test.find(pool).is_none(), "Mallory created the pool");
+    .succeeds();
+    assert!(
+        test.find(alice_pool).is_none(),
+        "Mallory's pool took Alice's address"
+    );
+    test.send(InitializePoolInstruction {
+        authority: ALICE,
+        pool_id,
+        ..default_initialize_pool()
+    })
+    .succeeds();
 
-    // Maria creates the pool and is recorded as its authority.
-    test.send(default_initialize_pool()).succeeds();
-    assert_eq!(test.read::<Pool>(&pool).authority, ADMIN);
+    let alice_state = test.read::<Pool>(&alice_pool);
+    assert_eq!(alice_state.authority, ALICE);
+    assert_eq!(alice_state.pool_id, pool_id);
+    assert_eq!(alice_state.collateral_mint, COLLATERAL_MINT);
+    assert_eq!(alice_state.oracle_feed, FEED);
+    assert_eq!(alice_state.open_fee_bps, 10);
+    assert_eq!(alice_state.custody_vault, vault_address(&alice_pool));
+    assert_eq!(alice_state.lp_mint, lp_mint_address(&alice_pool));
+
+    let mallory_state = test.read::<Pool>(&mallory_pool);
+    assert_eq!(mallory_state.authority, MALLORY);
+    assert_eq!(mallory_state.pool_id, pool_id);
+    assert_eq!(mallory_state.open_fee_bps, 9_999);
+    assert_ne!(mallory_state.custody_vault, alice_state.custody_vault);
+    assert_ne!(mallory_state.lp_mint, alice_state.lp_mint);
+}
+
+/// Mallory cannot create a pool at the address of the pool Alice would
+/// create: the program derives the pool's address from the signer, so an
+/// instruction that names Alice's address while Mallory signs is refused.
+#[test]
+fn creator_cannot_take_another_creators_pool_address() {
+    let test = &mut new_test();
+    add_pool_prerequisites(test);
+    add_wallet(test, ALICE);
+    add_wallet(test, MALLORY);
+    let pool_id = 7;
+    let alice_pool = pool_address_for(&ALICE, pool_id);
+
+    test.send(InitializePoolInstruction {
+        authority: MALLORY,
+        pool_id,
+        pool: Some(alice_pool),
+        ..default_initialize_pool()
+    })
+    .fails(ProgramError::InvalidSeeds);
+    assert!(
+        test.find(alice_pool).is_none(),
+        "Mallory created a pool at Alice's address"
+    );
+
+    test.send(InitializePoolInstruction {
+        authority: ALICE,
+        pool_id,
+        ..default_initialize_pool()
+    })
+    .succeeds();
+    assert_eq!(test.read::<Pool>(&alice_pool).authority, ALICE);
+}
+
+/// One creator can run several pools for the same collateral token and
+/// oracle feed by choosing a different pool id for each.
+#[test]
+fn one_creator_creates_a_second_pool_with_a_different_id() {
+    let test = &mut new_test();
+    let env = setup(test);
+    let second_pool = pool_address_for(&ADMIN, POOL_ID + 1);
+    assert_ne!(second_pool, env.pool);
+
+    test.send(InitializePoolInstruction {
+        pool_id: POOL_ID + 1,
+        open_fee_bps: 25,
+        ..default_initialize_pool()
+    })
+    .succeeds();
+
+    let second_state = test.read::<Pool>(&second_pool);
+    assert_eq!(second_state.authority, ADMIN);
+    assert_eq!(second_state.pool_id, POOL_ID + 1);
+    assert_eq!(second_state.open_fee_bps, 25);
+    // The first pool is untouched.
+    let first_state = test.read::<Pool>(&env.pool);
+    assert_eq!(first_state.pool_id, POOL_ID);
+    assert_eq!(first_state.open_fee_bps, 10);
+}
+
+/// A creator, a collateral token, an oracle feed and a pool id name one pool.
+/// Creating it a second time fails: the System Program refuses to create an
+/// account at an address that is already in use. The existing pool is left
+/// as it was.
+#[test]
+fn creating_the_same_pool_twice_fails() {
+    let test = &mut new_test();
+    let env = setup(test);
+    let before = test.find(env.pool).unwrap().data;
+
+    test.send(InitializePoolInstruction {
+        open_fee_bps: 9_999,
+        ..default_initialize_pool()
+    })
+    .fails(ProgramError::Custom(SYSTEM_ACCOUNT_ALREADY_IN_USE));
+
+    assert_eq!(
+        test.find(env.pool).unwrap().data,
+        before,
+        "the existing pool was changed"
+    );
+}
+
+/// Mallory has a pool of her own for the same collateral token and oracle
+/// feed, so she is a pool authority, but not of Maria's pool. `collect_fees`
+/// on Maria's pool, signed by Mallory, is refused by the `has_one(authority)`
+/// check that binds the signer to the pool's stored authority.
+#[test]
+fn creator_of_one_pool_cannot_collect_another_pools_fees() {
+    const MALLORY_COLLATERAL: Address = Address::new_from_array([96; 32]);
+    let test = &mut new_test();
+    let env = setup(test);
+    fund(test, PROVIDER, PROVIDER_COLLATERAL, 100_000 * ONE_USDC);
+    add_liquidity(test, &env, 100_000 * ONE_USDC).succeeds();
+    fund(test, TRADER, TRADER_COLLATERAL, 1_000 * ONE_USDC);
+    open_position(test, &env, 0, 1_000 * ONE_USDC, 5_000 * ONE_USDC).succeeds();
+    let fees = test.read::<Pool>(&env.pool).program_fees;
+    assert!(fees > 0);
+
+    add_wallet(test, MALLORY);
+    test.send(InitializePoolInstruction {
+        authority: MALLORY,
+        ..default_initialize_pool()
+    })
+    .succeeds();
+    add_token_account(test, MALLORY_COLLATERAL, COLLATERAL_MINT, MALLORY, 0);
+
+    test.send(CollectFeesInstruction {
+        authority: MALLORY,
+        pool: env.pool,
+        oracle_feed: FEED,
+        collateral_mint: COLLATERAL_MINT,
+        custody_vault: env.custody_vault,
+        authority_collateral: MALLORY_COLLATERAL,
+    })
+    .fails(ProgramError::from(quasar_lang::error::Error::HasOne));
+    assert_eq!(test.read::<Pool>(&env.pool).program_fees, fees);
+    expect(test).has_tokens(MALLORY_COLLATERAL, 0);
 }
 
 #[test]
@@ -1301,6 +1456,7 @@ fn collect_fees_sweeps_the_open_fee_to_the_admin() {
 
     test.send(CollectFeesInstruction {
         authority: ADMIN,
+        pool: env.pool,
         oracle_feed: FEED,
         collateral_mint: COLLATERAL_MINT,
         custody_vault: env.custody_vault,

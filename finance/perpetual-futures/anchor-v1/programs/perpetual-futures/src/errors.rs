@@ -75,7 +75,4 @@ pub enum PerpError {
 
     #[msg("Price feed is not owned by the oracle program the pool recorded")]
     PriceFeedNotFromOracle,
-
-    #[msg("Only the program's upgrade authority can create a pool")]
-    NotUpgradeAuthority,
 }

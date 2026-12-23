@@ -27,10 +27,16 @@ pub struct FeeVaultPda;
 /// book. The market PDA itself is the authority of the token vaults, so funds
 /// can only move out via program-signed CPIs (place/cancel/settle).
 ///
-/// PDA: `["market", base_mint, quote_mint]`.
+/// PDA: `["market", base_mint, quote_mint, creator, market_id]`, where
+/// `creator` is the wallet stored as `authority` and `market_id` is its 8
+/// little-endian bytes. Anyone can create a market, and every creator has
+/// their own addresses for a pair.
 #[account(discriminator = 1)]
-#[seeds(b"market", base_mint: Address, quote_mint: Address)]
+#[seeds(b"market", base_mint: Address, quote_mint: Address, creator: Address, market_id: u64)]
 pub struct Market {
+    /// The wallet that created the market. It alone can pause, resume and
+    /// withdraw fees. No instruction changes it, and it is one of the seeds
+    /// of the market's address.
     pub authority: Address,
     pub base_mint: Address,
     pub quote_mint: Address,
@@ -72,5 +78,9 @@ pub struct Market {
     /// withdrawals never read it, so a pause stops new orders and nothing
     /// else.
     pub is_active: bool,
+    /// The number the creator picked in `initialize_market`. Together with
+    /// the two tokens and `authority` it gives the market's address, so one
+    /// creator can run several markets for the same pair.
+    pub market_id: u64,
     pub bump: u8,
 }
