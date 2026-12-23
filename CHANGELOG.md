@@ -6,11 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2026-12-23] - Tool and test library updates
 
-- LiteSVM 0.18.5, up from 0.18.2, in every Anchor v2 and Anchor v1 project. It runs the same Agave
-  4.3.2 runtime, so the Solana CLI in CI stays at 4.3.2.
 - Kani 0.69.0, up from 0.68.0.
 - Lean 4.37.1, up from 4.36.0.
-- The root `Cargo.lock` drops entries for crates no project uses.
 - Biome, husky, lint-staged, `package.json`, `pnpm-lock.yaml` and the TypeScript workflow are removed.
   They checked 13 JSON and script files in a Rust repo. The Anchor workflows no longer install
   Node or pnpm, and each `Anchor.toml` drops its `package_manager` line.
