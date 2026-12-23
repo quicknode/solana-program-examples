@@ -29,7 +29,7 @@ anchor-lang = "1.2.2"
 #
 # The other Anchor v1 examples send v1 transactions through solana-kite 0.7.
 # This example builds its own, to show each config field.
-litesvm = "=0.18.2"
+litesvm = "=0.18.5"
 borsh = "1.6.1"
 solana-keypair = "3.0.1"
 # `solana_message::v1` (the v1 message, `TransactionConfig` and the 4,096
@@ -45,7 +45,7 @@ solana-transaction-error = "3.4"
 # transaction size.
 #
 # The major must match the one solana-transaction serializes with, which
-# LiteSVM 0.18.2 resolves to 0.6: wincode 0.5 and 0.6 are separate crates to
+# LiteSVM 0.18.5 resolves to 0.6: wincode 0.5 and 0.6 are separate crates to
 # the compiler, so `VersionedTransaction` implements 0.6's `SchemaWrite` and
 # not 0.5's, and calling 0.5's `serialize` on it does not compile.
 wincode = "0.6"
