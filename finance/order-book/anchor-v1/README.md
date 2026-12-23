@@ -1621,32 +1621,40 @@ anchor test --skip-local-validator
 Expected:
 
 ```
-running 41 tests
-test authority_can_withdraw_fees_after_match ... ok
-test better_order_evicts_the_worst_and_rests ... ok
+running 54 tests
 test cancel_and_settle_bid_refunds_full_quote ... ok
 test cancel_ask_credits_unsettled_base ... ok
+test authority_can_withdraw_fees_after_match ... ok
+test close_market_user_refuses_a_non_owner ... ok
 test cancel_order_rejects_non_owner ... ok
+test close_market_user_refuses_an_open_order ... ok
+test close_market_user_refuses_an_unsettled_balance ... ok
+test close_market_user_returns_rent_when_nothing_is_open_or_owed ... ok
+test close_order_refuses_a_non_owner ... ok
+test close_order_refuses_a_partially_filled_order ... ok
+test close_order_refuses_a_resting_order ... ok
+test close_order_returns_a_cancelled_orders_rent ... ok
+test close_order_returns_a_filled_orders_rent ... ok
 test deepest_path_adds_little_compute_to_insert_fill_and_cancel ... ok
 test doubling_prices_build_the_deepest_path_prices_allow ... ok
-test evicted_maker_settles_their_refund ... ok
-test eviction_rejects_missing_or_wrong_evicted_accounts ... ok
+test better_order_evicts_the_worst_and_rests ... ok
 test fee_rounds_up_when_gross_is_not_a_bps_multiple ... ok
 test fee_vault_receives_exactly_bps_of_taker_gross ... ok
-test full_side_cancel_of_the_last_scanned_order_fits_the_default_budget ... ok
-test full_side_refuses_an_order_no_better_than_its_worst ... ok
+test evicted_maker_settles_their_refund ... ok
+test evicted_order_and_its_owners_market_user_close_after_settling ... ok
 test initialize_market_rejects_oversized_fee ... ok
+test eviction_rejects_missing_or_wrong_evicted_accounts ... ok
 test initialize_market_rejects_zero_base_lot_size ... ok
 test initialize_market_rejects_zero_quote_lot_size ... ok
 test initialize_market_rejects_zero_tick_size ... ok
 test initialize_market_sets_market_and_order_book ... ok
-test initialize_market_user_tracks_market_and_owner ... ok
 test only_the_market_authority_can_pause_or_resume ... ok
+test initialize_market_user_tracks_market_and_owner ... ok
 test only_the_upgrade_authority_can_create_a_market ... ok
 test pause_market_refuses_new_orders_with_market_paused ... ok
 test paused_market_still_cancels_and_settles_a_resting_order ... ok
-test paused_market_still_pays_out_fills_and_withdraws_fees ... ok
 test place_ask_moves_base_into_vault ... ok
+test paused_market_still_pays_out_fills_and_withdraws_fees ... ok
 test place_bid_moves_quote_into_vault ... ok
 test place_order_rejects_below_min_order_size ... ok
 test place_order_rejects_unaligned_tick ... ok
@@ -1662,8 +1670,12 @@ test taker_bid_gets_price_improvement_from_resting_ask ... ok
 test taker_crosses_multiple_resting_orders_best_price_first ... ok
 test taker_partially_filled_remainder_rests_on_book ... ok
 test taker_partially_fills_resting_order_rest_stays_on_book ... ok
-test trader_can_evict_their_own_worst_order ... ok
+test test_initialize_market_accepts_a_token_extensions_token_without_a_transfer_fee ... ok
+test test_initialize_market_refuses_a_token_with_a_transfer_fee ... ok
 test withdraw_fees_rejects_a_non_authority_signer ... ok
+test full_side_cancel_of_the_last_scanned_order_fits_the_default_budget ... ok
+test full_side_refuses_an_order_no_better_than_its_worst ... ok
+test trader_can_evict_their_own_worst_order ... ok
 ```
 
 ### What each test exercises

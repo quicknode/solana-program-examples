@@ -16,6 +16,5 @@ Copy the **[program](https://solana.com/docs/terminology#program) ID** from the 
 ```bash
 anchor build
 anchor program deploy
-pnpm install
 anchor test
 ```

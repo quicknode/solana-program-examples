@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Leftover files removed
+
+- Twelve `prepare.mjs` scripts are removed. Nothing referenced them, they needed a package the repo
+  does not install, and running one switched the Solana CLI to mainnet. The program files they
+  downloaded are committed under each project's `tests/fixtures`.
+- `.reference/ANCHOR-1.0-MIGRATION.md` is removed. The migration it described is finished.
+- The two `package.json` files in `nft/metadata-pointer` are removed. They only wrapped
+  `anchor build` and `anchor test`, and the READMEs no longer list `pnpm install`.
+- The order-book READMEs show the output of the current 54 tests.
+
 ## [2026-12-23] - Quasar tests use spl-token-interface 3.0.0
 
 - The 24 Quasar projects that use `spl-token-interface` in their tests pinned 2.0.0. They pin 3.0.0,
