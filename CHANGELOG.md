@@ -4,6 +4,11 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - pnpm 12
+
+- The repo's tooling (Biome, husky, lint-staged) installs with pnpm 12.30.1, up from 10.33.0.
+  `pnpm-lock.yaml` gains the section pnpm 12 writes for the package manager itself.
+
 ## [2026-12-23] - Transfer hook examples use the same SPL crate versions
 
 - Five transfer hook examples (account-data-as-seed, allow-list, counter, hello-world,
