@@ -275,14 +275,6 @@ jobs:
             echo "Building and Testing $project"
             cd "$project" || return 1
 
-            # Install dependencies first
-            if ! pnpm install --frozen-lockfile; then
-              echo "::error::pnpm install failed for $project"
-              echo "$project: pnpm install failed" >> $GITHUB_WORKSPACE/failed_projects.txt
-              cd - > /dev/null
-              return 1
-            fi
-
             # Sync program IDs (Anchor 1.0+ requires keypair and declare_id! to match)
             anchor keys sync
 
