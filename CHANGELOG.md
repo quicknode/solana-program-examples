@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Kani 0.69.0, up from 0.68.0.
 - Lean 4.37.1, up from 4.36.0.
 - Node 26.15.1 in CI, up from 26.13.1.
-- Biome 2.6.12, up from 2.4.12.
+- Biome 2.6.11, up from 2.4.12.
 - The root `Cargo.lock` drops entries for crates no project uses.
 - The Anchor workflows no longer run `pnpm install` inside each project. No project has a
   `package.json`, and pnpm 12 fails in a directory without one.
