@@ -1321,7 +1321,7 @@ dependencies = [
  "solana-instruction 3.5.1",
  "solana-keypair",
  "solana-kite",
- "solana-pubkey 3.0.0",
+ "solana-pubkey 4.3.0",
  "solana-signer",
 ]
 

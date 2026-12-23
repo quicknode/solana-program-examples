@@ -24,7 +24,7 @@ anchor-lang = "1.2.2"
 # mpl-bubblegum and spl-account-compression removed: they depend on solana-program 2.x
 # which is incompatible with Anchor 1.0's solana 3.x types. CPI calls are built manually
 # using raw invoke_signed() with hardcoded program IDs and discriminators.
-borsh = "1"
+borsh = "1.6.1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
@@ -33,8 +33,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"
 litesvm = "=0.18.2"
 solana-instruction = "3.0.0"
 solana-keypair = "3.0.1"
-solana-pubkey = "3.0.0"
-solana-account = "4.3.0"
+solana-pubkey = "4.3"
+solana-account = "4.3"
 solana-native-token = "3.0.0"
 solana-signer = "3.0.0"
 # Builds each v1 transaction the tests send. They send it through LiteSVM

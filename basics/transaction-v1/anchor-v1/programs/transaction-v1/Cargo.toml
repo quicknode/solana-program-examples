@@ -35,7 +35,7 @@ solana-keypair = "3.0.1"
 # `solana_message::v1` (the v1 message, `TransactionConfig` and the 4,096
 # byte `MAX_TRANSACTION_SIZE`) first shipped in solana-message 4.2.
 solana-message = "4.5"
-solana-native-token = "3.0"
+solana-native-token = "3.0.0"
 # `PACKET_DATA_SIZE`, the 1,232 byte limit legacy and v0 transactions keep.
 solana-packet = "4.2"
 solana-transaction = "4.2"
