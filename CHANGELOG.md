@@ -4,6 +4,16 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Transfer hook examples use the same SPL crate versions
+
+- Five transfer hook examples (account-data-as-seed, allow-list, counter, hello-world,
+  transfer-switch) used `spl-transfer-hook-interface` 0.9.0, `spl-tlv-account-resolution` 0.9.0 and
+  `spl-discriminator` 0.4.1 in their Anchor v2 and Anchor v1 versions, where allow-block-list and
+  transfer-cost use 2.1.0, 0.11.4 and 0.5.2. All seven use the newer versions.
+- The older crates pulled a second, Solana 2.x copy of many crates into each lockfile. That copy is
+  gone, and comments that explained working around it are removed.
+- Program behaviour is unchanged.
+
 ## [2026-12-23] - Crate versions are written the same way across projects
 
 - Four Anchor v1 projects (cnft-burn, cnft-vault, cutils, metadata-pointer) used `solana-pubkey`
