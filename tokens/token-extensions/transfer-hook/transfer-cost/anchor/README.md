@@ -29,6 +29,17 @@ The second check matters because the flag does not say which hook is being calle
 another mint's hook program could call this one during its own transfer and charge a wallet that
 never sent this token.
 
+## The fee token
+
+The fee is charged in wrapped SOL and in no other token. The hook's `wsol_mint` account must be
+the wrapped SOL mint, `So11111111111111111111111111111111111111112`, which the program holds as
+the `WSOL_MINT` constant. Any other mint in its place fails with `FeeTokenIsNotWrappedSol`. The
+two fee token accounts must be token accounts of that mint, one owned by the sender and one by the
+delegate, so the fee can only move as wrapped SOL from the sender to the delegate.
+
+Without this check, a call that named a token Mallory created as the fee token would pay the fee
+in her token, which is worth nothing.
+
 ## One counter per token
 
 Each token that uses this hook has its own counter account, at the address derived from the seeds
@@ -59,6 +70,10 @@ anchor test
 ```
 
 This runs `cargo test` as configured in `Anchor.toml`. Tests call instruction handlers and check onchain state.
+
+The tests put a wrapped SOL mint at its real address, and Bob wraps SOL and approves the delegate
+before each hook call. They cover a transfer that is charged, a mint that uses another hook
+program, a fee token that is not wrapped SOL, one counter per token, and a count past 255.
 
 ## Usage
 

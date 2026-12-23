@@ -5,7 +5,9 @@ use anchor_spl::{
     token_interface::{transfer_checked, Mint, TokenAccount, TransferChecked},
 };
 
-use crate::{check_is_transferring, check_mint_uses_this_hook, CounterAccount, TransferError};
+use crate::{
+    check_is_transferring, check_mint_uses_this_hook, CounterAccount, TransferError, WSOL_MINT,
+};
 
 // Order of accounts matters for this struct.
 // The first 4 accounts are the accounts required for token transfer (source, mint, destination, owner)
@@ -28,6 +30,8 @@ pub struct TransferHookAccountConstraints<'info> {
     /// CHECK: ExtraAccountMetaList Account,
     #[account(seeds = [b"extra-account-metas", mint.key().as_ref()], bump)]
     pub extra_account_meta_list: UncheckedAccount<'info>,
+    // The fee is charged in wrapped SOL and in no other token.
+    #[account(address = WSOL_MINT @ TransferError::FeeTokenIsNotWrappedSol)]
     pub wsol_mint: Box<InterfaceAccount<'info, Mint>>,
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,

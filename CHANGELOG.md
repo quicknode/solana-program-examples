@@ -4,6 +4,14 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - transfer-cost: the hook checks the fee token is wrapped SOL
+
+- The Anchor v2 and Anchor v1 transfer-cost hooks require `wsol_mint` to be the wrapped SOL address
+  and refuse anything else with `FeeTokenIsNotWrappedSol` (6004). The Quasar version already did.
+- During a Token Extensions transfer the fee token comes from a fixed list, so this is a second
+  check, for a caller that reaches the hook some other way.
+- The tests charge the fee in wrapped SOL, and a new test has Mallory name a token she created.
+
 ## [2026-12-23] - LiteSVM 0.18.5
 
 - Every Anchor v2 and Anchor v1 project tests on LiteSVM 0.18.5, up from 0.18.2. It runs the same
