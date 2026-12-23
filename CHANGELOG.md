@@ -4,6 +4,13 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - cross-program-invocation: hand does not write to the lever's account
+
+- The Anchor v2 hand program loaded the lever's `power` account as a writable `BorshAccount`, which
+  made it write to an account it does not own. LiteSVM 0.18.3 and later reject that write, which is
+  what stopped the repo moving to LiteSVM 0.18.5. The hand program passes the account through as an
+  `UncheckedAccount`, and the lever program checks it.
+
 ## [2026-12-23] - Anyone can create a market or pool
 
 - order-book, options and prop-amm `initialize_market`, and perpetual-futures `initialize_pool`, are
