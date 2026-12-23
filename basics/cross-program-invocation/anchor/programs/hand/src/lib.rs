@@ -4,7 +4,6 @@ declare_id!("Bi5N7SUQhpGknVcqPTzdFFVueQoxoUu8YTLz75J6fT8A");
 
 // automatically generate module using program idl found in ./idls
 declare_program!(lever);
-use lever::accounts::PowerStatus;
 use lever::cpi::accounts::SwitchPower;
 use lever::cpi::switch_power;
 use lever::program::Lever;
@@ -49,8 +48,14 @@ pub mod hand {
 
 #[derive(Accounts)]
 pub struct PullLeverAccountConstraints {
+    // The lever program owns this account and is the only program that reads
+    // or writes its data, so the hand program passes it through without
+    // deserializing it. Loading it here as a writable `BorshAccount` makes the
+    // hand program write to the account's data, and the runtime rejects a
+    // write to an account the running program does not own. The lever program
+    // checks the account's owner and type when it handles the CPI.
     #[account(mut)]
-    pub power: BorshAccount<PowerStatus>,
+    pub power: UncheckedAccount,
     pub lever_program: Program<Lever>,
 }
 

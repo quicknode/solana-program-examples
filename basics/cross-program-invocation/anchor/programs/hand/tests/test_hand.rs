@@ -201,3 +201,55 @@ fn test_pull_lever_name_length_limit() {
         "a refused pull should leave the power on"
     );
 }
+
+/// Mallory passes a wallet she controls in place of the lever's power account.
+/// The hand program does not read the account, so the check is the lever
+/// program's: it refuses an account it does not own, and the whole
+/// transaction fails.
+#[test]
+fn test_pull_lever_refuses_an_account_the_lever_program_does_not_own() {
+    let hand_program_id = hand::id();
+    let lever_program_id = hand::lever::ID;
+
+    let mut svm = anchor_v2_testing::svm();
+    let hand_bytes = include_bytes!("../../../target/deploy/hand.so");
+    let lever_bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/deploy/lever.so"
+    ))
+    .expect("lever.so not found - run `anchor build` first");
+    svm.add_program(hand_program_id, hand_bytes).unwrap();
+    svm.add_program(lever_program_id, &lever_bytes).unwrap();
+    let mallory = create_wallet(&mut svm, 10_000_000_000).unwrap();
+    let not_a_power_account = create_wallet(&mut svm, 1_000_000_000).unwrap();
+
+    let pull_ix = Instruction::new_with_bytes(
+        hand_program_id,
+        &hand::instruction::PullLever {
+            name: "Mallory".to_string(),
+        }
+        .data(),
+        hand::accounts::PullLeverAccountConstraints {
+            power: not_a_power_account.pubkey(),
+            lever_program: lever_program_id,
+        }
+        .to_account_metas(None),
+    );
+    let error = send_transaction_from_instructions(
+        &mut svm,
+        vec![pull_ix],
+        &[&mallory],
+        &mallory.pubkey(),
+        None,
+    )
+    .expect_err("an account the lever program does not own should be refused");
+    let error = format!("{error:?}");
+    assert!(
+        error.contains("IllegalOwner"),
+        "expected IllegalOwner, got: {error}"
+    );
+    assert!(
+        error.contains(&format!("Program {lever_program_id} failed")),
+        "the lever program should be the one that refuses, got: {error}"
+    );
+}
