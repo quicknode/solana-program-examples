@@ -1315,7 +1315,7 @@ dependencies = [
  "solana-pubkey 4.4.0",
  "solana-rent",
  "spl-associated-token-account-interface",
- "spl-token-interface 3.0.0",
+ "spl-token-interface",
 ]
 
 [[package]]
@@ -1329,7 +1329,7 @@ dependencies = [
  "solana-program-pack",
  "solana-pubkey 4.4.0",
  "solana-rent",
- "spl-token-interface 3.0.0",
+ "spl-token-interface",
 ]
 
 [[package]]
@@ -1631,7 +1631,7 @@ dependencies = [
  "quasar-test",
  "solana-program-option",
  "solana-program-pack",
- "spl-token-interface 2.0.0",
+ "spl-token-interface",
 ]
 
 [[package]]
@@ -3084,26 +3084,6 @@ checksum = "233df81b75ab99b42f002b5cdd6e65a7505ffa930624f7096a7580a56765e9cf"
 dependencies = [
  "bytemuck",
  "solana-pubkey 3.0.0",
-]
-
-[[package]]
-name = "spl-token-interface"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c564ac05a7c8d8b12e988a37d82695b5ba4db376d07ea98bc4882c81f96c7f3"
-dependencies = [
- "arrayref",
- "bytemuck",
- "num-derive",
- "num-traits",
- "num_enum",
- "solana-instruction 3.5.1",
- "solana-program-error",
- "solana-program-option",
- "solana-program-pack",
- "solana-pubkey 3.0.0",
- "solana-sdk-ids",
- "thiserror 2.0.21",
 ]
 
 [[package]]

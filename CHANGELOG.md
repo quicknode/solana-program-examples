@@ -4,6 +4,11 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-23] - Quasar tests use spl-token-interface 3.0.0
+
+- The 24 Quasar projects that use `spl-token-interface` in their tests pinned 2.0.0. They pin 3.0.0,
+  the current release. No test code changed, and five lockfiles that held both versions hold one.
+
 ## [2026-12-23] - TypeScript is no longer a dependency
 
 - The root `package.json` listed `typescript` and `@types/node`. The repo has no TypeScript files

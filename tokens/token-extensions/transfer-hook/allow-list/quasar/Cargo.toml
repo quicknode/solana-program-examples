@@ -36,7 +36,7 @@ quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 solana-program-option = "=3.0.0"
 solana-program-pack = "=3.1.0"
-spl-token-interface = "=2.0.0"
+spl-token-interface = "=3.0.0"
 # The tests read the ExtraAccountMetaList with the crate the Token Extensions
 # program reads it with.
 spl-discriminator = "0.5.2"
