@@ -83,11 +83,15 @@ pub fn handle_remove_liquidity(
     // writes above; reacquiring re-reads the account.
     let collateral_mint_key = pool.collateral_mint;
     let oracle_feed_key = pool.oracle_feed;
+    let creator_key = pool.authority;
+    let pool_id_bytes = pool.pool_id.to_le_bytes();
     let pool_bump = [pool.bump];
     let pool_seeds: &[&[u8]] = &[
         POOL_SEED,
         collateral_mint_key.as_ref(),
         oracle_feed_key.as_ref(),
+        creator_key.as_ref(),
+        &pool_id_bytes,
         &pool_bump,
     ];
     context.accounts.pool.release_borrow()?;
@@ -117,7 +121,13 @@ pub struct RemoveLiquidityAccountConstraints {
 
     #[account(
         mut,
-        seeds = [POOL_SEED, pool.collateral_mint.as_ref(), pool.oracle_feed.as_ref()],
+        seeds = [
+            POOL_SEED,
+            pool.collateral_mint.as_ref(),
+            pool.oracle_feed.as_ref(),
+            pool.authority.as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
         bump = pool.bump,
     )]
     pub pool: BorshAccount<Pool>,

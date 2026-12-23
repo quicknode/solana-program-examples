@@ -8,15 +8,18 @@ math. This page only covers what differs in the Quasar version.
 
 **Pool upgrades.** New pools initialize `net_entry_funding` to zero. For an existing pool, update the account layout and reconstruct this signed total from all open positions at one snapshot before resuming operations. Resizing alone cannot reconstruct historical funding.
 
-**Who can create a pool.** Only the program's upgrade authority can call
-`initialize_pool`. A pool's address comes from its collateral token and oracle
-feed, so there is one pool per pair, and its fees, margins and authority are
-fixed when it is created. If anyone could call it, the first caller would
-choose those parameters for the pair. The upgrade authority already controls
-the program's code, so this trusts nobody new. `initialize_pool` takes the
-program's `ProgramData` account as `program_data`, after `custody_vault` and
-before `token_program`, reads the upgrade authority from it, and refuses any
-other signer with `NOT_UPGRADE_AUTHORITY` (24).
+**Who can create a pool.** Anyone. `initialize_pool` takes `pool_id`, a number
+the creator chooses, as the first field of `InitializePoolArgs`. The wallet
+that signs becomes the pool's authority, and the pool's address comes from
+`[b"pool", collateral_mint, oracle_feed, authority, pool_id]`, with `pool_id`
+as 8 little-endian bytes. The creator's address is one of the seeds, so nobody
+can create a pool at the address another creator's pool will have, and one
+creator can run several pools for the same token and feed by choosing a
+different `pool_id` for each. The pool stores `authority` and `pool_id`, and
+every other instruction derives the pool's address from them. Many pools can
+exist for one token and feed, so read a pool's account before using it: who its
+authority is, what its fees and margins are, and which oracle feed it takes its
+price from.
 
 ## Differences from the Anchor version
 
@@ -55,8 +58,17 @@ Tests in `tests/perpetual_futures.rs` run in-process on Mollusk through
 `quasar-test`. They load the compiled program and SPL Token, set up a collateral mint, oracle feed, and funded
 wallets, then exercise:
 
-- pool creation refused to anyone but the program's upgrade authority
-  (`only_the_upgrade_authority_can_create_a_pool`)
+- open pool creation: two creators each creating a pool for the same token
+  and feed with the same `pool_id`, at different addresses
+  (`two_creators_get_different_pools_for_the_same_token_and_feed`), a creator
+  refused with `InvalidSeeds` when she names the address of another creator's
+  pool (`creator_cannot_take_another_creators_pool_address`), one creator
+  creating a second pool with a different `pool_id`
+  (`one_creator_creates_a_second_pool_with_a_different_id`), creating the same
+  pool twice refused with the System Program's account-already-in-use error
+  (`creating_the_same_pool_twice_fails`), and the creator of one pool refused
+  the fees of another with `Error::HasOne`
+  (`creator_of_one_pool_cannot_collect_another_pools_fees`)
 - pool initialization, including its checks on the initial margin (above the
   maintenance margin, at most 10,000 basis points), the close fee (below the
   maintenance margin) and the price band (above zero, below 10,000 basis
@@ -132,11 +144,12 @@ Program errors are `ProgramError::Custom` codes listed in
 `instructions/shared.rs`, with the same names as the Anchor version's
 `PerpError` variants in upper snake case: `INITIAL_MARGIN_NOT_MET` (2),
 `INITIAL_MARGIN_NOT_ABOVE_MAINTENANCE` (19), `INVALID_PRICE_DEVIATION` (20),
-`PRICE_OUTSIDE_BAND` (21), `PROFIT_NOT_MATURED` (22),
-`PRICE_FEED_NOT_FROM_ORACLE` (23) and `NOT_UPGRADE_AUTHORITY` (24) among them.
-`update_price_average` is discriminator 7. `initialize_pool` takes the Anchor
-version's `PoolParameters` fields as the fields of `InitializePoolArgs`, ending
-with `insurance_fee_bps` and `profit_warmup_slots`.
+`PRICE_OUTSIDE_BAND` (21), `PROFIT_NOT_MATURED` (22) and
+`PRICE_FEED_NOT_FROM_ORACLE` (23) among them.
+`update_price_average` is discriminator 7. `initialize_pool` takes `pool_id`
+and then the Anchor version's `PoolParameters` fields as the fields of
+`InitializePoolArgs`, ending with `insurance_fee_bps` and
+`profit_warmup_slots`.
 
 ```bash
 quasar build

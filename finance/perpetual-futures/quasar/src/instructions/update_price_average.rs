@@ -9,7 +9,13 @@ pub struct UpdatePriceAverage {
     /// Anyone may update the average: the result depends only on the oracle
     /// price and the clock, never on who calls.
     pub caller: Signer,
-    #[account(mut, seeds(collateral_mint, oracle_feed, bump = pool.bump()))]
+    #[account(mut, seeds(
+            collateral_mint,
+            oracle_feed,
+            pool.authority(),
+            pool.pool_id(),
+            bump = pool.bump()
+        ))]
     pub pool: Pda<Account<Pool>>,
     /// CHECK: bound to the pool via its seeds.
     pub oracle_feed: UncheckedAccount,

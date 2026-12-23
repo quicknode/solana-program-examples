@@ -18,7 +18,7 @@ pub struct CollectProceedsAccountConstraints {
     pub writer: Signer,
     #[account(
         mut,
-        seeds(underlying_mint, quote_mint, bump = market.bump()),
+        seeds(underlying_mint, quote_mint, market.admin(), market.market_id(), bump = market.bump()),
         has_one(underlying_vault),
         has_one(quote_vault),
     )]

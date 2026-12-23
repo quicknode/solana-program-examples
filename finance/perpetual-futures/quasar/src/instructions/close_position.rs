@@ -18,7 +18,13 @@ pub struct ClosePosition {
     pub owner: Signer,
     #[account(
         mut,
-        seeds(collateral_mint, oracle_feed, bump = pool.bump()),
+        seeds(
+            collateral_mint,
+            oracle_feed,
+            pool.authority(),
+            pool.pool_id(),
+            bump = pool.bump()
+        ),
         has_one(custody_vault),
     )]
     pub pool: Pda<Account<Pool>>,
@@ -166,8 +172,19 @@ pub fn handle_close_position(accounts: &mut ClosePosition, minimum_payout: u64) 
     }
     credit_fee(&mut accounts.pool, close_fee)?;
 
-    // The pool signs the CPI below with its own seeds.
-    let signer = accounts.pool.signer();
+    // The pool signs the CPI below with its own seeds and stored bump:
+    // ["pool", collateral_mint, oracle_feed, authority, pool_id, bump].
+    let pool_collateral_mint = *accounts.pool.collateral_mint();
+    let pool_oracle_feed = *accounts.pool.oracle_feed();
+    let pool_creator = *accounts.pool.authority();
+    let pool_id = accounts.pool.pool_id();
+    let signer = Pool::seeds(
+        &pool_collateral_mint,
+        &pool_oracle_feed,
+        &pool_creator,
+        &pool_id,
+    )
+    .with_bump(accounts.pool.bump());
     let decimals = accounts.collateral_mint.decimals();
     transfer_checked(
         &accounts.token_program,

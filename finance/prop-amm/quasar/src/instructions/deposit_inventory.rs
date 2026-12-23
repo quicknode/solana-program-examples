@@ -16,7 +16,13 @@ pub struct DepositInventory {
     #[account(mut)]
     pub operator: Signer,
     #[account(
-        seeds(base_mint, quote_mint, bump = market.bump()),
+        seeds(
+            base_mint,
+            quote_mint,
+            market.operator(),
+            market.market_id(),
+            bump = market.bump()
+        ),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),

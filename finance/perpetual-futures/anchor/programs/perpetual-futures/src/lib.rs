@@ -19,13 +19,16 @@ pub mod perpetual_futures {
     use super::*;
 
     /// Create a perpetual-futures pool for one collateral token, priced by one
-    /// oracle feed. Sets the trading parameters and creates the custody vault
-    /// and liquidity-provider mint.
+    /// oracle feed. Anyone can call it. The caller becomes the pool's
+    /// authority, and the pool's address comes from the token, the feed, the
+    /// caller and the `pool_id` the caller chooses. Sets the trading
+    /// parameters and creates the custody vault and liquidity-provider mint.
     pub fn initialize_pool(
         context: &mut Context<InitializePoolAccountConstraints>,
+        pool_id: u64,
         parameters: PoolParameters,
     ) -> Result<()> {
-        instructions::handle_initialize_pool(context, parameters)
+        instructions::handle_initialize_pool(context, pool_id, parameters)
     }
 
     /// Deposit collateral into the pool and receive liquidity-provider shares.

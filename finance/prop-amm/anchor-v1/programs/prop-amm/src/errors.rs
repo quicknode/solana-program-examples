@@ -49,7 +49,4 @@ pub enum PropAmmError {
 
     #[msg("Withdraw all inventory from both vaults before closing the market")]
     InventoryNotEmpty,
-
-    #[msg("Only the program's upgrade authority can create a market")]
-    NotUpgradeAuthority,
 }

@@ -33,7 +33,7 @@ funds, and it moves them only along the place / cancel / settle paths below.
 
 ## Accounts and PDAs
 
-- `Market` (PDA, seeds `["market", base_mint, quote_mint]`): One trading pair. Stores config + vault addresses. Its PDA is the vaults' token authority.
+- `Market` (PDA, seeds `["market", base_mint, quote_mint, creator, market_id]`, with `market_id` as 8 little-endian bytes): One market for a trading pair. Stores its creator as `authority`, its `market_id`, config + vault addresses. Its PDA is the vaults' token authority.
 - `OrderBook` (at a public key the client generates, not a PDA): Two critbit slabs (bids + asks), ~180 KB, each holding 512 orders: every order after the first adds a leaf and an inner node to a 1024-node tree. Zero-copy. Bound to its market by the market's stored `order_book`.
 - `MarketUser` (PDA, seeds `["market_user", market, owner]`): Per-user, per-market. Tracks open order ids and `unsettled_*` balances owed back to the user.
 - `Order` (PDA, seeds `["order", market, order_id]`): One order. `order_id` is the book's monotonic counter at placement time.
@@ -61,7 +61,7 @@ NVDAx (8 decimals) / USDC (6 decimals): `base_lot_size = 100`, `quote_lot_size =
 
 ## Instruction lifecycle
 
-- `initialize_market`: Create the `Market` PDA, the two vaults, and the fee vault; initialize the pre-created order-book account. Only the program's upgrade authority can call it (`NotUpgradeAuthority` otherwise): the signer `authority` must match the upgrade authority stored in the program's `ProgramData` account, passed as `program_data` after `fee_vault` and before `rent`.
+- `initialize_market`: Create the `Market` PDA, the two vaults, and the fee vault; initialize the pre-created order-book account. Any wallet can call it. The signer `authority` is the market's creator and becomes its authority. The last argument, `market_id`, is a number the creator picks: the market's address comes from the two tokens, the creator's address and `market_id`.
 - `initialize_market_user`: Create a caller's `MarketUser` for a market.
 - `place_order`: Lock funds, cross the opposing side in price-time priority, credit fills to maker/taker `unsettled_*`, route the taker fee, and rest any remainder.
 - `cancel_order`: Credit an open order's locked remainder back to the owner's `unsettled_*` and remove it from the book.
@@ -139,10 +139,13 @@ are all consequences of Quasar being zero-copy, `no_std`, and zero-allocation:
 - **A pause stops new orders only.** `pause_market` clears `is_active`, and `place_order` is the only handler
   that reads it. Cancels, settlements and fee withdrawals never check the flag, so nobody's tokens are locked in
   a paused market. Only the market authority can pause or resume (`NotMarketAuthority` otherwise).
-- **Only the program's upgrade authority can create a market.** A market's address comes from its two tokens, so
-  there is one market per pair, and its fee, lot sizes and authority are fixed when it is created. If any wallet
-  could call `initialize_market`, the first caller would choose those parameters for the pair and collect its
-  fees. The upgrade authority already controls the program's code, so this trusts nobody new.
+- **Anyone can create a market, and nobody can take another creator's address.** A market's address comes from
+  its two tokens, its creator's address and `market_id`, a number the creator picks. Every creator has their own
+  addresses for a pair, and a creator who wants a second market for the same pair picks a different `market_id`,
+  so many markets can exist for one pair. A market's address says who created it: a trader who trusts Maria's
+  market derives its address from Maria's wallet and cannot be handed Mallory's market in its place. The fee, lot
+  sizes and authority are fixed when the market is created, and the same creator, pair and `market_id` cannot be
+  created twice (the System Program refuses with `AccountAlreadyInUse`).
 
 ## Building and testing
 
@@ -158,9 +161,12 @@ cargo test            # quasar-test integration tests (they load the compiled .s
 `quasar build` must run before `cargo test`: the tests load the compiled `.so` into the Quasar 0.2.0
 `quasar-test` harness, which runs it under Mollusk. The suite in `tests/order_book.rs` drives the full lifecycle (initialize a market, create users, rest an ask, cross it with a
 bid, settle both sides, and withdraw the fee), asserting onchain state, token balances, and fee accounting at
-each step, plus an authorization rejection. `only_the_upgrade_authority_can_create_a_market` checks that Mallory,
-who is not the upgrade authority, is refused with `NotUpgradeAuthority` and that the upgrade authority then
-creates the market. Five eviction tests fill the bid side with 512 bids and check that a
+each step, plus an authorization rejection. Four tests cover open market creation:
+`each_creator_gets_their_own_market_for_a_pair` (Mallory creates a market for a pair, then Alice creates one for
+the same pair and `market_id`, at a different address and with her own fee),
+`one_creator_can_create_two_markets_for_a_pair`, `creating_the_same_market_twice_fails` (the System Program's
+`AccountAlreadyInUse`) and `creator_of_one_market_is_not_the_authority_of_another` (Mallory, with her own market
+for the pair, gets `NotMarketAuthority` on Maria's market). Five eviction tests fill the bid side with 512 bids and check that a
 worse or equal bid is refused, a better bid evicts the worst and rests, the evicted owner settles their refund,
 wrong or missing evicted accounts are rejected, and a trader can evict their own worst order. Five pause tests
 check that a paused market refuses a new order with `MarketPaused` and locks nothing, still cancels and settles

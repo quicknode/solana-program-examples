@@ -18,7 +18,13 @@ pub struct OpenPosition {
     pub owner: Signer,
     #[account(
         mut,
-        seeds(collateral_mint, oracle_feed, bump = pool.bump()),
+        seeds(
+            collateral_mint,
+            oracle_feed,
+            pool.authority(),
+            pool.pool_id(),
+            bump = pool.bump()
+        ),
         has_one(custody_vault),
     )]
     pub pool: Pda<Account<Pool>>,

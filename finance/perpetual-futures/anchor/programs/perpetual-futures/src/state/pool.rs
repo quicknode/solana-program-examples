@@ -9,9 +9,16 @@ use anchor_lang::prelude::*;
 #[account(borsh)]
 #[derive(InitSpace)]
 pub struct Pool {
-    /// Admin: configures the pool and sweeps program fees. Not a custody
-    /// escape hatch — it cannot touch liquidity-provider or trader funds.
+    /// The wallet that created the pool. It sweeps program fees, and it is
+    /// one of the seeds of the pool's address. It never changes. Not a
+    /// custody escape hatch: it cannot touch liquidity-provider or trader
+    /// funds.
     pub authority: Address,
+
+    /// The number the creator chose for this pool. It is one of the seeds of
+    /// the pool's address, so one creator can run several pools for the same
+    /// collateral token and oracle feed.
+    pub pool_id: u64,
 
     pub collateral_mint: Address,
 
@@ -143,7 +150,7 @@ pub struct Pool {
 
     /// Bump of this account's own address. The pool owns the custody vault
     /// and is the LP mint's authority, so it signs vault transfers and
-    /// mint/burn CPIs with `[POOL_SEED, collateral_mint, oracle_feed, bump]`;
-    /// there is no separate signing PDA.
+    /// mint/burn CPIs with `[POOL_SEED, collateral_mint, oracle_feed,
+    /// authority, pool_id, bump]`; there is no separate signing PDA.
     pub bump: u8,
 }

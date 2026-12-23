@@ -199,7 +199,7 @@ A price of **960** means "960 USDC per NVDAx". The same program logic - identica
 
 ### The participants
 
-- **Maria** (Market authority, and the program's upgrade authority): Earns 0.25 % ([25 basis points](https://www.investopedia.com/terms/b/basispoint.asp)) on every fill. Her revenue scales with market volume, so she wants a liquid, trusted venue.
+- **Maria** (Market authority, the wallet that creates the market): Earns 0.25 % ([25 basis points](https://www.investopedia.com/terms/b/basispoint.asp)) on every fill. Her revenue scales with market volume, so she wants a liquid, trusted venue.
 - **Alice** (Retail investor - buyer): Bullish thesis: she expects NVDAx to rise from ~960 USDC to ~1 100 as demand for NVIDIA's AI chips grows. She wants to accumulate NVDAx at a good price before that move.
 - **Bob** ([Market maker](https://www.investopedia.com/terms/m/marketmaker.asp)): No directional view on NVDAx. Profits from the [bid-ask spread](https://www.investopedia.com/terms/b/bid-askspread.asp): he simultaneously quotes a buy price (bid) below fair value and a sell price (ask) above it. If both sides fill, the difference is his gross revenue. He provides [liquidity](https://www.investopedia.com/terms/l/liquidity.asp) to the market in exchange for that spread.
 - **Carol** (Retail investor - seller): Bought NVDAx at 800 USDC six months ago. It is now trading around 960. She wants to sell some to [realise her profit](https://www.investopedia.com/terms/r/realizedprofit.asp) in USDC.
@@ -208,15 +208,15 @@ A price of **960** means "960 USDC per NVDAx". The same program logic - identica
 
 ### Step 1 - Maria creates the market
 
-**Instruction: `initialize_market(fee_basis_points=25, tick_size=1, base_lot_size=1, quote_lot_size=1, min_order_size=1)`**
+**Instruction: `initialize_market(fee_basis_points=25, tick_size=1, base_lot_size=1, quote_lot_size=1, min_order_size=1, market_id=1)`**
 **Key accounts: `base_mint = NVDAx`, `quote_mint = USDC`**
 
-Maria's wallet signs. Only the program's upgrade authority can create a
-market, and Maria deployed the program, so she is that wallet. The
-instruction reads the upgrade authority from the program's `program_data`
-account, which Maria passes in. Five accounts are created:
+Maria's wallet signs. Any wallet can create a market. `market_id` is a
+number Maria picks: together with the two tokens and her address it gives
+the market's address, so her market has an address no other wallet can
+create. Five accounts are created:
 
-- `Market` PDA: type Program data, seeds `["market", NVDAx_mint, USDC_mint]`, state after `fee_bps=25`, `tick_size=1`, `is_active=true`; vault addresses recorded
+- `Market` PDA: type Program data, seeds `["market", NVDAx_mint, USDC_mint, maria_pubkey, market_id]`, state after `fee_bps=25`, `tick_size=1`, `is_active=true`; vault addresses recorded
 - `OrderBook`: type Zero-copy slab (~180 KB), seeds Client-allocated (not a PDA), state after Both critbit trees empty
 - `base_vault`: type Token account (NVDAx), seeds `["base_vault", market]`, authority Market PDA, state after 0 NVDAx
 - `quote_vault`: type Token account (USDC), seeds `["quote_vault", market]`, authority Market PDA, state after 0 USDC
@@ -376,7 +376,7 @@ Alice's remaining 2-NVDAx [bid](https://www.investopedia.com/terms/b/bid.asp) st
 
 ### State / data accounts
 
-- `Market`: PDA yes, seeds `["market", base_mint, quote_mint]`, authority program, holds fee rate, tick size, min order size, base/quote mint pubkeys, vault pubkeys, order book pubkey, `authority` wallet (allowed to withdraw fees)
+- `Market`: PDA yes, seeds `["market", base_mint, quote_mint, creator, market_id.to_le_bytes()]`, authority program, holds `market_id`, fee rate, tick size, min order size, base/quote mint pubkeys, vault pubkeys, order book pubkey, `authority` wallet (allowed to withdraw fees)
 - `OrderBook`: PDA no (client-allocated at a public key the client generates), seeds n/a: too large (~180 KB) for an `init`/CPI PDA, so created via `create_account` (which needs a signing key a PDA lacks); tied to its market via `address = market.order_book`; authority program, holds two critbit trees (bids highest-first, asks lowest-first, 512 orders each: every order after the first adds a leaf and an inner node to a 1024-node tree), `next_order_id`
 - `Order`: PDA yes, seeds `["order", market, order_id.to_le_bytes()]`, authority program, holds owner, side, price, original_quantity, filled_quantity, status, timestamp
 - `MarketUser`: PDA yes, seeds `["market_user", market, owner]`, authority program, holds `unsettled_base`, `unsettled_quote`, `open_orders: Vec<u64>` (max 20)
@@ -509,7 +509,7 @@ this directly (`settle_funds_after_match_pays_out_both_unsettled_balances`).
 The program has ten instruction handlers. The order a user encounters
 them is:
 
-1. `initialize_market` (the program's upgrade authority - once per pair)
+1. `initialize_market` (any wallet - once per market)
 2. `initialize_market_user` (every user, once per market)
 3. `place_order` (a user - as many times as they want)
 4. `cancel_order` (a user - to remove a resting order)
@@ -532,15 +532,18 @@ Token flow shorthand:
 
 ### 3.1 `initialize_market`
 
-**Who calls it:** the program's upgrade authority, who becomes the
-market's operator. They create a new trading pair.
+**Who calls it:** any wallet. The caller creates a new market for a
+trading pair and becomes its `authority`.
 
-Only the upgrade authority can create a market. A market's address
-comes from its two tokens, so there is one market per pair, and its
-fee, lot sizes and `authority` are fixed when it is created. If any
-wallet could call this, the first caller would choose those parameters
-for the pair and collect its fees. The upgrade authority already
-controls the program's code, so this trusts nobody new.
+A market's address comes from its two tokens, its creator's address and
+`market_id`, a number the creator picks. Every creator has their own
+addresses for a pair, so nobody can take the address another creator
+expects, and a creator who wants a second market for the same pair picks
+a different `market_id`. Many markets can exist for one pair. A market's
+address says who created it, so a trader who trusts Maria's market
+derives its address from Maria's wallet and cannot be handed Mallory's
+market in its place. The fee, lot sizes and `authority` are fixed when
+the market is created.
 
 **Signers:** `authority`.
 
@@ -554,14 +557,16 @@ pub fn initialize_market(
     base_lot_size: u64,
     quote_lot_size: u64,
     min_order_size: u64,
+    market_id: u64,
 ) -> Result<()>
 ```
 
 **Accounts in:**
 
-- `authority` (signer, mut - pays account rent for all five new
-  accounts; must be the program's upgrade authority)
-- `market` (PDA, **init**, seeds `["market", base_mint, quote_mint]`)
+- `authority` (signer, mut - the market's creator; pays account rent
+  for all five new accounts)
+- `market` (PDA, **init**, seeds
+  `["market", base_mint, quote_mint, authority, market_id.to_le_bytes()]`)
 - `order_book` (not a PDA - client calls `system_program::create_account`
   first, sized to `ORDER_BOOK_ACCOUNT_SIZE`; verified here with
   `#[account(zero)]`)
@@ -570,18 +575,12 @@ pub fn initialize_market(
   `TokenAccount`s at seeds `["base_vault", market]`,
   `["quote_vault", market]` and `["fee_vault", market]`,
   authority = `market`)
-- `program_data` (read-only - this program's `ProgramData` account, at
-  seeds `[program_id]` under the upgradeable loader; it stores the
-  program's upgrade authority)
 - `token_program`, `system_program`
-
-In the instruction's account list `program_data` comes after
-`authority` and before `token_program`.
 
 **Checks:**
 
-- `authority` is the upgrade authority stored in `program_data` →
-  `NotUpgradeAuthority`
+- the `market` address is not already in use → the System Program's
+  `AccountAlreadyInUse` (the same creator, pair and `market_id` twice)
 - `tick_size > 0` → `InvalidTickSize`
 - `base_lot_size > 0` → `InvalidBaseLotSize`
 - `quote_lot_size > 0` → `InvalidQuoteLotSize`
@@ -592,7 +591,7 @@ In the instruction's account list `program_data` comes after
 
 **State changes:** `market` and `order_book` accounts are written with
 the supplied parameters plus all the derived fields
-(`market.authority`, the vault pubkeys, `is_active = true`,
+(`market.authority`, `market.market_id`, the vault pubkeys, `is_active = true`,
 `next_order_id = 1`).
 
 The vaults are PDAs of the market, so the caller derives their
@@ -876,7 +875,9 @@ mint checks on token accounts, PDA seeds).
 ```
 
 Both transfers are CPIs to the Token program, signed by the
-`Market` PDA using seeds `["market", base_mint, quote_mint, bump]`.
+`Market` PDA using seeds
+`["market", base_mint, quote_mint, authority, market_id, bump]`, all read
+from the market account.
 
 The handler zeroes the `unsettled_*` counters and the transfers pay
 out the amounts they held. If a transfer fails, the whole transaction
@@ -1314,8 +1315,7 @@ Market configuration:
 Cast: **Maria** (market authority + Alice/Bob's broker), **Alice**
 (seller), **Bob** (buyer).
 
-1. `initialize_market` - Maria runs it, as the program's upgrade
-   authority. Rent for five accounts comes out of her wallet. Market is now `is_active`.
+1. `initialize_market` - Maria runs it. Rent for five accounts comes out of her wallet. Market is now `is_active`.
 2. `initialize_market_user` - Alice and Bob each run it once.
 3. Alice posts an ask: `place_order(Ask, 1000, 5)`, no
    remaining_accounts (empty book).
@@ -1489,7 +1489,6 @@ From [`errors.rs`](programs/order-book/src/errors.rs):
 - `NotMarketAuthority`: `withdraw_fees`, `pause_market` or `resume_market` signed by anyone but `market.authority`
 - `OrderNotClosable`: `close_order` on an Open or PartiallyFilled order, which still rests on the book
 - `MarketUserNotClosable`: `close_market_user` while the account lists an open order or holds an unsettled balance
-- `NotUpgradeAuthority`: `initialize_market` signed by anyone but the program's upgrade authority
 
 ### 6.2 Guarded design choices worth knowing
 
@@ -1623,7 +1622,7 @@ anchor test --skip-local-validator
 Expected:
 
 ```
-running 54 tests
+running 57 tests
 test cancel_and_settle_bid_refunds_full_quote ... ok
 test authority_can_withdraw_fees_after_match ... ok
 test cancel_ask_credits_unsettled_base ... ok
@@ -1652,7 +1651,10 @@ test initialize_market_rejects_zero_tick_size ... ok
 test initialize_market_sets_market_and_order_book ... ok
 test initialize_market_user_tracks_market_and_owner ... ok
 test only_the_market_authority_can_pause_or_resume ... ok
-test only_the_upgrade_authority_can_create_a_market ... ok
+test one_creator_can_create_two_markets_for_a_pair ... ok
+test each_creator_gets_their_own_market_for_a_pair ... ok
+test creating_the_same_market_twice_fails ... ok
+test creator_of_one_market_is_not_the_authority_of_another ... ok
 test pause_market_refuses_new_orders_with_market_paused ... ok
 test paused_market_still_cancels_and_settles_a_resting_order ... ok
 test paused_market_still_pays_out_fills_and_withdraws_fees ... ok
@@ -1685,6 +1687,8 @@ test trader_can_evict_their_own_worst_order ... ok
 **Setup / happy path (pre-matching):**
 
 - `initialize_market_sets_market_and_order_book`: PDA creation, vault setup, initial field values
+- `each_creator_gets_their_own_market_for_a_pair`: Mallory creates a market for a pair, then Alice creates one for the same pair with the same `market_id`; both succeed at different addresses, each with its own creator as authority and its own fee
+- `one_creator_can_create_two_markets_for_a_pair`: Alice creates two markets for one pair under two `market_id` values
 - `initialize_market_user_tracks_market_and_owner`: Per-user PDA derivation and zero-initialised counters
 - `place_bid_moves_quote_into_vault`: Fund lock on bid
 - `place_ask_moves_base_into_vault`: Fund lock on ask
@@ -1701,7 +1705,8 @@ test trader_can_evict_their_own_worst_order ... ok
 - `initialize_market_rejects_zero_base_lot_size`: `InvalidBaseLotSize`
 - `initialize_market_rejects_zero_quote_lot_size`: `InvalidQuoteLotSize`
 - `initialize_market_rejects_oversized_fee`: `fee_bps <= 10_000`, else `InvalidFeeBasisPoints`
-- `only_the_upgrade_authority_can_create_a_market`: Mallory, who is not the program's upgrade authority, signs `initialize_market` and gets `NotUpgradeAuthority`, and no market is created; the upgrade authority then creates it
+- `creating_the_same_market_twice_fails`: A second `initialize_market` with the same creator, pair and `market_id` gets the System Program's `AccountAlreadyInUse`, and the first market keeps its fee
+- `creator_of_one_market_is_not_the_authority_of_another`: Mallory, who created her own market for the same pair and `market_id`, signs `pause_market` and `withdraw_fees` for Maria's market and gets `NotMarketAuthority`; pausing her own market leaves Maria's active
 - `withdraw_fees_rejects_a_non_authority_signer`: A trader signing `withdraw_fees` after a fill gets `NotMarketAuthority`, and the fee stays in the vault
 
 **Cancel + settle flow:**

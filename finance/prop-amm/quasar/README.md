@@ -34,15 +34,14 @@ Quasar version.
   `src/token_calls.rs` builds SPL Token's `TransferChecked` and
   `InitializeAccount3` calls by hand, and `initialize_market` creates both
   vaults at their PDAs with `system::create`.
-- **Market creation reads `ProgramData` by hand.** As in the Anchor version,
-  only the program's upgrade authority can create a market: that wallet
-  already controls the program's code, so this trusts nobody new, and
-  otherwise the first caller for a token pair would become its operator and
-  choose its spread and oracle feed. `initialize_market` takes the program's
-  `ProgramData` account second in its account list (after `operator`), checks
-  its address, its owner (the upgradeable loader) and its layout, and refuses
-  a signer that is not the upgrade authority with `NOT_UPGRADE_AUTHORITY`
-  (16). The tests install that account with `add_program_data`.
+- **Market creation takes `market_id` in `InitializeMarketArgs`.** As in the
+  Anchor version, anyone can create a market and becomes its operator, and
+  the market's address is derived from the two tokens, the creator's address
+  and a `market_id` the creator picks. The seeds are declared once on the
+  `Market` account (`#[seeds(b"market", base_mint, quote_mint, operator,
+  market_id)]`); `initialize_market` fills them from its accounts and
+  `data.market_id`, and every other instruction fills them from the operator
+  and `market_id` stored on the market.
 - **State writes** use Quasar's zero-copy field accessors (`field()` /
   `set_field(..)`) and `set_inner`, rather than Anchor's `Account` mutation.
 
@@ -67,9 +66,14 @@ rents to the operator, refusing with `INVENTORY_NOT_EMPTY` (15) while either
 vault holds tokens; `close_market_returns_all_three_rents`,
 `close_market_refuses_while_a_vault_holds_tokens` and
 `close_market_rejects_non_operator` test it.
-`only_the_upgrade_authority_can_create_a_market` has Mallory, who is not the
-upgrade authority, call `initialize_market` first: she is refused with
-`NOT_UPGRADE_AUTHORITY` (16), then the upgrade authority creates the market.
+Four tests cover open creation:
+`mallory_creating_a_market_does_not_stop_maria_creating_hers` (Mallory creates
+a market for the pair first and Maria still creates hers with the same
+`market_id`, at a different address),
+`one_operator_can_create_two_markets_for_the_same_pair`,
+`mallory_cannot_operate_marias_market` (Mallory has her own market and is
+still refused on Maria's with `Error::HasOne`) and
+`creating_the_same_market_twice_fails`.
 Every refusal test
 asserts its error code with `fails`: the program's own codes from
 `instructions::shared::error`, and Quasar's `Error::HasOne` for the

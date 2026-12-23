@@ -12,9 +12,16 @@ use anchor_lang::prelude::*;
 #[account(borsh)]
 #[derive(InitSpace)]
 pub struct Market {
-    /// Operates the venue and collects the fee on every premium. Cannot touch
-    /// collateral or strike payments: no handler moves either to the admin.
+    /// The wallet that created the market. It operates the venue and collects
+    /// the fee on every premium, and it cannot touch collateral or strike
+    /// payments: no handler moves either to the admin. No instruction changes
+    /// it, and it is one of the seeds of the market's address.
     pub admin: Address,
+
+    /// The number the admin chose when creating the market. It is one of the
+    /// seeds of the market's address, so one admin can run several markets
+    /// for the same pair of tokens, each with its own fee.
+    pub market_id: u64,
 
     /// The asset the options are written on (NVDAx in the walkthrough).
     pub underlying_mint: Address,

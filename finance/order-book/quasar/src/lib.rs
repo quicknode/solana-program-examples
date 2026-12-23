@@ -24,6 +24,7 @@ pub struct InitializeMarketArgs {
     pub base_lot_size: u64,
     pub quote_lot_size: u64,
     pub min_order_size: u64,
+    pub market_id: u64,
 }
 
 /// `place_order`'s parameters, in wire order. `side` is 0 for a bid and 1
@@ -45,20 +46,25 @@ pub struct PlaceOrderArgs {
 mod quasar_order_book {
     use super::*;
 
-    /// Create a market for a (base, quote) pair. The Market PDA, the two
-    /// PDA-authority vaults, and the fee vault are created here; the client
-    /// pre-creates the large order-book account (see `initialize_market`).
+    /// Create a market for a (base, quote) pair. Anyone can call this. The
+    /// market's address comes from the two tokens, the creator's address and
+    /// `market_id`, a number the creator picks, so every creator has their
+    /// own addresses for a pair. The Market PDA, the two PDA-authority
+    /// vaults, and the fee vault are created here; the client pre-creates
+    /// the large order-book account (see `initialize_market`). The creator
+    /// becomes the market's authority.
     #[instruction(0)]
     pub fn initialize_market(
         mut ctx: Ctx<InitializeMarketAccountConstraints, InitializeMarketArgs>,
     ) -> Result<()> {
         let args = &ctx.data;
-        let (fee_basis_points, tick_size, base_lot_size, quote_lot_size, min_order_size) = (
+        let (fee_basis_points, tick_size, base_lot_size, quote_lot_size, min_order_size, market_id) = (
             args.fee_basis_points,
             args.tick_size,
             args.base_lot_size,
             args.quote_lot_size,
             args.min_order_size,
+            args.market_id,
         );
         instructions::initialize_market::handle_initialize_market(
             &mut ctx.accounts,
@@ -67,6 +73,7 @@ mod quasar_order_book {
             base_lot_size,
             quote_lot_size,
             min_order_size,
+            market_id,
         )
     }
 

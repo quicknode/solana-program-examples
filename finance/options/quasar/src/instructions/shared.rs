@@ -181,8 +181,13 @@ pub fn transfer_from_vault<T: Wrapper>(
     amount: u64,
 ) -> Result<()> {
     // The market signs with the seeds and bump it stores:
-    // ["market", underlying_mint, quote_mint, bump].
-    let signer = market.signer();
+    // ["market", underlying_mint, quote_mint, admin, market_id, bump].
+    let underlying_mint = *market.underlying_mint();
+    let quote_mint = *market.quote_mint();
+    let admin = *market.admin();
+    let market_id = market.market_id();
+    let signer =
+        Market::seeds(&underlying_mint, &quote_mint, &admin, &market_id).with_bump(market.bump());
     transfer_checked(token_program, vault, mint, to, market, amount).invoke_signed(&signer)
 }
 

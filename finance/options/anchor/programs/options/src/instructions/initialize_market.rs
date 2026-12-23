@@ -9,44 +9,17 @@ use crate::errors::OptionsError;
 use crate::state::Market;
 use crate::transfer_fee::require_no_transfer_fee;
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-pub const UPGRADEABLE_LOADER_ID: Address =
-    anchor_lang::address!("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// Layout of a `ProgramData` account: a 4-byte tag, the 8-byte slot of the
-/// last deploy, a 1-byte flag saying whether there is an upgrade authority,
-/// then the authority's 32-byte address.
-const PROGRAM_DATA_TAG: [u8; 4] = [3, 0, 0, 0];
-const HAS_UPGRADE_AUTHORITY_OFFSET: usize = 12;
-const UPGRADE_AUTHORITY_OFFSET: usize = 13;
-const UPGRADE_AUTHORITY_END: usize = UPGRADE_AUTHORITY_OFFSET + 32;
-
 pub fn handle_initialize_market(
     context: &mut Context<InitializeMarketAccountConstraints>,
+    market_id: u64,
     fee_bps: u16,
 ) -> Result<()> {
-    // There is one market per pair of tokens, and it can only be created
-    // once. It names the admin, who collects the fees, and fixes the fee
-    // taken from every premium. Only the wallet that can upgrade the program
-    // may create it: that wallet already controls the program's code, so
-    // this trusts nobody new. Without this check the first wallet to call
-    // would choose the admin and the fee for the pair.
-    let program_data = context.accounts.program_data.account();
-    require!(
-        program_data.owned_by(&UPGRADEABLE_LOADER_ID),
-        OptionsError::NotUpgradeAuthority
-    );
-    let data = program_data.try_borrow()?;
-    require!(
-        data.len() >= UPGRADE_AUTHORITY_END
-            && data[..PROGRAM_DATA_TAG.len()] == PROGRAM_DATA_TAG
-            && data[HAS_UPGRADE_AUTHORITY_OFFSET] == 1
-            && data[UPGRADE_AUTHORITY_OFFSET..UPGRADE_AUTHORITY_END]
-                == *context.accounts.admin.address().as_ref(),
-        OptionsError::NotUpgradeAuthority
-    );
-    drop(data);
+    // Anyone can create a market. The signer becomes its admin, who collects
+    // the fees, and chooses the fee taken from every premium. The market's
+    // address includes the admin's address and `market_id`, so nobody can
+    // create a market at an address another wallet would get, and a pair of
+    // tokens can have many markets. Writers and buyers choose which market
+    // to trade on by its address.
 
     // The market records the amounts sent to its vaults, so a token that
     // keeps a fee from every transfer cannot be either of its two tokens.
@@ -68,6 +41,7 @@ pub fn handle_initialize_market(
 
     let market = &mut context.accounts.market;
     market.admin = *context.accounts.admin.address();
+    market.market_id = market_id;
     market.underlying_mint = *context.accounts.underlying_mint.address();
     market.quote_mint = *context.accounts.quote_mint.address();
     market.underlying_vault = *context.accounts.underlying_vault.address();
@@ -82,19 +56,22 @@ pub fn handle_initialize_market(
 }
 
 #[derive(Accounts)]
+// The leading underscore is for rustc: `#[derive(Accounts)]` expands
+// `_market_id` into a path that never reads it, so the plain name warns as
+// unused. The `seeds` expression below is the real use.
+#[instruction(_market_id: u64)]
 pub struct InitializeMarketAccountConstraints {
-    /// Pays the rent, becomes the market's admin and must be the program's
-    /// upgrade authority.
+    /// Pays the rent and becomes the market's admin. Any wallet can be one.
     #[account(mut)]
     pub admin: Signer,
 
-    // One venue per pair, so every option on NVDAx settled in USDC shares the
-    // two vaults and the one fee schedule.
+    // One venue per pair of tokens, admin and `market_id`. Every option
+    // written on this venue shares its two vaults and its one fee.
     #[account(
         init,
         payer = admin,
         space = Market::DISCRIMINATOR.len() + Market::INIT_SPACE,
-        seeds = [MARKET_SEED, underlying_mint.address().as_ref(), quote_mint.address().as_ref()],
+        seeds = [MARKET_SEED, underlying_mint.address().as_ref(), quote_mint.address().as_ref(), admin.address().as_ref(), _market_id.to_le_bytes()],
         bump,
     )]
     pub market: BorshAccount<Market>,
@@ -126,18 +103,6 @@ pub struct InitializeMarketAccountConstraints {
         token::token_program = token_program,
     )]
     pub quote_vault: InterfaceAccount<TokenAccount>,
-
-    /// This program's `ProgramData` account, which the loader keeps at the
-    /// address derived from the program's address. It stores the program's
-    /// upgrade authority.
-    /// CHECK: the seeds pin the address; the handler checks the owner and
-    /// reads the upgrade authority.
-    #[account(
-        seeds = [crate::ID.as_ref()],
-        bump,
-        seeds::program = UPGRADEABLE_LOADER_ID,
-    )]
-    pub program_data: UncheckedAccount,
 
     pub token_program: Interface<TokenInterface>,
     pub system_program: Program<System>,

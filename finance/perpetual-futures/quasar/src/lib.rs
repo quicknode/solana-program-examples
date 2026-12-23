@@ -29,10 +29,12 @@ pub struct LpMintPda;
 #[seeds(b"vault", pool: Address)]
 pub struct VaultPda;
 
-/// The `initialize_pool` instruction's data. See `state::Pool` for what each
-/// parameter means.
+/// The `initialize_pool` instruction's data. `pool_id` is the number the
+/// creator chooses for the pool; it is one of the seeds of the pool's address.
+/// See `state::Pool` for what each other parameter means.
 #[derive(InstructionData)]
 pub struct InitializePoolArgs {
+    pub pool_id: u64,
     pub oracle_scale: u32,
     pub funding_rate_per_second: u64,
     pub open_fee_bps: u16,
@@ -80,9 +82,14 @@ pub struct ClosePositionArgs {
 mod quasar_perpetual_futures {
     use super::*;
 
+    /// Create a pool for one collateral token, priced by one oracle feed.
+    /// Anyone can call it. The caller becomes the pool's authority, and the
+    /// pool's address comes from the token, the feed, the caller and the
+    /// `pool_id` the caller chooses.
     #[instruction(0)]
     pub fn initialize_pool(mut ctx: Ctx<InitializePool, InitializePoolArgs>) -> Result<()> {
         let InitializePoolArgs {
+            pool_id,
             oracle_scale,
             funding_rate_per_second,
             open_fee_bps,
@@ -97,6 +104,7 @@ mod quasar_perpetual_futures {
         } = ctx.data;
         instructions::handle_initialize_pool(
             &mut ctx.accounts,
+            pool_id,
             oracle_scale,
             funding_rate_per_second,
             open_fee_bps,

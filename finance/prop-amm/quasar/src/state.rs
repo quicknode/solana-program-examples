@@ -8,13 +8,29 @@ use quasar_lang::prelude::*;
 /// liquidity-provider mint, no fee ledger, no reserves that pricing depends
 /// on. The operator is the only capital in the market.
 ///
+/// Anyone may create a market. Its address is derived from the two tokens,
+/// the creator's address and a number the creator picks (`market_id`), so
+/// each creator has their own addresses for a pair and nobody can occupy an
+/// address someone else expects. The creator is recorded as `operator` and
+/// never changes.
+///
 /// The market account is also the token authority of both vaults: it signs
 /// their outgoing transfers with its own seeds, so `bump` is stored to avoid
 /// re-deriving it on every CPI.
 #[account(discriminator = 100)]
-#[seeds(b"market", base_mint: Address, quote_mint: Address)]
+#[seeds(
+    b"market",
+    base_mint: Address,
+    quote_mint: Address,
+    operator: Address,
+    market_id: u64
+)]
 pub struct Market {
+    /// The wallet that created the market. A seed of the market's address.
     pub operator: Address,
+    /// The number the operator picked at creation. A seed of the market's
+    /// address, so one operator can run several markets for the same pair.
+    pub market_id: u64,
     pub base_mint: Address,
     pub quote_mint: Address,
     pub oracle_feed: Address,

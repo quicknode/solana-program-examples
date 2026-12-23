@@ -17,10 +17,13 @@ pub fn handle_collect_fees(context: Context<CollectFeesAccountConstraints>) -> R
     pool.program_fees = 0;
 
     // The pool signs the CPI below with its own seeds.
+    let pool_id_bytes = pool.pool_id.to_le_bytes();
     let pool_seeds: &[&[u8]] = &[
         POOL_SEED,
         pool.collateral_mint.as_ref(),
         pool.oracle_feed.as_ref(),
+        pool.authority.as_ref(),
+        &pool_id_bytes,
         &[pool.bump],
     ];
     transfer_checked(
@@ -48,7 +51,13 @@ pub struct CollectFeesAccountConstraints<'info> {
 
     #[account(
         mut,
-        seeds = [POOL_SEED, pool.collateral_mint.as_ref(), pool.oracle_feed.as_ref()],
+        seeds = [
+            POOL_SEED,
+            pool.collateral_mint.as_ref(),
+            pool.oracle_feed.as_ref(),
+            pool.authority.as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
         bump = pool.bump,
         has_one = authority,
         has_one = collateral_mint,

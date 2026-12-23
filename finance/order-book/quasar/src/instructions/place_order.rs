@@ -167,6 +167,8 @@ pub fn handle_place_order(
     let fee_basis_points = accounts.market.fee_basis_points();
     let market_bump = accounts.market.bump();
     let base_mint_addr = *accounts.market.base_mint();
+    let creator_addr = *accounts.market.authority();
+    let market_id = accounts.market.market_id();
     let quote_mint_addr = *accounts.market.quote_mint();
     let market_key = *accounts.market.address();
     let owner_bytes = accounts.owner.address().to_bytes();
@@ -371,7 +373,8 @@ pub fn handle_place_order(
     // Move accumulated fee from quote_vault → fee_vault (one CPI signed by the
     // market PDA).
     if total_fee_quote > 0 {
-        let seeds = Market::seeds(&base_mint_addr, &quote_mint_addr).with_bump(market_bump);
+        let seeds = Market::seeds(&base_mint_addr, &quote_mint_addr, &creator_addr, &market_id)
+            .with_bump(market_bump);
         let decimals = accounts.quote_mint.decimals();
         transfer_checked(
             &accounts.token_program,

@@ -1,6 +1,6 @@
 use {
     crate::{
-        instructions::shared::{err, error},
+        instructions::shared::{err, error, market_signer},
         state::Market,
         token_calls::transfer_checked,
     },
@@ -13,7 +13,13 @@ pub struct WithdrawInventory {
     #[account(mut)]
     pub operator: Signer,
     #[account(
-        seeds(base_mint, quote_mint, bump = market.bump()),
+        seeds(
+            base_mint,
+            quote_mint,
+            market.operator(),
+            market.market_id(),
+            bump = market.bump()
+        ),
         has_one(operator),
         has_one(base_vault),
         has_one(quote_vault),
@@ -53,7 +59,14 @@ pub fn handle_withdraw_inventory(
     }
 
     // The market owns both vaults and signs the withdrawal with its own seeds.
-    let signer = accounts.market.signer();
+    let market_id = accounts.market.market_id();
+    let signer = market_signer(
+        accounts.market.base_mint(),
+        accounts.market.quote_mint(),
+        accounts.market.operator(),
+        &market_id,
+        accounts.market.bump(),
+    );
 
     if base_amount > 0 {
         let decimals = accounts.base_mint.decimals();

@@ -30,11 +30,15 @@ pub fn handle_close_market(context: &mut Context<CloseMarketAccountConstraints>)
     // Read the seeds before releasing the market's borrow below.
     let base_mint = context.accounts.market.base_mint;
     let quote_mint = context.accounts.market.quote_mint;
+    let operator = context.accounts.market.operator;
+    let market_id_bytes = context.accounts.market.market_id.to_le_bytes();
     let market_bump = [context.accounts.market.bump];
     let market_seeds: &[&[u8]] = &[
         MARKET_SEED,
         base_mint.as_ref(),
         quote_mint.as_ref(),
+        operator.as_ref(),
+        &market_id_bytes,
         &market_bump,
     ];
 
@@ -79,7 +83,13 @@ pub struct CloseMarketAccountConstraints {
 
     #[account(
         mut,
-        seeds = [MARKET_SEED, market.base_mint.as_ref(), market.quote_mint.as_ref()],
+        seeds = [
+            MARKET_SEED,
+            market.base_mint.as_ref(),
+            market.quote_mint.as_ref(),
+            market.operator.as_ref(),
+            market.market_id.to_le_bytes(),
+        ],
         bump = market.bump,
         close = operator,
     )]

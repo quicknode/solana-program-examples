@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased, 2026-12-23
+
+`initialize_market` is open to any wallet. `InitializeMarketArgs` gains a
+first field, `market_id: u64`, so the instruction data is 8 bytes longer, and
+the market's address is now derived from `"market"`, the base token's mint
+address, the quote token's mint address, the creator's address and
+`market_id` as 8 little-endian bytes (it was `"market"` and the two mint
+addresses). `Market` gains a `market_id: u64` field after `operator`, so the
+account is 8 bytes longer, and every instruction checks the market with
+`seeds(base_mint, quote_mint, market.operator(), market.market_id(), bump = market.bump())`.
+The vault addresses are still derived from the market's address.
+
+This replaces the 2026-12-22 rule that only the program's upgrade authority
+could create a market: the `program_data` account is gone from the account
+list (the market is now second, after `operator`) and the
+`NOT_UPGRADE_AUTHORITY` (16) error is removed. That rule stopped the first
+caller from taking a pair's only market. With the creator's address in the
+seeds, each wallet has its own addresses for a pair, so there is no single
+address to take, and the creator still becomes the market's operator.
+
+Tests: `only_the_upgrade_authority_can_create_a_market` and the
+`add_program_data` helper are removed. Added
+`mallory_creating_a_market_does_not_stop_maria_creating_hers`,
+`one_operator_can_create_two_markets_for_the_same_pair`,
+`mallory_cannot_operate_marias_market` and
+`creating_the_same_market_twice_fails`. 35 tests.
+
 ## 2026-12-18
 
 Migrated to Quasar 0.2.0 (`0.2.0-release` branch, rev `1515a67`), which builds

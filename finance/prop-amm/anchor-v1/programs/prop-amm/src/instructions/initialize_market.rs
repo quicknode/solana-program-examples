@@ -1,5 +1,4 @@
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::bpf_loader_upgradeable;
 use anchor_spl::{
     associated_token::AssociatedToken,
     token_interface::{Mint, TokenAccount, TokenInterface},
@@ -25,20 +24,9 @@ pub struct MarketParameters {
 
 pub fn handle_initialize_market(
     context: Context<InitializeMarketAccountConstraints>,
+    market_id: u64,
     parameters: MarketParameters,
 ) -> Result<()> {
-    // Only the wallet that can upgrade the program may create a market. There
-    // is one market per token pair and its creator becomes the operator, who
-    // sets the spread, picks the oracle feed and owns the inventory. That
-    // wallet already controls the program's code, so this trusts nobody new.
-    // Without this check the first wallet to call would become the operator
-    // for the pair and choose its parameters.
-    require!(
-        context.accounts.program_data.upgrade_authority_address
-            == Some(context.accounts.operator.key()),
-        PropAmmError::NotUpgradeAuthority
-    );
-
     let denominator = BASIS_POINTS_DENOMINATOR as u16;
     // A market quoting the same token against itself prices nothing.
     require_keys_neq!(
@@ -63,6 +51,7 @@ pub fn handle_initialize_market(
 
     let market = &mut context.accounts.market;
     market.operator = context.accounts.operator.key();
+    market.market_id = market_id;
     market.base_mint = context.accounts.base_mint.key();
     market.quote_mint = context.accounts.quote_mint.key();
     market.oracle_feed = context.accounts.oracle_feed.key();
@@ -81,30 +70,27 @@ pub fn handle_initialize_market(
 }
 
 #[derive(Accounts)]
+#[instruction(market_id: u64)]
 pub struct InitializeMarketAccountConstraints<'info> {
-    /// Pays the rent, becomes the market's operator, and must be the
-    /// program's upgrade authority.
+    /// Pays the rent and becomes the market's operator. Any wallet may call.
     #[account(mut)]
     pub operator: Signer<'info>,
 
-    /// This program's `ProgramData` account, which the loader keeps at the
-    /// address derived from the program's address. It stores the program's
-    /// upgrade authority.
-    #[account(
-        seeds = [crate::ID.as_ref()],
-        bump,
-        seeds::program = bpf_loader_upgradeable::ID,
-    )]
-    pub program_data: Box<Account<'info, ProgramData>>,
-
-    // One market per pair: the deployment IS the firm. A real prop AMM is a
-    // closed program deployed by the market-making firm itself, so there is no
-    // reason for two markets in the same pair to coexist in one deployment.
+    // The address includes the creator and a number the creator picks, so
+    // each creator has their own addresses for a pair: Mallory creating a
+    // market cannot occupy the address Alice's market will have. The number
+    // lets one creator run several markets for the same pair.
     #[account(
         init,
         payer = operator,
         space = Market::DISCRIMINATOR.len() + Market::INIT_SPACE,
-        seeds = [MARKET_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref()],
+        seeds = [
+            MARKET_SEED,
+            base_mint.key().as_ref(),
+            quote_mint.key().as_ref(),
+            operator.key().as_ref(),
+            market_id.to_le_bytes().as_ref(),
+        ],
         bump,
     )]
     pub market: Box<Account<'info, Market>>,

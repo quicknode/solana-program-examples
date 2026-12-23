@@ -145,7 +145,13 @@ pub struct OpenPositionAccountConstraints {
 
     #[account(
         mut,
-        seeds = [POOL_SEED, pool.collateral_mint.as_ref(), pool.oracle_feed.as_ref()],
+        seeds = [
+            POOL_SEED,
+            pool.collateral_mint.as_ref(),
+            pool.oracle_feed.as_ref(),
+            pool.authority.as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
         bump = pool.bump,
     )]
     pub pool: BorshAccount<Pool>,

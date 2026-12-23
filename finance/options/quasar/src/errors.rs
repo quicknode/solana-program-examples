@@ -29,12 +29,7 @@ pub enum OptionsError {
     // Never returned: this build takes Classic Token Program tokens only, so
     // no token can carry a transfer fee. `#[error_code]` numbers variants by
     // position and takes no explicit codes, so this variant holds 6011, the
-    // code the Anchor builds give it, and `NotUpgradeAuthority` keeps 6012
-    // in every build.
+    // code the Anchor builds give it.
     /// Tokens with a transfer fee are not supported.
     TransferFeeNotSupported,
-    // Returned by `initialize_market` when `admin` is not the program's
-    // upgrade authority.
-    /// Only the program's upgrade authority can create a market.
-    NotUpgradeAuthority,
 }

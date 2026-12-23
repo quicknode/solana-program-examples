@@ -24,10 +24,14 @@ pub fn handle_settle_funds(context: &mut Context<SettleFundsAccountConstraints>)
     let market_bump = [market.bump];
     let base_mint = market.base_mint;
     let quote_mint = market.quote_mint;
-    let signer_seeds: [&[u8]; 4] = [
+    let creator = market.authority;
+    let market_id = market.market_id.to_le_bytes();
+    let signer_seeds: [&[u8]; 6] = [
         MARKET_SEED,
         base_mint.as_ref(),
         quote_mint.as_ref(),
+        creator.as_ref(),
+        &market_id,
         &market_bump,
     ];
     let signer_seeds = &[&signer_seeds[..]];

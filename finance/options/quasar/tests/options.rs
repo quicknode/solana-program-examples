@@ -40,6 +40,14 @@ const ONE_USDC: u64 = 1_000_000;
 // The venue charges 1% of every premium.
 const FEE_BPS: u16 = 100;
 
+// The System Program's `AccountAlreadyInUse` error, returned when an
+// instruction tries to create an account that already exists.
+const ACCOUNT_ALREADY_IN_USE: u32 = 0;
+
+// The number Maria gives her market. With her address it is part of the
+// market's address.
+const MARKET_ID: u64 = 1;
+
 // The walkthrough's call: 5 NVDAx at a 180 USDC strike per share, so the
 // holder pays 5 x 180 = 900 USDC on exercise, asking 25 USDC for the option.
 // And the put: 5 NVDAx at 150 USDC, so 750 USDC, asking 20 USDC.
@@ -169,12 +177,32 @@ fn warp_to_timestamp(test: &mut Test, unix_timestamp: i64) {
     test.set(key, clock.owner, clock.lamports, clock.data);
 }
 
-fn market_address(underlying_mint: &Address, quote_mint: &Address) -> Address {
+/// The address of the market `admin` creates for a pair of tokens with the
+/// number `market_id`. The admin's address and the number are both seeds, so
+/// no other wallet can create a market at this address.
+fn market_address(
+    underlying_mint: &Address,
+    quote_mint: &Address,
+    admin: &Address,
+    market_id: u64,
+) -> Address {
     Address::find_program_address(
-        &[b"market", underlying_mint.as_ref(), quote_mint.as_ref()],
+        &[
+            b"market",
+            underlying_mint.as_ref(),
+            quote_mint.as_ref(),
+            admin.as_ref(),
+            &market_id.to_le_bytes(),
+        ],
         &ID,
     )
     .0
+}
+
+/// Maria's market for a pair of tokens, the one every option in these tests
+/// is written on.
+fn marias_market_address(underlying_mint: &Address, quote_mint: &Address) -> Address {
+    market_address(underlying_mint, quote_mint, &MARIA, MARKET_ID)
 }
 
 fn underlying_vault_address(market: &Address) -> Address {
@@ -278,13 +306,13 @@ struct InitializeMarketInstruction {
     admin: Address,
     underlying_mint: Address,
     quote_mint: Address,
-    program_data: Address,
+    market_id: u64,
     fee_bps: u16,
 }
 
 impl From<InitializeMarketInstruction> for Instruction {
     fn from(ix: InitializeMarketInstruction) -> Self {
-        let market = market_address(&ix.underlying_mint, &ix.quote_mint);
+        let market = market_address(&ix.underlying_mint, &ix.quote_mint, &ix.admin, ix.market_id);
         quasar_options::initialize_market::instruction(
             (
                 ix.admin,
@@ -293,12 +321,12 @@ impl From<InitializeMarketInstruction> for Instruction {
                 ix.quote_mint,
                 underlying_vault_address(&market),
                 quote_vault_address(&market),
-                ix.program_data,
                 Token::ID,
                 SYSTEM,
                 Rent::ID,
             ),
             InitializeMarketArgs {
+                market_id: ix.market_id,
                 fee_bps: ix.fee_bps,
             },
         )
@@ -331,7 +359,7 @@ struct WriteOptionInstruction {
 
 impl From<WriteOptionInstruction> for Instruction {
     fn from(ix: WriteOptionInstruction) -> Self {
-        let market = market_address(&ix.underlying_mint, &ix.quote_mint);
+        let market = marias_market_address(&ix.underlying_mint, &ix.quote_mint);
         quasar_options::write_option::instruction(
             (
                 ix.writer,
@@ -378,7 +406,7 @@ struct BuyOptionInstruction {
 
 impl From<BuyOptionInstruction> for Instruction {
     fn from(ix: BuyOptionInstruction) -> Self {
-        let market = market_address(&ix.underlying_mint, &ix.quote_mint);
+        let market = marias_market_address(&ix.underlying_mint, &ix.quote_mint);
         quasar_options::buy_option::instruction(
             (
                 ix.buyer,
@@ -428,7 +456,7 @@ fn writer_close_accounts(
     Address,
     Address,
 ) {
-    let market = market_address(&underlying_mint, &quote_mint);
+    let market = marias_market_address(&underlying_mint, &quote_mint);
     (
         writer,
         market,
@@ -540,7 +568,7 @@ struct ExerciseOptionInstruction {
 
 impl From<ExerciseOptionInstruction> for Instruction {
     fn from(ix: ExerciseOptionInstruction) -> Self {
-        let market = market_address(&ix.underlying_mint, &ix.quote_mint);
+        let market = marias_market_address(&ix.underlying_mint, &ix.quote_mint);
         quasar_options::exercise_option::instruction(
             (
                 ix.holder,
@@ -574,7 +602,7 @@ impl From<CollectFeesInstruction> for Instruction {
         quasar_options::collect_fees::instruction(
             (
                 ix.admin,
-                market_address(&ix.underlying_mint, &ix.quote_mint),
+                marias_market_address(&ix.underlying_mint, &ix.quote_mint),
                 ix.underlying_mint,
                 ix.quote_mint,
                 ix.underlying_vault,
@@ -626,46 +654,30 @@ fn add_person_without_nvdax_account(test: &mut Test, who: &Person, usdc: u64) {
     add_token_account(test, who.usdc, USDC_MINT, who.wallet, usdc);
 }
 
-/// The loader that owns every upgradeable program and its `ProgramData`
-/// account.
-const UPGRADEABLE_LOADER_ID: Address =
-    Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
-
-/// The `ProgramData` account the loader keeps for this program.
-fn program_data_address() -> Address {
-    Address::find_program_address(&[ID.as_ref()], &UPGRADEABLE_LOADER_ID).0
-}
-
-/// Install this program's `ProgramData` account naming `upgrade_authority`,
-/// as a real deploy by that wallet would. The layout is a 4-byte tag, an
-/// 8-byte slot, a 1-byte "has authority" flag, then the authority's address.
-fn add_program_data(test: &mut Test, upgrade_authority: Address) {
-    let mut data = vec![3, 0, 0, 0];
-    data.extend_from_slice(&0u64.to_le_bytes());
-    data.push(1);
-    data.extend_from_slice(upgrade_authority.as_ref());
-    test.set(
-        program_data_address(),
-        UPGRADEABLE_LOADER_ID,
-        1_000_000_000,
-        data,
-    );
-}
-
-/// Maria deployed the program, so she is the upgrade authority and the only
-/// wallet that can create a market.
-fn initialize_market<'t>(test: &'t mut Test, fee_bps: u16, quote_mint: Address) -> Sent<'t> {
-    add_program_data(test, MARIA);
+/// `admin` opens market number `market_id` for NVDAx settled in `quote_mint`,
+/// charging `fee_bps`. Any wallet can do this.
+fn create_market<'t>(
+    test: &'t mut Test,
+    admin: Address,
+    quote_mint: Address,
+    market_id: u64,
+    fee_bps: u16,
+) -> Sent<'t> {
     send(
         test,
         InitializeMarketInstruction {
-            admin: MARIA,
+            admin,
             underlying_mint: NVDAX_MINT,
             quote_mint,
-            program_data: program_data_address(),
+            market_id,
             fee_bps,
         },
     )
+}
+
+/// Maria opens the market the tests trade on.
+fn initialize_market<'t>(test: &'t mut Test, fee_bps: u16, quote_mint: Address) -> Sent<'t> {
+    create_market(test, MARIA, quote_mint, MARKET_ID, fee_bps)
 }
 
 /// Mints, the clock at `START_TIME`, Maria's wallet, and a venue at
@@ -695,7 +707,7 @@ fn setup_with(test: &mut Test, fee_bps: u16, carol_has_nvdax_account: bool) -> E
     add_person(test, &DAVE_P, FIVE_NVDAX, STANDARD_USDC);
     add_person(test, &MALLORY_P, 0, STANDARD_USDC);
     initialize_market(test, fee_bps, USDC_MINT).succeeds();
-    let market = market_address(&NVDAX_MINT, &USDC_MINT);
+    let market = marias_market_address(&NVDAX_MINT, &USDC_MINT);
     Env {
         market,
         underlying_vault: underlying_vault_address(&market),
@@ -1740,43 +1752,129 @@ fn initialize_market_rejects_the_same_mint_on_both_sides() {
     initialize_market(test, FEE_BPS, NVDAX_MINT).fails(Error::DuplicateAccount);
 }
 
-/// Maria deployed the program, so she is its upgrade authority. Before she
-/// has opened the NVDAx/USDC market, Mallory calls `initialize_market` for
-/// the same pair, naming herself admin with a 99.99% fee. There is one market
-/// per pair and it can only be created once, so if the first caller could
-/// create it Mallory would collect nearly all of every premium paid on the
-/// pair for good. Only the upgrade authority may create it.
+// ===========================================================================
+// Anyone can create a market
+// ===========================================================================
+
+/// Maria and Mallory each open a market for NVDAx/USDC with the same number.
+/// Mallory goes first and sets a 99.99% fee. The admin's address is part of a
+/// market's address, so Mallory's market is at a different address from the
+/// one Maria's writers and buyers expect, and Maria's market still opens
+/// there with her as admin and her fee.
 #[test]
-fn only_the_upgrade_authority_can_create_a_market() {
+fn two_wallets_each_create_a_market_for_the_same_pair() {
     let test = &mut new_test();
     add_wallet(test, MARIA);
     add_wallet(test, MALLORY);
     add_mint(test, NVDAX_MINT, MARIA, NVDAX_DECIMALS);
     add_mint(test, USDC_MINT, MARIA, USDC_DECIMALS);
-    add_program_data(test, MARIA);
-    let market = market_address(&NVDAX_MINT, &USDC_MINT);
+    let marias_market = market_address(&NVDAX_MINT, &USDC_MINT, &MARIA, MARKET_ID);
+    let mallorys_market = market_address(&NVDAX_MINT, &USDC_MINT, &MALLORY, MARKET_ID);
+    assert_ne!(marias_market, mallorys_market);
 
-    send(
-        test,
-        InitializeMarketInstruction {
-            admin: MALLORY,
-            underlying_mint: NVDAX_MINT,
-            quote_mint: USDC_MINT,
-            program_data: program_data_address(),
+    create_market(test, MALLORY, USDC_MINT, MARKET_ID, 9_999).succeeds();
+    create_market(test, MARIA, USDC_MINT, MARKET_ID, FEE_BPS).succeeds();
+
+    let marias_state = test.read::<Market>(&marias_market);
+    assert_eq!(marias_state.admin, MARIA);
+    assert_eq!(marias_state.market_id, MARKET_ID);
+    assert_eq!(marias_state.fee_bps, FEE_BPS);
+    let mallorys_state = test.read::<Market>(&mallorys_market);
+    assert_eq!(mallorys_state.admin, MALLORY);
+    assert_eq!(mallorys_state.market_id, MARKET_ID);
+    assert_eq!(mallorys_state.fee_bps, 9_999);
+}
+
+/// Mallory cannot open a market at the address of Maria's. She signs
+/// `initialize_market` as admin but passes the address Maria's market would
+/// have. The program derives the market's address from the signer, so the
+/// address does not match and the instruction is refused.
+#[test]
+fn a_market_cannot_be_created_at_another_wallets_address() {
+    let test = &mut new_test();
+    add_wallet(test, MARIA);
+    add_wallet(test, MALLORY);
+    add_mint(test, NVDAX_MINT, MARIA, NVDAX_DECIMALS);
+    add_mint(test, USDC_MINT, MARIA, USDC_DECIMALS);
+    let marias_market = market_address(&NVDAX_MINT, &USDC_MINT, &MARIA, MARKET_ID);
+
+    let instruction: Instruction = quasar_options::initialize_market::instruction(
+        (
+            MALLORY,
+            marias_market,
+            NVDAX_MINT,
+            USDC_MINT,
+            underlying_vault_address(&marias_market),
+            quote_vault_address(&marias_market),
+            Token::ID,
+            SYSTEM,
+            Rent::ID,
+        ),
+        InitializeMarketArgs {
+            market_id: MARKET_ID,
             fee_bps: 9_999,
         },
-    )
-    .fails(OptionsError::NotUpgradeAuthority);
+    );
+    send(test, instruction).fails(ProgramError::InvalidSeeds);
     assert!(
-        test.lamports(&market) == 0 && test.data(&market).is_empty(),
-        "Mallory created the market"
+        test.lamports(&marias_market) == 0 && test.data(&marias_market).is_empty(),
+        "Mallory created a market at Maria's address"
     );
 
-    // Maria opens the market, and her address and fee are the ones recorded.
     initialize_market(test, FEE_BPS, USDC_MINT).succeeds();
-    let market_state = test.read::<Market>(&market);
-    assert_eq!(market_state.admin, MARIA);
-    assert_eq!(market_state.fee_bps, FEE_BPS);
+    assert_eq!(test.read::<Market>(&marias_market).admin, MARIA);
+}
+
+/// The number is part of the market's address too, so Maria can run a second
+/// market for the same pair, here one with a zero fee, beside her first.
+#[test]
+fn one_wallet_creates_a_second_market_for_the_same_pair() {
+    let test = &mut new_test();
+    let env = setup(test);
+    let second_market = market_address(&NVDAX_MINT, &USDC_MINT, &MARIA, MARKET_ID + 1);
+    assert_ne!(second_market, env.market);
+
+    create_market(test, MARIA, USDC_MINT, MARKET_ID + 1, 0).succeeds();
+
+    let first_state = test.read::<Market>(&env.market);
+    assert_eq!(first_state.market_id, MARKET_ID);
+    assert_eq!(first_state.fee_bps, FEE_BPS);
+    let second_state = test.read::<Market>(&second_market);
+    assert_eq!(second_state.admin, MARIA);
+    assert_eq!(second_state.market_id, MARKET_ID + 1);
+    assert_eq!(second_state.fee_bps, 0);
+    assert_ne!(second_state.underlying_vault, first_state.underlying_vault);
+    assert_ne!(second_state.quote_vault, first_state.quote_vault);
+}
+
+/// A market can be created once. Maria's second `initialize_market` with the
+/// same tokens and the same number names an account that already exists, so
+/// the System Program refuses to create it, and the fee she set first stays.
+#[test]
+fn creating_the_same_market_twice_is_refused() {
+    let test = &mut new_test();
+    let env = setup(test);
+    create_market(test, MARIA, USDC_MINT, MARKET_ID, 9_999)
+        .fails(ProgramError::Custom(ACCOUNT_ALREADY_IN_USE));
+    assert_eq!(test.read::<Market>(&env.market).fee_bps, FEE_BPS);
+}
+
+/// Opening her own market for the pair gives Mallory no power over Maria's.
+/// Bob pays a premium on Maria's market, which leaves 0.25 USDC of fees
+/// there. Mallory, admin of her own market, tries to sweep them and is
+/// refused, because she is not the admin recorded in Maria's market.
+#[test]
+fn admin_of_one_market_cannot_collect_the_fees_of_another() {
+    let test = &mut new_test();
+    let env = setup(test);
+    create_market(test, MALLORY, USDC_MINT, MARKET_ID, FEE_BPS).succeeds();
+    write_call(test, &env);
+    buy_option(test, &env, &BOB_P, &ALICE_P, CALL_ID).succeeds();
+
+    collect_fees(test, &env, MALLORY, MALLORY_USDC)
+        .fails(Error::HasOne)
+        .has_tokens(MALLORY_USDC, STANDARD_USDC);
+    assert_eq!(test.read::<Market>(&env.market).fees_owed, 250_000);
 }
 
 /// A venue run at cost is a valid choice: with a zero fee the writer

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-23
+
+- Anyone can create a market, and a pair of tokens can have many.
+  `initialize_market` takes a new first argument `market_id: u64`, and the
+  market's address is derived from the seeds `"market"`, the underlying
+  token, the quote token, the admin's address and `market_id`
+  (little-endian). Before, the address came from the two tokens only, so
+  there was one market per pair, and only the program's upgrade authority
+  could create it. The `Market` account stores the new `market_id` field
+  after `admin`, which makes it 8 bytes longer; every instruction that
+  checks the market's address or signs as the market uses the stored `admin`
+  and `market_id`. `initialize_market` no longer takes the `ProgramData`
+  account, and the error `NotUpgradeAuthority` (code 6012, the last one) is
+  removed, so the other codes are unchanged. Addresses derived from the
+  market's address (the two vaults and every option) are derived as before.
+  Clients must pass `market_id`, drop the `ProgramData` account and derive
+  the market's address from the new seeds; markets created by the earlier
+  build are at addresses this build does not accept. The test
+  `only_the_upgrade_authority_can_create_a_market` is replaced by
+  `two_wallets_each_create_a_market_for_the_same_pair`,
+  `a_market_cannot_be_created_at_another_wallets_address`,
+  `one_wallet_creates_a_second_market_for_the_same_pair`,
+  `creating_the_same_market_twice_is_refused` and
+  `admin_of_one_market_cannot_collect_the_fees_of_another`.
+
 ## 2026-12-18
 
 Ported to Quasar 0.2.0 (rev `1515a67`), built with Rust 1.99.1. The program,

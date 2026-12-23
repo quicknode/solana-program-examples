@@ -47,7 +47,4 @@ pub enum OrderBookError {
     /// `close_market_user` while the account lists an open order or holds
     /// an unsettled balance.
     MarketUserNotClosable,
-    /// `initialize_market` signed by anyone but the program's upgrade
-    /// authority, the only wallet that may create a market.
-    NotUpgradeAuthority,
 }

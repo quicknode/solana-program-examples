@@ -12,7 +12,13 @@ pub struct SetQuote {
     pub operator: Signer,
     #[account(
         mut,
-        seeds(base_mint, quote_mint, bump = market.bump()),
+        seeds(
+            base_mint,
+            quote_mint,
+            market.operator(),
+            market.market_id(),
+            bump = market.bump()
+        ),
         has_one(operator),
     )]
     pub market: Pda<Account<Market>>,

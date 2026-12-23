@@ -31,6 +31,10 @@ pub struct QuoteVaultPda;
 /// The `initialize_market` instruction's data.
 #[derive(InstructionData)]
 pub struct InitializeMarketArgs {
+    /// A number the creator picks. It is a seed of the market's address, so
+    /// the same creator can open another market for the same pair with a
+    /// different number.
+    pub market_id: u64,
     pub oracle_scale: u32,
     pub spread_bps: u16,
     pub max_confidence_bps: u16,
@@ -64,15 +68,19 @@ pub struct SwapArgs {
 mod quasar_prop_amm {
     use super::*;
 
+    /// Anyone may create a market and becomes its operator. The market's
+    /// address includes the creator's address and `market_id`.
     #[instruction(0)]
     pub fn initialize_market(mut ctx: Ctx<InitializeMarket, InitializeMarketArgs>) -> Result<()> {
         let InitializeMarketArgs {
+            market_id,
             oracle_scale,
             spread_bps,
             max_confidence_bps,
         } = ctx.data;
         instructions::handle_initialize_market(
             &mut ctx.accounts,
+            market_id,
             oracle_scale,
             spread_bps,
             max_confidence_bps,

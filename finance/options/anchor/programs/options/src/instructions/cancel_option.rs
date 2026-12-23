@@ -80,7 +80,7 @@ pub struct CancelOptionAccountConstraints {
 
     #[account(
         mut,
-        seeds = [MARKET_SEED, market.underlying_mint.as_ref(), market.quote_mint.as_ref()],
+        seeds = [MARKET_SEED, market.underlying_mint.as_ref(), market.quote_mint.as_ref(), market.admin.as_ref(), market.market_id.to_le_bytes()],
         bump = market.bump,
         address = option.market,
     )]

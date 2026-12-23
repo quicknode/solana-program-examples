@@ -142,7 +142,13 @@ pub struct OpenPositionAccountConstraints<'info> {
 
     #[account(
         mut,
-        seeds = [POOL_SEED, pool.collateral_mint.as_ref(), pool.oracle_feed.as_ref()],
+        seeds = [
+            POOL_SEED,
+            pool.collateral_mint.as_ref(),
+            pool.oracle_feed.as_ref(),
+            pool.authority.as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
         bump = pool.bump,
         has_one = collateral_mint,
         has_one = custody_vault,

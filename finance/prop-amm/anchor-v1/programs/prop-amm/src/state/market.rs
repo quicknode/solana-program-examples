@@ -19,13 +19,24 @@ pub enum Direction {
 /// on. The price comes from the oracle; the vault balances only bound how much
 /// of a fill is possible. And because nobody but the operator has a claim on
 /// the vaults, the token balances themselves are the complete accounting.
+///
+/// Anyone may create a market. Its address is derived from the two tokens,
+/// the creator's address and a number the creator picks (`market_id`), so
+/// each creator has their own addresses for a pair and nobody can occupy an
+/// address someone else expects.
 #[account]
 #[derive(InitSpace)]
 pub struct Market {
     /// The market-making firm. Deposits and withdraws inventory, sets the
     /// spread, pauses quoting. Cannot touch anyone else's funds, because the
-    /// market never holds anyone else's funds.
+    /// market never holds anyone else's funds. This is the wallet that created
+    /// the market; it never changes, and it is a seed of this account's
+    /// address.
     pub operator: Pubkey,
+
+    /// The number the operator picked at creation. A seed of this account's
+    /// address, so one operator can run several markets for the same pair.
+    pub market_id: u64,
 
     pub base_mint: Pubkey,
 
