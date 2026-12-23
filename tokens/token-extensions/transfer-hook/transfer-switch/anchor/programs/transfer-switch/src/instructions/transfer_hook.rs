@@ -77,8 +77,6 @@ pub fn handle_assert_is_transferring(accounts: &mut TransferHookAccountConstrain
     // Read-only: the account already holds a shared borrow of its buffer, and a
     // second shared borrow is fine where `try_borrow_mut` would be rejected.
     let account_data_ref = accounts.source_token_account.account().try_borrow()?;
-    // .map_err() needed because spl-token-2022 uses solana-program-error 2.x
-    // while anchor-lang uses 3.x - structurally identical but different semver types
     let account = PodStateWithExtensions::<PodAccount>::unpack(&account_data_ref)
         .map_err(|_| ProgramError::InvalidAccountData)?;
     let account_extension = account

@@ -33,8 +33,6 @@ pub fn handle_initialize_extra_account_metas_list(
     accounts: &mut InitializeExtraAccountMetasAccountConstraints,
     bumps: &InitializeExtraAccountMetasAccountConstraintsBumps,
 ) -> Result<()> {
-    // .map_err() needed because spl-tlv-account-resolution uses solana-program-error 2.x
-    // while anchor-lang v2 uses 3.x - structurally identical but different semver types
     let account_metas = vec![
         // 5 - the switch of the wallet that owns the source token account.
         // The owner is read from the token account's data (bytes 32..64), not

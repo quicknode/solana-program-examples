@@ -49,8 +49,6 @@ pub fn handler(
     let extra_account_metas = handle_extra_account_metas()?;
 
     // initialize ExtraAccountMetaList account with extra accounts
-    // .map_err() needed because spl-tlv-account-resolution uses solana-program-error 2.x
-    // while anchor-lang v2 uses 3.x - structurally identical but different semver types
     // `AccountView` is Copy, and a copy still points at the same backing
     // buffer, so the borrow writes through to the real account.
     let mut meta_list_view = *context.accounts.extra_account_meta_list.account();

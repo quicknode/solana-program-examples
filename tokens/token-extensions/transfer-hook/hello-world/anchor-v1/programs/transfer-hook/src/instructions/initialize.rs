@@ -31,8 +31,8 @@ pub struct InitializeAccountConstraints<'info> {
 }
 
 // create a mint account that specifies this program as the transfer hook program
-pub fn handler(mut context: Context<InitializeAccountConstraints>, _decimals: u8) -> Result<()> {
-    handle_check_mint_data(&mut context.accounts)?;
+pub fn handler(context: Context<InitializeAccountConstraints>, _decimals: u8) -> Result<()> {
+    handle_check_mint_data(context.accounts)?;
     Ok(())
 }
 
@@ -40,8 +40,6 @@ pub fn handler(mut context: Context<InitializeAccountConstraints>, _decimals: u8
 fn handle_check_mint_data(accounts: &mut InitializeAccountConstraints) -> Result<()> {
     let mint = &accounts.mint_account.to_account_info();
     let mint_data = mint.data.borrow();
-    // .map_err() needed because spl-token-2022 uses solana-program-error 2.x
-    // while anchor-lang 1.0 uses 3.x - structurally identical but different semver types
     let mint_with_extension = StateWithExtensions::<MintState>::unpack(&mint_data)
         .map_err(|_| ProgramError::InvalidAccountData)?;
     let extension_data = mint_with_extension

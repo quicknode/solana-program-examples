@@ -60,8 +60,6 @@ pub mod transfer_hook {
 pub fn check_is_transferring(context: &Context<TransferHookAccountConstraints>) -> Result<()> {
     let source_token_info = context.accounts.source_token.to_account_info();
     let mut account_data_ref: RefMut<&mut [u8]> = source_token_info.try_borrow_mut_data()?;
-    // .map_err() needed because spl-token-2022 uses solana-program-error 2.x
-    // while anchor-lang 1.0 uses 3.x - structurally identical but different semver types
     let mut account = PodStateWithExtensionsMut::<PodAccount>::unpack(*account_data_ref)
         .map_err(|_| ProgramError::InvalidAccountData)?;
     let account_extension = account
@@ -80,8 +78,6 @@ pub fn check_is_transferring(context: &Context<TransferHookAccountConstraints>) 
 // Extensions derives it at transfer time from the mint (account 1) and the
 // owner field of the destination token account (account 2, bytes 32..64).
 pub fn handle_extra_account_metas() -> Result<Vec<ExtraAccountMeta>> {
-    // .map_err() needed because spl-tlv-account-resolution uses solana-program-error 2.x
-    // while anchor-lang 1.0 uses 3.x - structurally identical but different semver types
     Ok(vec![ExtraAccountMeta::new_with_seeds(
         &[
             Seed::Literal {
