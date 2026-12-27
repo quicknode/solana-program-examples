@@ -10,12 +10,9 @@ use anchor_spl::{
         },
         pod::{PodAccount, PodMint},
     },
-    token_interface::Mint,
 };
 use spl_discriminator::SplDiscriminate;
-use spl_tlv_account_resolution::{
-    account::ExtraAccountMeta, seeds::Seed, state::ExtraAccountMetaList,
-};
+use spl_tlv_account_resolution::{account::ExtraAccountMeta, seeds::Seed};
 use spl_transfer_hook_interface::instruction::{
     ExecuteInstruction, InitializeExtraAccountMetaListInstruction,
 };

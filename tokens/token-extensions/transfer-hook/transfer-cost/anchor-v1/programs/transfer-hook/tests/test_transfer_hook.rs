@@ -54,9 +54,7 @@ fn test_initialize_extra_account_meta_list() {
         &payer,
         decimals,
         None,
-        &[MintExtension::TransferHook {
-            program_id: program_id,
-        }],
+        &[MintExtension::TransferHook { program_id }],
         None,
     )
     .unwrap();
