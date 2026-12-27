@@ -1,5 +1,9 @@
 use {
-    quasar_lang::{Address, ProgramError, wrapper::ProgramId},
+    quasar_lang::{
+        Address, ProgramError,
+        client::{AccountMeta, Instruction},
+        wrapper::ProgramId,
+    },
     quasar_spl::prelude::Token2022,
     quasar_test::Test,
     quasar_transfer_hook_account_data_as_seed::{ExecuteArgs, ID, TransferError},
@@ -205,4 +209,203 @@ fn hook_refuses_a_call_outside_a_transfer() {
         0,
         "a direct call was counted as a transfer"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Transfers sent to the Token Extensions Program
+// ---------------------------------------------------------------------------
+
+const DECIMALS: u8 = 2;
+/// What the sender holds of the token before any transfer.
+const SENDER_TOKENS: u64 = 1_000;
+const TRANSFER_AMOUNT: u64 = 40;
+const WALLET_LAMPORTS: u64 = 10_000_000_000;
+const LAMPORTS_FOR_RENT: u64 = 1_000_000_000;
+
+/// Offsets of fields in the 165 base bytes of a token account.
+const TOKEN_ACCOUNT_BASE_LENGTH: usize = 165;
+const OWNER_START: usize = 32;
+const AMOUNT_START: usize = 64;
+const AMOUNT_END: usize = 72;
+const STATE_OFFSET: usize = 108;
+const STATE_INITIALIZED: u8 = 1;
+
+/// Offsets of fields in the base bytes of a mint.
+const MINT_AUTHORITY_START: usize = 4;
+const SUPPLY_START: usize = 36;
+const DECIMALS_OFFSET: usize = 44;
+const IS_INITIALIZED_OFFSET: usize = 45;
+/// The 4-byte tag of an optional field that is present.
+const OPTION_SOME: [u8; 4] = 1u32.to_le_bytes();
+
+/// What follows the base bytes of a Token Extensions Program account: a byte
+/// that says whether it is a mint or a token account, then the extensions,
+/// each a 2-byte type, a 2-byte length and its data.
+const ACCOUNT_TYPE_MINT: u8 = 1;
+const ACCOUNT_TYPE_TOKEN_ACCOUNT: u8 = 2;
+/// `TransferHook`: type 14, 64 bytes of data.
+const TRANSFER_HOOK_EXTENSION_HEADER: [u8; 4] = [14, 0, 64, 0];
+/// `TransferHookAccount`: type 15, 1 byte of data.
+const TRANSFER_HOOK_ACCOUNT_EXTENSION_HEADER: [u8; 4] = [15, 0, 1, 0];
+
+/// Install `mint` as a Token Extensions Program mint whose transfer hook is
+/// this program. The Token Extensions Program creates such a mint; the
+/// program under test never does.
+fn add_hook_mint(test: &mut Test, mint: Address) {
+    // A mint with extensions is padded to the base length of a token account.
+    let mut data = vec![0u8; TOKEN_ACCOUNT_BASE_LENGTH];
+    data[..MINT_AUTHORITY_START].copy_from_slice(&OPTION_SOME);
+    data[MINT_AUTHORITY_START..SUPPLY_START].copy_from_slice(PAYER.as_ref());
+    data[SUPPLY_START..DECIMALS_OFFSET].copy_from_slice(&SENDER_TOKENS.to_le_bytes());
+    data[DECIMALS_OFFSET] = DECIMALS;
+    data[IS_INITIALIZED_OFFSET] = true as u8;
+    data.push(ACCOUNT_TYPE_MINT);
+    data.extend_from_slice(&TRANSFER_HOOK_EXTENSION_HEADER);
+    // No address may change the hook program.
+    data.extend_from_slice(&[0; 32]);
+    data.extend_from_slice(ID.as_ref());
+    test.set(mint, Token2022::ID, LAMPORTS_FOR_RENT, data);
+}
+
+/// The address of `wallet`'s token account for `mint`. Any address will do
+/// for a token account, so derive one per wallet and mint.
+fn token_account(wallet: Address, mint: Address) -> Address {
+    Address::find_program_address(
+        &[b"test-token-account", wallet.as_ref(), mint.as_ref()],
+        &ID,
+    )
+    .0
+}
+
+/// Install `wallet`'s token account for `mint`, holding `amount`. No transfer
+/// is running, so its `TransferHookAccount` flag is off.
+fn add_token_account(test: &mut Test, wallet: Address, mint: Address, amount: u64) {
+    let mut data = vec![0u8; TOKEN_ACCOUNT_BASE_LENGTH];
+    data[..OWNER_START].copy_from_slice(mint.as_ref());
+    data[OWNER_START..AMOUNT_START].copy_from_slice(wallet.as_ref());
+    data[AMOUNT_START..AMOUNT_END].copy_from_slice(&amount.to_le_bytes());
+    data[STATE_OFFSET] = STATE_INITIALIZED;
+    data.push(ACCOUNT_TYPE_TOKEN_ACCOUNT);
+    data.extend_from_slice(&TRANSFER_HOOK_ACCOUNT_EXTENSION_HEADER);
+    data.push(false as u8);
+    test.set(
+        token_account(wallet, mint),
+        Token2022::ID,
+        LAMPORTS_FOR_RENT,
+        data,
+    );
+}
+
+fn tokens(test: &Test, wallet: Address, mint: Address) -> u64 {
+    let amount = &test.data(&token_account(wallet, mint))[AMOUNT_START..AMOUNT_END];
+    u64::from_le_bytes(amount.try_into().unwrap())
+}
+
+/// `AccountResolutionError::IncorrectAccount`: what the Token Extensions
+/// Program returns when an account named in a transfer is not the account the
+/// mint's ExtraAccountMetaList resolves to.
+const INCORRECT_ACCOUNT: ProgramError = ProgramError::Custom(2_724_315_840);
+
+/// `sender`'s instruction to the Token Extensions Program: send
+/// `TRANSFER_AMOUNT` of `mint` to `recipient`. After the four accounts of
+/// the transfer come `extra_accounts`, which are the accounts the mint's
+/// ExtraAccountMetaList names, then the hook program and the list. The Token
+/// Extensions Program works out from the list which accounts the hook needs,
+/// and fails unless `extra_accounts` are those accounts.
+fn transfer_checked(
+    sender: Address,
+    recipient: Address,
+    mint: Address,
+    extra_accounts: &[AccountMeta],
+) -> Instruction {
+    const TRANSFER_CHECKED: u8 = 12;
+    let mut data = vec![TRANSFER_CHECKED];
+    data.extend_from_slice(&TRANSFER_AMOUNT.to_le_bytes());
+    data.push(DECIMALS);
+    let mut accounts = vec![
+        AccountMeta::new(token_account(sender, mint), false),
+        AccountMeta::new_readonly(mint, false),
+        AccountMeta::new(token_account(recipient, mint), false),
+        AccountMeta::new_readonly(sender, true),
+    ];
+    accounts.extend_from_slice(extra_accounts);
+    accounts.push(AccountMeta::new_readonly(ID, false));
+    accounts.push(AccountMeta::new_readonly(
+        Address::find_program_address(&[b"extra-account-metas", mint.as_ref()], &ID).0,
+        false,
+    ));
+    Instruction::new_with_bytes(Token2022::ID, &data, accounts)
+}
+
+const ALICE: Address = Address::new_from_array([8; 32]);
+
+fn counter_of(wallet: Address) -> Address {
+    Address::find_program_address(&[b"counter", wallet.as_ref()], &ID).0
+}
+
+/// The program and the Token Extensions Program, with `MINT` using this
+/// program as its transfer hook. `PAYER` set the mint up with the program's
+/// `initialize_extra_account_meta_list`, which created `PAYER`'s counter.
+/// `PAYER` and Alice each hold `SENDER_TOKENS` of the mint.
+fn setup_for_transfers() -> Test {
+    let mut test = Test::new(ID, "quasar_transfer_hook_account_data_as_seed");
+    test.add_elf(Token2022::ID, mollusk_svm_programs_token::token2022::ELF);
+    test.set(PAYER, SYSTEM, WALLET_LAMPORTS, vec![]);
+    test.set(ALICE, SYSTEM, WALLET_LAMPORTS, vec![]);
+    add_hook_mint(&mut test, MINT);
+    add_token_account(&mut test, PAYER, MINT, SENDER_TOKENS);
+    add_token_account(&mut test, ALICE, MINT, SENDER_TOKENS);
+    initialize(&mut test);
+    test
+}
+
+/// `PAYER` sends Alice tokens with the Token Extensions Program's
+/// `TransferChecked`. It reads the owner out of the source token account's
+/// data, as the mint's ExtraAccountMetaList tells it to, finds that wallet's
+/// counter and calls the hook with it. Each transfer adds one.
+#[test]
+fn a_transfer_adds_one_to_the_senders_count() {
+    let mut test = setup_for_transfers();
+    let counter = counter_of(PAYER);
+    let transfer = transfer_checked(PAYER, ALICE, MINT, &[AccountMeta::new(counter, false)]);
+
+    test.run(transfer.clone()).succeeds();
+    assert_eq!(count(&test, &counter), 1);
+    assert_eq!(tokens(&test, PAYER, MINT), SENDER_TOKENS - TRANSFER_AMOUNT);
+    assert_eq!(tokens(&test, ALICE, MINT), SENDER_TOKENS + TRANSFER_AMOUNT);
+
+    test.run(transfer).succeeds();
+    assert_eq!(count(&test, &counter), 2);
+}
+
+/// Alice sends tokens and names `PAYER`'s counter. The Token Extensions
+/// Program works out from the list that the hook needs the counter of the
+/// wallet that owns the source token account, which is Alice, and stops the
+/// transfer. No tokens move and `PAYER`'s count does not change.
+#[test]
+fn a_transfer_that_names_another_wallets_counter_fails() {
+    let mut test = setup_for_transfers();
+    let counter = counter_of(PAYER);
+
+    let transfer = transfer_checked(ALICE, PAYER, MINT, &[AccountMeta::new(counter, false)]);
+    test.run(transfer).fails(INCORRECT_ACCOUNT);
+
+    assert_eq!(count(&test, &counter), 0);
+    assert_eq!(tokens(&test, ALICE, MINT), SENDER_TOKENS);
+    assert_eq!(tokens(&test, PAYER, MINT), SENDER_TOKENS);
+}
+
+/// Alice sends tokens and names her own counter, as the list requires. No
+/// one has created it, so the hook fails and the transfer with it.
+#[test]
+fn a_transfer_from_a_wallet_without_a_counter_fails() {
+    let mut test = setup_for_transfers();
+    let counter = counter_of(ALICE);
+    test.set(counter, SYSTEM, 0, vec![]);
+
+    let transfer = transfer_checked(ALICE, PAYER, MINT, &[AccountMeta::new(counter, false)]);
+    test.run(transfer).fails(ProgramError::IllegalOwner);
+
+    assert_eq!(tokens(&test, ALICE, MINT), SENDER_TOKENS);
+    assert_eq!(tokens(&test, PAYER, MINT), SENDER_TOKENS);
 }

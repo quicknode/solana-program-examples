@@ -33,6 +33,8 @@ quasar-spl = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 solana-msg = { version = "3.1.0", default-features = false }
 
 [dev-dependencies]
+# The Token Extensions Program, for the tests' transfers.
+mollusk-svm-programs-token = "=0.17.1-agave-4.5.0-rc.1"
 quasar-test = { git = "https://github.com/blueshift-gg/quasar", rev = "1515a67" }
 # The tests read the ExtraAccountMetaList with the crate the Token Extensions
 # program reads it with.

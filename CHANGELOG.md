@@ -4,6 +4,17 @@ All notable changes to this repository are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026-12-27] - Quasar counting hooks are tested with real transfers
+
+- The tests of the Quasar counter and account data as seed transfer hooks send `TransferChecked`
+  instructions to the Token Extensions Program, which reads the mint's ExtraAccountMetaList, finds
+  the counter and calls the hook. Before, the tests called the hook directly, so they could pass
+  while a transfer of the token failed.
+- A transfer that names a counter other than the one the list resolves to fails with the Token
+  Extensions Program's `IncorrectAccount`, and no tokens move.
+- In the account data as seed hook, a transfer from a wallet that has no counter fails with
+  `IllegalOwner`.
+
 ## [2026-12-22] - Rust 1.100.1
 
 - `rust-toolchain.toml` moves from Rust 1.99.1 to 1.100.1, for every workflow. The repository
